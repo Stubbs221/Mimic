@@ -1,0 +1,3472 @@
+{
+  "author": "Василий Маслов",
+  "createdAt": "30.10.2026",
+  "version": 2,
+  "scope": {
+    "sourcePages": 45,
+    "nativeViews": 189,
+    "nativeFiles": 73,
+    "families": 37,
+    "nativeAppKitDeclarations": 38,
+    "nativeDeclarations": 227
+  },
+  "requiredSettingsGroups": [
+    "application",
+    "appearance",
+    "environment",
+    "aiIntegrations",
+    "ci",
+    "diagnostics"
+  ],
+  "builtInBlocks": [
+    {
+      "id": "bootstrap",
+      "family": "bootstrap",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "utils",
+      "family": "tools",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "builds",
+      "family": "builds",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "ci",
+      "family": "ci",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "simulators",
+      "family": "simulator",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "ai",
+      "family": "aiUsage",
+      "desktop": true,
+      "codex": false
+    },
+    {
+      "id": "workItem",
+      "family": "workItem",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "generateUI",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "generateModule",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "generateFeature",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "localization",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "protocols",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "format",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "cleanup",
+      "family": "toolActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "uiTests",
+      "family": "ciActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "qualityGates",
+      "family": "ciActionCards",
+      "desktop": true,
+      "codex": true
+    },
+    {
+      "id": "beta",
+      "family": "ciActionCards",
+      "desktop": true,
+      "codex": true
+    }
+  ],
+  "complete": false,
+  "rows": [
+    {
+      "id": "foundations",
+      "pattern": "foundations",
+      "native": {
+        "views": [
+          {
+            "type": "Surface",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 136,
+            "family": "foundations"
+          },
+          {
+            "type": "ActionIcon",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 186,
+            "family": "foundations"
+          },
+          {
+            "type": "StatusBadge",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 197,
+            "family": "foundations"
+          },
+          {
+            "type": "PageHeading",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 205,
+            "family": "foundations"
+          },
+          {
+            "type": "EmptyState",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 216,
+            "family": "foundations"
+          },
+          {
+            "type": "MimicChrome",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 262,
+            "family": "foundations"
+          },
+          {
+            "type": "MimicPanelSeparator",
+            "kind": "View",
+            "file": "Sources/Mimic/Design.swift",
+            "line": 306,
+            "family": "foundations"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/Design.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/ui-kit.ts",
+          "Web/ui-kit.css"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "4:35",
+        "4:114",
+        "4:151",
+        "4:189",
+        "4:223",
+        "4:258",
+        "4:288",
+        "4:323",
+        "249:2566",
+        "249:2833",
+        "293:3222",
+        "293:3799",
+        "293:3944"
+      ]
+    },
+    {
+      "id": "retro",
+      "pattern": "retro",
+      "native": {
+        "views": [
+          {
+            "type": "NativeRetroMenuButton",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroMenu.swift",
+            "line": 56,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroEditorMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 31,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroCheckbox",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 127,
+            "family": "retro"
+          },
+          {
+            "type": "MimicSegments",
+            "kind": "View",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 170,
+            "family": "retro"
+          },
+          {
+            "type": "MimicSelection",
+            "kind": "View",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 215,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroOriginalPickerMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 248,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroSelectionView",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 283,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroArtwork",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetro.swift",
+            "line": 82,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroTitle",
+            "kind": "View",
+            "file": "Sources/Mimic/NativeRetro.swift",
+            "line": 208,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroScrollMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 44,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroWindowMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 86,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroHelpMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 35,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroActionBody",
+            "kind": "View",
+            "file": "Sources/Mimic/NativeRetroControl.swift",
+            "line": 41,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroActionView",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroControl.swift",
+            "line": 67,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroPopoverAnchor",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroPopup.swift",
+            "line": 43,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroMenuDocument",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroMenu.swift",
+            "line": 243,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroEditorDecoration",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 43,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroOriginalPickerVisibility",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 257,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroSelectionContainer",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 447,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroSelectionDocument",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 451,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroSelectionRow",
+            "kind": "NSButton",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 452,
+            "family": "retro"
+          },
+          {
+            "type": "ArtworkView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetro.swift",
+            "line": 94,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroScrollDecoration",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 51,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroWindowAnchor",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 94,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroWindowChrome",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 213,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroWindowTitle",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 241,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroHelpAnchor",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 48,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroTooltipText",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 162,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroScrollbar",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroScrollbar.swift",
+            "line": 10,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroControl",
+            "kind": "NSControl",
+            "file": "Sources/Mimic/NativeRetroControl.swift",
+            "line": 84,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroPopupPanel",
+            "kind": "NSPanel",
+            "file": "Sources/Mimic/NativeRetroPopup.swift",
+            "line": 17,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroPopupAnchorView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroPopup.swift",
+            "line": 69,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroWindowCaption",
+            "kind": "NativeRetroControl",
+            "file": "Sources/Mimic/NativeRetroWindows.swift",
+            "line": 286,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroCheckboxControl",
+            "kind": "NativeRetroControl",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 142,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroSelectionControl",
+            "kind": "NativeRetroControl",
+            "file": "Sources/Mimic/NativeRetroForms.swift",
+            "line": 307,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroMenuControl",
+            "kind": "NativeRetroControl",
+            "file": "Sources/Mimic/NativeRetroMenu.swift",
+            "line": 73,
+            "family": "retro"
+          },
+          {
+            "type": "NativeRetroMenuRow",
+            "kind": "NativeRetroControl",
+            "file": "Sources/Mimic/NativeRetroMenu.swift",
+            "line": 249,
+            "family": "retro"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/NativeRetro.swift",
+          "Sources/Mimic/NativeRetroControl.swift",
+          "Sources/Mimic/NativeRetroForms.swift",
+          "Sources/Mimic/NativeRetroHelp.swift",
+          "Sources/Mimic/NativeRetroMenu.swift",
+          "Sources/Mimic/NativeRetroPopup.swift",
+          "Sources/Mimic/NativeRetroWindows.swift",
+          "Sources/Mimic/NativeRetroScrollbar.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/themes/retro-common.css",
+          "Web/themes/windows95.css",
+          "Web/themes/windows-xp.css",
+          "Web/retro-interactions.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "89:231",
+        "106:383",
+        "107:299",
+        "136:610",
+        "160:1012",
+        "161:1548",
+        "161:3407",
+        "333:3819"
+      ]
+    },
+    {
+      "id": "motion",
+      "pattern": "motion",
+      "native": {
+        "views": [
+          {
+            "type": "MimicActivityClock",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicActivityClock.swift",
+            "line": 21,
+            "family": "motion"
+          },
+          {
+            "type": "MimicScrollEdge",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/ScrollEdge.swift",
+            "line": 11,
+            "family": "motion"
+          },
+          {
+            "type": "MimicCollapse",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicMotion.swift",
+            "line": 150,
+            "family": "motion"
+          },
+          {
+            "type": "MimicDisclosure",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicMotion.swift",
+            "line": 214,
+            "family": "motion"
+          },
+          {
+            "type": "MimicScrollCancellation",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/MimicMotion.swift",
+            "line": 264,
+            "family": "motion"
+          },
+          {
+            "type": "MimicWindowRoot",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicWindowMotion.swift",
+            "line": 18,
+            "family": "motion"
+          },
+          {
+            "type": "NativeScrollEdge",
+            "kind": "NSView",
+            "file": "Sources/Mimic/ScrollEdge.swift",
+            "line": 28,
+            "family": "motion"
+          },
+          {
+            "type": "TrackingView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/MimicMotion.swift",
+            "line": 269,
+            "family": "motion"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/MimicActivityClock.swift",
+          "Sources/Mimic/MimicMotion.swift",
+          "Sources/Mimic/MimicWindowMotion.swift",
+          "Sources/Mimic/ScrollEdge.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/drag-controller.ts",
+          "Web/retro-interactions.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "workspaceContext",
+      "pattern": "workspaceContext",
+      "native": {
+        "views": [
+          {
+            "type": "TileGridIdentity",
+            "kind": "View",
+            "file": "Sources/Mimic/TileGridIdentity.swift",
+            "line": 7,
+            "family": "workspaceContext"
+          },
+          {
+            "type": "MimicChromeIconButton",
+            "kind": "View",
+            "file": "Sources/Mimic/TileGridIdentity.swift",
+            "line": 60,
+            "family": "workspaceContext"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/TileGridIdentity.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel-chrome.ts",
+          "Web/branch-switch.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "80:2337",
+        "92:2967",
+        "137:3643",
+        "137:4474",
+        "137:4617",
+        "402:4819"
+      ]
+    },
+    {
+      "id": "tileCatalog",
+      "pattern": "tileCatalog",
+      "native": {
+        "views": [
+          {
+            "type": "PanelTileCatalog",
+            "kind": "View",
+            "file": "Sources/Mimic/TileGridIdentity.swift",
+            "line": 110,
+            "family": "workspaceContext"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/TileGridIdentity.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "applicable": true,
+        "files": [
+          "Web/panel.ts",
+          "Web/layout.ts"
+        ],
+        "reason": "Placement mode applies in layout editor; normal Codex launch catalog is distinct."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "native-outer-324-body-292",
+        "codex-488",
+        "narrow-292-at-200-percent"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "all-added",
+        "no-results",
+        "revision-conflict"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "104:663",
+        "112:1135"
+      ]
+    },
+    {
+      "id": "shell",
+      "pattern": "shell",
+      "native": {
+        "views": [
+          {
+            "type": "PanelGrid",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelGrid.swift",
+            "line": 227,
+            "family": "shell"
+          },
+          {
+            "type": "MimicPanel",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 11,
+            "family": "shell"
+          },
+          {
+            "type": "MimicHomeDocument",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 93,
+            "family": "shell"
+          },
+          {
+            "type": "MimicDocumentHost",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 103,
+            "family": "shell"
+          },
+          {
+            "type": "MimicDocumentRoot",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 179,
+            "family": "shell"
+          },
+          {
+            "type": "SettingsDocument",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 186,
+            "family": "shell"
+          },
+          {
+            "type": "ProjectBar",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 257,
+            "family": "shell"
+          },
+          {
+            "type": "BranchSwitchStatus",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 287,
+            "family": "shell"
+          },
+          {
+            "type": "BranchPicker",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 321,
+            "family": "shell"
+          },
+          {
+            "type": "HomePage",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 414,
+            "family": "shell"
+          },
+          {
+            "type": "ToolRow",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 419,
+            "family": "shell"
+          },
+          {
+            "type": "PanelControlRegion",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 51,
+            "family": "shell"
+          },
+          {
+            "type": "PanelDragHeaderRegion",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 67,
+            "family": "shell"
+          },
+          {
+            "type": "PanelDragBridge",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 214,
+            "family": "shell"
+          },
+          {
+            "type": "MimicFooter",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicFooter.swift",
+            "line": 154,
+            "family": "shell"
+          },
+          {
+            "type": "FooterCIButton",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicFooter.swift",
+            "line": 305,
+            "family": "shell"
+          },
+          {
+            "type": "ExpressMenuView",
+            "kind": "View",
+            "file": "Sources/Mimic/ExpressMenu.swift",
+            "line": 71,
+            "family": "shell"
+          },
+          {
+            "type": "DocumentView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 135,
+            "family": "shell"
+          },
+          {
+            "type": "MarkerView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 52,
+            "family": "shell"
+          },
+          {
+            "type": "MarkerView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 68,
+            "family": "shell"
+          },
+          {
+            "type": "TrackingView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/PanelDrag.swift",
+            "line": 231,
+            "family": "shell"
+          },
+          {
+            "type": "MimicPopover",
+            "kind": "NSPanel",
+            "file": "Sources/Mimic/main.swift",
+            "line": 402,
+            "family": "shell"
+          },
+          {
+            "type": "ExpressMenuPanel",
+            "kind": "NSPanel",
+            "file": "Sources/Mimic/ExpressMenu.swift",
+            "line": 64,
+            "family": "shell"
+          },
+          {
+            "type": "BranchWorktreeReleaseControls",
+            "kind": "View",
+            "file": "Sources/Mimic/BranchWorktreeReleaseControls.swift",
+            "line": 13,
+            "family": "shell"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/ExpressMenu.swift",
+          "Sources/Mimic/MimicFooter.swift",
+          "Sources/Mimic/PanelDrag.swift",
+          "Sources/Mimic/PanelGrid.swift",
+          "Sources/Mimic/PanelViews.swift",
+          "Sources/Mimic/main.swift",
+          "Sources/Mimic/BranchWorktreeReleaseControls.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts",
+          "Web/panel-chrome.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "settings",
+      "pattern": "settings",
+      "native": {
+        "views": [
+          {
+            "type": "MimicSystemOptionsView",
+            "kind": "View",
+            "file": "Sources/Mimic/SystemOptions.swift",
+            "line": 45,
+            "family": "settings"
+          },
+          {
+            "type": "JenkinsSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicIntegrationViews.swift",
+            "line": 9,
+            "family": "settings"
+          },
+          {
+            "type": "MimicIntegrationSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicIntegrationViews.swift",
+            "line": 44,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsCard",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsComponents.swift",
+            "line": 11,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsRow",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsComponents.swift",
+            "line": 22,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsSwitch",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsComponents.swift",
+            "line": 41,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsCategoryNavigation",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsComponents.swift",
+            "line": 59,
+            "family": "settings"
+          },
+          {
+            "type": "MimicDocumentVisibility",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 22,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsNavigationBar",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 88,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsContent",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 104,
+            "family": "settings"
+          },
+          {
+            "type": "MimicAboutSettings",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 195,
+            "family": "settings"
+          },
+          {
+            "type": "ProjectSelectionSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 209,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsFormContainer",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 247,
+            "family": "settings"
+          },
+          {
+            "type": "SettingsField",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 256,
+            "family": "settings"
+          },
+          {
+            "type": "CIConnectionForm",
+            "kind": "View",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 268,
+            "family": "settings"
+          },
+          {
+            "type": "Marker",
+            "kind": "NSView",
+            "file": "Sources/Mimic/SettingsPage.swift",
+            "line": 30,
+            "family": "settings"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/MimicIntegrationViews.swift",
+          "Sources/Mimic/SettingsComponents.swift",
+          "Sources/Mimic/SettingsPage.swift",
+          "Sources/Mimic/SystemOptions.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts",
+          "Web/panel-chrome.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "203:2082"
+      ]
+    },
+    {
+      "id": "appearance",
+      "pattern": "appearance",
+      "native": {
+        "views": [
+          {
+            "type": "AppearanceSettingsContent",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelAppearanceSettings.swift",
+            "line": 7,
+            "family": "appearance"
+          },
+          {
+            "type": "PanelAppearanceSettings",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelAppearanceSettings.swift",
+            "line": 18,
+            "family": "appearance"
+          },
+          {
+            "type": "PanelAppearanceMiniature",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelAppearanceSettings.swift",
+            "line": 107,
+            "family": "appearance"
+          },
+          {
+            "type": "LiquidGlassPreviewPanel",
+            "kind": "View",
+            "file": "Sources/Mimic/LiquidGlassPreview.swift",
+            "line": 12,
+            "family": "appearance"
+          },
+          {
+            "type": "AppIconSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/AppIconSettingsView.swift",
+            "line": 9,
+            "family": "appearance"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/AppIconSettingsView.swift",
+          "Sources/Mimic/LiquidGlassPreview.swift",
+          "Sources/Mimic/PanelAppearanceSettings.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/appearance-picker.ts",
+          "Web/about.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "profileSetup",
+      "pattern": "profileSetup",
+      "native": {
+        "views": [
+          {
+            "type": "ProfileSection",
+            "kind": "View",
+            "file": "Sources/Mimic/ProfileViews.swift",
+            "line": 17,
+            "family": "profileSetup"
+          },
+          {
+            "type": "ProfileSetupView",
+            "kind": "View",
+            "file": "Sources/Mimic/ProfileViews.swift",
+            "line": 41,
+            "family": "profileSetup"
+          },
+          {
+            "type": "MimicSetupView",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicSetup.swift",
+            "line": 156,
+            "family": "profileSetup"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/MimicSetup.swift",
+          "Sources/Mimic/ProfileViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "updates",
+      "pattern": "updates",
+      "native": {
+        "views": [
+          {
+            "type": "MimicUpdateSettings",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicUpdateViews.swift",
+            "line": 9,
+            "family": "updates"
+          },
+          {
+            "type": "MimicUpdateNotice",
+            "kind": "View",
+            "file": "Sources/Mimic/MimicUpdateViews.swift",
+            "line": 31,
+            "family": "updates"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/MimicUpdateViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/about.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "bootstrap",
+      "pattern": "bootstrap",
+      "native": {
+        "views": [
+          {
+            "type": "BootstrapCard",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapViews.swift",
+            "line": 12,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapQuitNotice",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapViews.swift",
+            "line": 213,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapPreparationView",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapViews.swift",
+            "line": 234,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapExecutionProgress",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapViews.swift",
+            "line": 266,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapStateText",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapViews.swift",
+            "line": 298,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapIconButton",
+            "kind": "View",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 5,
+            "family": "bootstrap"
+          },
+          {
+            "type": "QuickBootstrapView",
+            "kind": "View",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 32,
+            "family": "bootstrap"
+          },
+          {
+            "type": "CardMouseSurface",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 91,
+            "family": "bootstrap"
+          },
+          {
+            "type": "BootstrapFillBar",
+            "kind": "View",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 124,
+            "family": "bootstrap"
+          },
+          {
+            "type": "MimicProgressBar",
+            "kind": "View",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 133,
+            "family": "bootstrap"
+          },
+          {
+            "type": "MouseSurface",
+            "kind": "NSView",
+            "file": "Sources/Mimic/QuickBootstrapView.swift",
+            "line": 96,
+            "family": "bootstrap"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BootstrapViews.swift",
+          "Sources/Mimic/QuickBootstrapView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "151:477",
+        "163:3115",
+        "163:30281",
+        "179:64359",
+        "193:65169",
+        "193:67402",
+        "193:68873",
+        "193:85242",
+        "193:101611"
+      ]
+    },
+    {
+      "id": "bootstrapMint",
+      "pattern": "bootstrapMint",
+      "native": {
+        "views": [
+          {
+            "type": "BootstrapMintRecoveryView",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapMintRecoveryView.swift",
+            "line": 10,
+            "family": "bootstrapMint"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BootstrapMintRecoveryView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": false,
+        "reason": "Current Codex panel action/state contract has no installingMint admission or installMintAndContinue operation; do not extend public MCP/CLI for visual parity."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "missing",
+        "installing",
+        "failed",
+        "unavailable"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "234:101166",
+        "234:101327",
+        "234:101392"
+      ]
+    },
+    {
+      "id": "terminal",
+      "pattern": "terminal",
+      "native": {
+        "views": [
+          {
+            "type": "BootstrapTerminalPlaceholder",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapTerminalPlaceholder.swift",
+            "line": 32,
+            "family": "terminal"
+          },
+          {
+            "type": "BootstrapTaskTerminal",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapTerminalPlaceholder.swift",
+            "line": 76,
+            "family": "terminal"
+          },
+          {
+            "type": "BootstrapTerminalActivation",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/BootstrapTerminalPlaceholder.swift",
+            "line": 116,
+            "family": "terminal"
+          },
+          {
+            "type": "TerminalContainer",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/Views.swift",
+            "line": 12,
+            "family": "terminal"
+          },
+          {
+            "type": "BootstrapTerminalContainer",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/Views.swift",
+            "line": 181,
+            "family": "terminal"
+          },
+          {
+            "type": "Host",
+            "kind": "NSView",
+            "file": "Sources/Mimic/Views.swift",
+            "line": 215,
+            "family": "terminal"
+          },
+          {
+            "type": "EventView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/BootstrapTerminalPlaceholder.swift",
+            "line": 130,
+            "family": "terminal"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BootstrapTerminalPlaceholder.swift",
+          "Sources/Mimic/Views.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/terminal.ts",
+          "Web/bootstrap-terminal-placeholder.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "bootstrapHistory",
+      "pattern": "bootstrapHistory",
+      "native": {
+        "views": [
+          {
+            "type": "BootstrapDetailsFooter",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapHistoryDetails.swift",
+            "line": 11,
+            "family": "bootstrapHistory"
+          },
+          {
+            "type": "BootstrapHistoryDetails",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapHistoryDetails.swift",
+            "line": 44,
+            "family": "bootstrapHistory"
+          },
+          {
+            "type": "BootstrapHistoryTerminal",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapHistoryDetails.swift",
+            "line": 112,
+            "family": "bootstrapHistory"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BootstrapHistoryDetails.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "bootstrapOverlay",
+      "pattern": "bootstrapOverlay",
+      "native": {
+        "views": [
+          {
+            "type": "ActivityViewport",
+            "kind": "View",
+            "file": "Sources/Mimic/BootstrapActivityPanel.swift",
+            "line": 137,
+            "family": "bootstrapOverlay"
+          },
+          {
+            "type": "PersistentBootstrapPanel",
+            "kind": "NSPanel",
+            "file": "Sources/Mimic/BootstrapActivityPanel.swift",
+            "line": 129,
+            "family": "bootstrapOverlay"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BootstrapActivityPanel.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [],
+        "applicable": false,
+        "reason": "Нативная поверхность или поведение macOS; не вводить отсутствующую возможность Codex."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "tools",
+      "pattern": "tools",
+      "native": {
+        "views": [
+          {
+            "type": "ToolsCompactView",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 8,
+            "family": "tools"
+          },
+          {
+            "type": "ToolsCompactRow",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 54,
+            "family": "tools"
+          },
+          {
+            "type": "ToolCompactIcon",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 119,
+            "family": "tools"
+          },
+          {
+            "type": "ToolsCompactPopover",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 166,
+            "family": "tools"
+          },
+          {
+            "type": "ToolsDetailView",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 187,
+            "family": "tools"
+          },
+          {
+            "type": "ToolsCatalogView",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 201,
+            "family": "tools"
+          },
+          {
+            "type": "ToolStatusIcon",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 241,
+            "family": "tools"
+          },
+          {
+            "type": "ToolStatusText",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 268,
+            "family": "tools"
+          },
+          {
+            "type": "ToolTaskView",
+            "kind": "View",
+            "file": "Sources/Mimic/ToolsViews.swift",
+            "line": 285,
+            "family": "tools"
+          },
+          {
+            "type": "ToolContent",
+            "kind": "View",
+            "file": "Sources/Mimic/WorkflowViews.swift",
+            "line": 9,
+            "family": "tools"
+          },
+          {
+            "type": "ReadinessView",
+            "kind": "View",
+            "file": "Sources/Mimic/WorkflowViews.swift",
+            "line": 35,
+            "family": "tools"
+          },
+          {
+            "type": "CommandDisclosure",
+            "kind": "View",
+            "file": "Sources/Mimic/WorkflowViews.swift",
+            "line": 56,
+            "family": "tools"
+          },
+          {
+            "type": "GeneratorForm",
+            "kind": "View",
+            "file": "Sources/Mimic/WorkflowViews.swift",
+            "line": 69,
+            "family": "tools"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/ToolsViews.swift",
+          "Sources/Mimic/WorkflowViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts",
+          "Web/tools.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "30:383"
+      ]
+    },
+    {
+      "id": "builds",
+      "pattern": "builds",
+      "native": {
+        "views": [
+          {
+            "type": "BuildCardView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildCardViews.swift",
+            "line": 6,
+            "family": "builds"
+          },
+          {
+            "type": "BuildCatalogueProgressView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildCardViews.swift",
+            "line": 221,
+            "family": "builds"
+          },
+          {
+            "type": "BuildInlineStatus",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildCardViews.swift",
+            "line": 242,
+            "family": "builds"
+          },
+          {
+            "type": "BuildProgressView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildCardViews.swift",
+            "line": 307,
+            "family": "builds"
+          },
+          {
+            "type": "BuildToolRow",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 13,
+            "family": "builds"
+          },
+          {
+            "type": "BuildConfigurationView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 26,
+            "family": "builds"
+          },
+          {
+            "type": "XcodeBuildConfiguration",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 32,
+            "family": "builds"
+          },
+          {
+            "type": "XcodeConnectionFields",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 37,
+            "family": "builds"
+          },
+          {
+            "type": "BuildHistoryRow",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 55,
+            "family": "builds"
+          },
+          {
+            "type": "BuildResultView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 74,
+            "family": "builds"
+          },
+          {
+            "type": "BuildTerminalContainer",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/BuildViews.swift",
+            "line": 111,
+            "family": "builds"
+          },
+          {
+            "type": "BuildSelectionPopup",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/BuildSelectionPopup.swift",
+            "line": 10,
+            "family": "builds"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BuildCardViews.swift",
+          "Sources/Mimic/BuildSelectionPopup.swift",
+          "Sources/Mimic/BuildViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/build-panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "9:109",
+        "9:733"
+      ]
+    },
+    {
+      "id": "buildOverlay",
+      "pattern": "buildOverlay",
+      "native": {
+        "views": [
+          {
+            "type": "BuildOverlayView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildActivityPanel.swift",
+            "line": 84,
+            "family": "buildOverlay"
+          },
+          {
+            "type": "BuildOverlayContent",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildActivityPanel.swift",
+            "line": 96,
+            "family": "buildOverlay"
+          },
+          {
+            "type": "BuildFloatingPanel",
+            "kind": "NSPanel",
+            "file": "Sources/Mimic/BuildActivityPanel.swift",
+            "line": 77,
+            "family": "buildOverlay"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BuildActivityPanel.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [],
+        "applicable": false,
+        "reason": "Нативная поверхность или поведение macOS; не вводить отсутствующую возможность Codex."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "9:1692"
+      ]
+    },
+    {
+      "id": "buildResources",
+      "pattern": "buildResources",
+      "native": {
+        "views": [
+          {
+            "type": "BuildXcodeRecoveryView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildXcodeRecoveryView.swift",
+            "line": 10,
+            "family": "buildResources"
+          },
+          {
+            "type": "BuildResourceReason",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildResourceRecoveryView.swift",
+            "line": 9,
+            "family": "buildResources"
+          },
+          {
+            "type": "BuildResourceRestoreButton",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildResourceRecoveryView.swift",
+            "line": 22,
+            "family": "buildResources"
+          },
+          {
+            "type": "BuildResourceRecoveryView",
+            "kind": "View",
+            "file": "Sources/Mimic/BuildResourceRecoveryView.swift",
+            "line": 43,
+            "family": "buildResources"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/BuildResourceRecoveryView.swift",
+          "Sources/Mimic/BuildXcodeRecoveryView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/build-panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "toolActionCards",
+      "pattern": "toolActionCards",
+      "native": {
+        "views": [
+          {
+            "type": "CleanupCardView",
+            "kind": "View",
+            "file": "Sources/Mimic/CleanupCardView.swift",
+            "line": 11,
+            "family": "toolActionCards"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CleanupCardView.swift"
+        ],
+        "applicable": true,
+        "sharedWith": [
+          "tools",
+          "shell"
+        ]
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts",
+          "Web/cleanup-card.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized",
+        "mini"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "468:3",
+        "252:2587",
+        "252:3928",
+        "252:23797",
+        "300:63098",
+        "300:63163",
+        "300:63238",
+        "300:63293",
+        "300:63456",
+        "301:63296",
+        "301:63583",
+        "301:63710",
+        "301:63817",
+        "301:64052",
+        "301:64159",
+        "303:63762",
+        "305:64875"
+      ]
+    },
+    {
+      "id": "ciActionCards",
+      "pattern": "ciActionCards",
+      "native": {
+        "views": [],
+        "files": [],
+        "applicable": true,
+        "sharedWith": [
+          "ciLaunch",
+          "shell"
+        ]
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "testPicker",
+      "pattern": "testPicker",
+      "native": {
+        "views": [],
+        "files": [],
+        "applicable": true,
+        "sharedWith": [
+          "builds"
+        ]
+      },
+      "web": {
+        "files": [
+          "Web/build-panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "ci",
+      "pattern": "ci",
+      "native": {
+        "views": [
+          {
+            "type": "CIStatusBadge",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 10,
+            "family": "ci"
+          },
+          {
+            "type": "CISection",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 22,
+            "family": "ci"
+          },
+          {
+            "type": "CIPipelineDetailsView",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 133,
+            "family": "ci"
+          },
+          {
+            "type": "CIWebButton",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 175,
+            "family": "ci"
+          },
+          {
+            "type": "CISettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 185,
+            "family": "ci"
+          },
+          {
+            "type": "GitLabMark",
+            "kind": "View",
+            "file": "Sources/Mimic/CIGitLabButton.swift",
+            "line": 11,
+            "family": "ci"
+          },
+          {
+            "type": "CIGitLabButton",
+            "kind": "View",
+            "file": "Sources/Mimic/CIGitLabButton.swift",
+            "line": 59,
+            "family": "ci"
+          },
+          {
+            "type": "CISkeleton",
+            "kind": "View",
+            "file": "Sources/Mimic/CISkeleton.swift",
+            "line": 9,
+            "family": "ci"
+          },
+          {
+            "type": "CIPipelineCard",
+            "kind": "View",
+            "file": "Sources/Mimic/CIPipelineCard.swift",
+            "line": 47,
+            "family": "ci"
+          },
+          {
+            "type": "CICompactSummaryView",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 6,
+            "family": "ci"
+          },
+          {
+            "type": "CICompactBody",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 30,
+            "family": "ci"
+          },
+          {
+            "type": "CICompactTiming",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 88,
+            "family": "ci"
+          },
+          {
+            "type": "CICompactProgress",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 117,
+            "family": "ci"
+          },
+          {
+            "type": "CIProjectName",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 135,
+            "family": "ci"
+          },
+          {
+            "type": "CICompactRuns",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 146,
+            "family": "ci"
+          },
+          {
+            "type": "CIActivitySection",
+            "kind": "View",
+            "file": "Sources/Mimic/CICompactViews.swift",
+            "line": 196,
+            "family": "ci"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CICompactViews.swift",
+          "Sources/Mimic/CIGitLabButton.swift",
+          "Sources/Mimic/CIPipelineCard.swift",
+          "Sources/Mimic/CISkeleton.swift",
+          "Sources/Mimic/CIViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/ci-compact.ts",
+          "Web/ci-details.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "ciLaunch",
+      "pattern": "ciLaunch",
+      "native": {
+        "views": [
+          {
+            "type": "CILaunchButton",
+            "kind": "View",
+            "file": "Sources/Mimic/CILaunchViews.swift",
+            "line": 10,
+            "family": "ciLaunch"
+          },
+          {
+            "type": "CILaunchPreferencesView",
+            "kind": "View",
+            "file": "Sources/Mimic/CILaunchViews.swift",
+            "line": 30,
+            "family": "ciLaunch"
+          },
+          {
+            "type": "CILaunchActions",
+            "kind": "View",
+            "file": "Sources/Mimic/CILaunchViews.swift",
+            "line": 46,
+            "family": "ciLaunch"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CILaunchViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts",
+          "Web/ci-branch-picker.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "ciConnection",
+      "pattern": "ciConnection",
+      "native": {
+        "views": [
+          {
+            "type": "CICredentialAccessView",
+            "kind": "View",
+            "file": "Sources/Mimic/CICredentialAccessView.swift",
+            "line": 10,
+            "family": "ciConnection"
+          },
+          {
+            "type": "CIConnectionSetupView",
+            "kind": "View",
+            "file": "Sources/Mimic/CIConnectionSetupView.swift",
+            "line": 9,
+            "family": "ciConnection"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CIConnectionSetupView.swift",
+          "Sources/Mimic/CICredentialAccessView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel-chrome.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "ciAnalysis",
+      "pattern": "ciAnalysis",
+      "native": {
+        "views": [
+          {
+            "type": "CIAnalysisButton",
+            "kind": "View",
+            "file": "Sources/Mimic/CIAnalysisButton.swift",
+            "line": 11,
+            "family": "ciAnalysis"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CIAnalysisButton.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/ci-details.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "ciRepair",
+      "pattern": "ciRepair",
+      "native": {
+        "views": [
+          {
+            "type": "CIRepairOptions",
+            "kind": "View",
+            "file": "Sources/Mimic/CIRepairOptions.swift",
+            "line": 10,
+            "family": "ciRepair"
+          },
+          {
+            "type": "CIRepairProgress",
+            "kind": "View",
+            "file": "Sources/Mimic/CIRepairOptions.swift",
+            "line": 31,
+            "family": "ciRepair"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/CIRepairOptions.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/ci-repair.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "simulator",
+      "pattern": "simulator",
+      "native": {
+        "views": [
+          {
+            "type": "RecentSimulatorsView",
+            "kind": "View",
+            "file": "Sources/Mimic/SimulatorViews.swift",
+            "line": 9,
+            "family": "simulator"
+          },
+          {
+            "type": "SimulatorCompactDevices",
+            "kind": "View",
+            "file": "Sources/Mimic/SimulatorViews.swift",
+            "line": 24,
+            "family": "simulator"
+          },
+          {
+            "type": "SimulatorDeviceCard",
+            "kind": "View",
+            "file": "Sources/Mimic/SimulatorViews.swift",
+            "line": 119,
+            "family": "simulator"
+          },
+          {
+            "type": "SimulatorRefreshButton",
+            "kind": "View",
+            "file": "Sources/Mimic/SimulatorViews.swift",
+            "line": 302,
+            "family": "simulator"
+          },
+          {
+            "type": "SimulatorCatalogContent",
+            "kind": "View",
+            "file": "Sources/Mimic/SimulatorViews.swift",
+            "line": 311,
+            "family": "simulator"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/SimulatorViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/simulator.ts",
+          "Web/simulator-connection.ts",
+          "Web/simulator-input.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "20:1373"
+      ]
+    },
+    {
+      "id": "aiUsage",
+      "pattern": "aiUsage",
+      "native": {
+        "views": [
+          {
+            "type": "AICompactProviders",
+            "kind": "View",
+            "file": "Sources/Mimic/AICompactViews.swift",
+            "line": 123,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AICompactColumns",
+            "kind": "View",
+            "file": "Sources/Mimic/AICompactViews.swift",
+            "line": 137,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AICompactBody",
+            "kind": "View",
+            "file": "Sources/Mimic/AICompactViews.swift",
+            "line": 167,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AICompactTrendView",
+            "kind": "View",
+            "file": "Sources/Mimic/AICompactViews.swift",
+            "line": 204,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AICompactWindowView",
+            "kind": "View",
+            "file": "Sources/Mimic/AICompactViews.swift",
+            "line": 262,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageTrendPopoverAnchor",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/AIUsageTrendPopover.swift",
+            "line": 11,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageTrendView",
+            "kind": "View",
+            "file": "Sources/Mimic/AIUsageTrendViews.swift",
+            "line": 12,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageTrendDetail",
+            "kind": "View",
+            "file": "Sources/Mimic/AIUsageTrendViews.swift",
+            "line": 69,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageSection",
+            "kind": "View",
+            "file": "Sources/Mimic/AIUsageViews.swift",
+            "line": 24,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageProviderView",
+            "kind": "View",
+            "file": "Sources/Mimic/AIUsageViews.swift",
+            "line": 62,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageTrendAnchorView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/AIUsageTrendPopover.swift",
+            "line": 24,
+            "family": "aiUsage"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/AICompactViews.swift",
+          "Sources/Mimic/AIUsageTrendPopover.swift",
+          "Sources/Mimic/AIUsageTrendViews.swift",
+          "Sources/Mimic/AIUsageViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [],
+        "applicable": false,
+        "reason": "Нативная поверхность или поведение macOS; не вводить отсутствующую возможность Codex."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "218:2351",
+        "222:2310"
+      ]
+    },
+    {
+      "id": "aiAnalysis",
+      "pattern": "aiAnalysis",
+      "native": {
+        "views": [
+          {
+            "type": "AnalysisView",
+            "kind": "View",
+            "file": "Sources/Mimic/AIViews.swift",
+            "line": 11,
+            "family": "aiAnalysis"
+          },
+          {
+            "type": "AnalysisEditor",
+            "kind": "View",
+            "file": "Sources/Mimic/AIViews.swift",
+            "line": 20,
+            "family": "aiAnalysis"
+          },
+          {
+            "type": "AIIntegrationsSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/AIViews.swift",
+            "line": 148,
+            "family": "aiAnalysis"
+          },
+          {
+            "type": "AIProviderSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/AIViews.swift",
+            "line": 191,
+            "family": "aiAnalysis"
+          },
+          {
+            "type": "OpenCodeSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/OpenCodeSettingsView.swift",
+            "line": 11,
+            "family": "aiAnalysis"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/AIViews.swift",
+          "Sources/Mimic/OpenCodeSettingsView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "workItem",
+      "pattern": "workItem",
+      "native": {
+        "views": [
+          {
+            "type": "WorkCardView",
+            "kind": "View",
+            "file": "Sources/Mimic/WorkCardView.swift",
+            "line": 7,
+            "family": "workItem"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/WorkCardView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/work-panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": [
+        "273:36691",
+        "273:38284",
+        "273:60021"
+      ]
+    },
+    {
+      "id": "taskHistory",
+      "pattern": "taskHistory",
+      "native": {
+        "views": [
+          {
+            "type": "TaskTechnicalData",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskResultViews.swift",
+            "line": 29,
+            "family": "taskHistory"
+          },
+          {
+            "type": "DiagnosticOutputView",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskResultViews.swift",
+            "line": 76,
+            "family": "taskHistory"
+          },
+          {
+            "type": "TaskHistoryContent",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskViews.swift",
+            "line": 29,
+            "family": "taskHistory"
+          },
+          {
+            "type": "TaskDetails",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskViews.swift",
+            "line": 64,
+            "family": "taskHistory"
+          },
+          {
+            "type": "TaskHistoryRowLabel",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskViews.swift",
+            "line": 130,
+            "family": "taskHistory"
+          },
+          {
+            "type": "LegacyHistoryRow",
+            "kind": "View",
+            "file": "Sources/Mimic/TaskViews.swift",
+            "line": 174,
+            "family": "taskHistory"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/TaskResultViews.swift",
+          "Sources/Mimic/TaskViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "profilePanel",
+      "pattern": "profilePanel",
+      "native": {
+        "views": [
+          {
+            "type": "ProfilePanelView",
+            "kind": "View",
+            "file": "Sources/Mimic/ProfilePanelView.swift",
+            "line": 106,
+            "family": "profilePanel"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/ProfilePanelView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/profile-panel.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "serviceTools",
+      "pattern": "serviceTools",
+      "native": {
+        "views": [
+          {
+            "type": "ServiceToolView",
+            "kind": "View",
+            "file": "Sources/Mimic/ServiceToolView.swift",
+            "line": 78,
+            "family": "serviceTools"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/ServiceToolView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/service-tool.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "Mini",
+        "Full",
+        "Extended"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "diagnostics",
+      "pattern": "diagnostics",
+      "native": {
+        "views": [
+          {
+            "type": "FrameDiagnosticsView",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/FrameDiagnosticsView.swift",
+            "line": 34,
+            "family": "diagnostics"
+          },
+          {
+            "type": "FrameDiagnosticsSettingsView",
+            "kind": "View",
+            "file": "Sources/Mimic/FrameDiagnosticsView.swift",
+            "line": 214,
+            "family": "diagnostics"
+          },
+          {
+            "type": "InterfaceMapView",
+            "kind": "View",
+            "file": "Sources/Mimic/InterfaceMapView.swift",
+            "line": 23,
+            "family": "diagnostics"
+          },
+          {
+            "type": "FrameDiagnosticsNativeView",
+            "kind": "NSView",
+            "file": "Sources/Mimic/FrameDiagnosticsView.swift",
+            "line": 54,
+            "family": "diagnostics"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/FrameDiagnosticsView.swift",
+          "Sources/Mimic/InterfaceMapView.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [],
+        "applicable": false,
+        "reason": "Нативная поверхность или поведение macOS; не вводить отсутствующую возможность Codex."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "panelFeedback",
+      "pattern": "panelFeedback",
+      "native": {
+        "views": [
+          {
+            "type": "PanelNoticeBanner",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelNotice.swift",
+            "line": 96,
+            "family": "panelFeedback"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/PanelNotice.swift"
+        ],
+        "applicable": true,
+        "sharedWith": [
+          "shell",
+          "settings"
+        ]
+      },
+      "web": {
+        "files": [
+          "Web/panel-feedback.ts",
+          "Web/panel-transport.ts",
+          "Web/mcp-panel-transport.ts"
+        ],
+        "applicable": true,
+        "reason": null
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "content-sized"
+      ],
+      "states": [
+        "ready",
+        "focus",
+        "hover",
+        "pressed",
+        "disabled",
+        "loading",
+        "empty",
+        "error"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    },
+    {
+      "id": "macroPreview",
+      "pattern": "macroPreview",
+      "native": {
+        "views": [
+          {
+            "type": "MacroLauncherPreview",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 35,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroPreviewSquare",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 200,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroPreviewCatalog",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 227,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroPreviewEditor",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 343,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroPreviewReview",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 462,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroPreviewRunView",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 507,
+            "family": "macroPreview"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/MacroPreviewViews.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/macro-preview.ts",
+          "Web/panel.ts"
+        ],
+        "applicable": true,
+        "reason": "Fixture-only preview; rendered when a macro preview snapshot is available."
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "mini",
+        "wide"
+      ],
+      "states": [
+        "ready",
+        "editing",
+        "catalog",
+        "review",
+        "working",
+        "conflict",
+        "push",
+        "accepted",
+        "completed",
+        "cancelled"
+      ],
+      "textScale": [
+        1,
+        2
+      ],
+      "figmaNodes": []
+    }
+  ]
+}

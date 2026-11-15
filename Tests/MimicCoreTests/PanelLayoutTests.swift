@@ -58,6 +58,42 @@ struct PanelLayoutTests {
         #expect(store.prepareForPresentation(.codex).revision == codex.revision)
     }
 
+    @Test @MainActor func cleanupMigrationRetainsFirstPositionAndFixedSize() throws {
+        let suite = "PanelCleanup." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PanelLayoutStore(defaults: defaults)
+        let desktop = [
+            PanelLayoutRow(slots: [nil, .fullCleanup]),
+            PanelLayoutRow(slots: [.derivedDataCleanup, .builds]),
+            PanelLayoutRow(slots: [.ci])
+        ]
+        let codex = [PanelLayoutRow(slots: [.derivedDataCleanup]), PanelLayoutRow(slots: [.fullCleanup])]
+        for (surface, rows) in [(PanelSurface.desktop, desktop), (.codex, codex)] {
+            defaults.set(try JSONEncoder().encode(PanelLayout(revision: 12, rows: rows)), forKey: "panelLayout." + surface.rawValue)
+        }
+        let migrated = store.prepareForPresentation(.desktop)
+        #expect(migrated.revision == 13)
+        #expect(migrated.rows.map(\.id) == desktop.map(\.id))
+        #expect(migrated.rows.map(\.slots) == [[nil, .cleanup], [nil, .builds], [.ci]])
+        #expect(store.load(.desktop) == migrated)
+        #expect(store.prepareForPresentation(.codex).rows == [PanelLayoutRow(id: codex[0].id, slots: [.cleanup, nil])])
+        defaults.removeObject(forKey: "panelLayout." + PanelSurface.codex.rawValue)
+        #expect(!store.load(.codex).blocks.contains(.cleanup))
+
+        var layout = store.load(.codex)
+        try layout.add(.cleanup)
+        #expect(layout.size(of: .cleanup) == .mini)
+        #expect(throws: PanelLayoutError.invalid) { try layout.resize(.cleanup, to: .full) }
+        var replacement = store.load(.codex)
+        try replacement.replace(.bootstrap, with: .cleanup)
+        #expect(replacement.rows.first?.slots == [.cleanup, nil])
+        var drag = PanelDragTransaction(origin: layout, block: .cleanup)
+        let accepted = drag.propose(.boundary(before: layout.rows.first?.id), size: .full, miniSlot: 1, surface: .codex)
+        #expect(accepted)
+        #expect(drag.preview.rows.first?.slots[1] == .cleanup)
+    }
+
     @Test func sizeAndSideInsertionAreAtomicAndPreserveAllNeighbours() throws {
         let original = PanelLayout.standard(for: .desktop), ids = [UUID(), UUID(), UUID()]
         var mini = original

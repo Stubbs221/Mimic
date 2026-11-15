@@ -67,8 +67,22 @@ struct CacheCleanupTests {
         #expect(result.0 == 0)
         #expect(!FileManager.default.fileExists(atPath: target.path))
         #expect(result.1.contains("removed 10/10 cache entries"))
+        #expect(result.1.contains("Mimic cleanup progress: entries 4/11"))
+        #expect(CleanupProgress.latest(in: result.1 + "\n") == CleanupProgress(unit: .entries, completed: 11, total: 11))
         #expect(result.1.contains("cleanup complete"))
         #expect(try fixture.run(.derivedDataCleanup).0 == 0)
+    }
+
+    @Test
+    func fullCleanupReportsCompletedCacheStagesAndIgnoresPartialLines() throws {
+        let fixture = try CleanupFixture(); defer { fixture.cleanUp() }
+        let (code, output) = try fixture.run(.fullCleanup)
+        #expect(code == 0)
+        for completed in 0...4 {
+            #expect(output.contains("Mimic cleanup progress: caches \(completed)/4"))
+        }
+        let progress = CleanupProgress.latest(in: output + "\r\nMimic cleanup progress: caches 9/")
+        #expect(progress == CleanupProgress(unit: .caches, completed: 4, total: 4))
     }
 
     @Test

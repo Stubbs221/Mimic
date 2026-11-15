@@ -43,6 +43,7 @@ extension TaskCoordinator {
     }
     func canLaunchTool(_ tool: ProjectTool) -> Bool {
         project != nil && !switchingBranch && !admissionsClosed && pendingCount < 100 && readiness[tool.action] == [] && !toolActive(tool)
+            && (!tool.isCleanup || activeCleanup == nil)
     }
     /// UI launches retain the form; the execution owner still validates profile and checkout.
     func launchTool(_ tool: ProjectTool, generation: GenerationRequest? = nil) {
@@ -56,5 +57,53 @@ extension TaskCoordinator {
         revealSection(.tool(.generation), source: source)
         selectedProjectTool = tool; panelLayout.expanded = .utils
         scrollPanel(to: PanelBlockKind.utils.scrollID, source: source)
+    }
+
+    /// Preparing a cleanup can hold the queue even though its task still reads as queued.
+    func cleanupPhase(_ record: TaskRecord) -> String {
+        switch launchState {
+        case .checking(record.id): return "checking"
+        case .closingXcode(record.id): return "closing"
+        case .blockedByXcode(record.id): return "blocked"
+        default:
+            if cleanupAdmission?.id == record.id, !records.contains(where: { $0.id == record.id }) {
+                return record.status == .cancelled ? "cancelling" : "checking"
+            }
+            return record.status.rawValue
+        }
+    }
+
+    func latestCleanupResult(checkout: String) -> TaskRecord? {
+        let latest = records.filter {
+            $0.project.path == checkout && $0.cleanupTool != nil && $0.finishedAt != nil
+        }.max { ($0.finishedAt ?? $0.createdAt) < ($1.finishedAt ?? $1.createdAt) }
+        if let rejected = cleanupAdmissionResult, rejected.project.path == checkout,
+           let finishedAt = rejected.finishedAt, latest?.finishedAt.map({ $0 < finishedAt }) ?? true {
+            return rejected
+        }
+        return latest
+    }
+}
+
+// MARK: - Cleanup identity
+
+extension ProfileExecution {
+    /// Use the declared tool role, or an explicit cache cleanup step in a custom action.
+    var cleanupTool: ProjectTool? {
+        switch binding?.role {
+        case .fullCleanup: return .fullCleanup
+        case .derivedDataCleanup: return .derivedDataCleanup
+        default:
+            let steps = action?.steps.compactMap(\.cleanup) ?? []
+            if steps.contains("full") { return .fullCleanup }
+            return steps.contains("derivedData") ? .derivedDataCleanup : nil
+        }
+    }
+}
+
+extension TaskRecord {
+    var cleanupTool: ProjectTool? {
+        if let profileExecution { return profileExecution.cleanupTool }
+        return action.isCleanup ? ProjectTool(rawValue: action.rawValue) : nil
     }
 }

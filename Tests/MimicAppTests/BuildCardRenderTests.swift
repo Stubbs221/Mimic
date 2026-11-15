@@ -159,7 +159,7 @@ import MimicCore
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for full in [false, true] {
             model.panelLayout.begin()
-            model.panelLayout.edit { $0.rows = full ? [.init(slots: [.builds]), .init(slots: [.bootstrap, .derivedDataCleanup])] : [.init(slots: [.builds, .derivedDataCleanup]), .init(slots: [.bootstrap])] }
+            model.panelLayout.edit { $0.rows = full ? [.init(slots: [.builds]), .init(slots: [.bootstrap, .cleanup])] : [.init(slots: [.builds, .cleanup]), .init(slots: [.bootstrap])] }
             model.panelLayout.finish()
             for (width, scale) in [(CGFloat(360), CGFloat(1)), (560, 1), (560, 1.5)] { for dark in [false, true] {
                 let frames = PanelFrameStore()

@@ -221,14 +221,16 @@ struct NativeRetroTitle: View {
                 .foregroundStyle(.white).lineLimit(1).mimicHelp(title)
                 .shadow(color: xp ? Color(nsColor: NativeRetro.rgb(0x0f0f8a)) : .clear, radius: 0, x: 1, y: 1)
             Spacer(minLength: 0)
-            Button(action: action) { Color.clear.frame(width: xp ? 21 : 16, height: xp ? 21 : 14) }
-                .buttonStyle(NativeRetroPrimitiveButtonStyle(height: xp ? 21 : 14, caption: expanded ? "restore" : "maximize"))
-                .accessibilityLabel(text(expanded ? "panel.collapsed" : "panel.expanded") + ": " + title)
-                .accessibilityIdentifier("panel.caption." + block.rawValue).background(PanelControlRegion())
+            if !block.isMiniOnly {
+                Button(action: action) { Color.clear.frame(width: xp ? 21 : 16, height: xp ? 21 : 14) }
+                    .buttonStyle(NativeRetroPrimitiveButtonStyle(height: xp ? 21 : 14, caption: expanded ? "restore" : "maximize"))
+                    .accessibilityLabel(text(expanded ? "panel.collapsed" : "panel.expanded") + ": " + title)
+                    .accessibilityIdentifier("panel.caption." + block.rawValue).background(PanelControlRegion())
+            }
         }.padding(.leading, xp ? 7 : 5).padding(.trailing, 3)
             .frame(height: NativeRetro.titleHeight(theme.appearance) * textScale)
             .background(NativeRetroArtwork(appearance: theme.appearance, kind: .title))
-            .background(PanelDragHeaderRegion()).accessibilityValue(disclosureValue(expanded))
+            .background(PanelDragHeaderRegion()).accessibilityValue(block.isMiniOnly ? "" : disclosureValue(expanded))
     }
 }
 

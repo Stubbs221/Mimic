@@ -131,7 +131,7 @@ export class CardDragController {
   const valid=s.x>=0&&s.x<=innerWidth&&s.y>=0&&s.y<=innerHeight&&point.x>=0&&point.x<=grid.width&&point.y>=0&&point.y<=bottom+32&&
    !hit?.closest('.context-bar,.panel-toolbar,header,.block-catalog');
   const zone=valid?resizeZone(point.x,grid.width):null;
-  const resized=advanceDwell?s.resize.update(zone,{x:s.x,y:s.y},performance.now()):false;
+  const resized=advanceDwell&&s.block!=='cleanup'?s.resize.update(zone,{x:s.x,y:s.y},performance.now()):false;
   const moved=!s.lastHit||point.x!==s.lastHit.x||point.y!==s.lastHit.y;
   const held=s.placeholder;
   const retaining=valid&&!resized&&s.preview.valid&&held&&point.x>=held.x-12&&point.x<=held.x+held.width+12&&point.y>=held.y-12&&point.y<=held.y+held.height+12;
@@ -139,7 +139,8 @@ export class CardDragController {
   if(valid&&!retaining&&(moved||resized||s.target===null)){
    const target=this.resolve(s,cells,point,resized);
    const before=s.node.getBoundingClientRect();
-   s.valid=s.preview.propose(target,s.resize.size,zone==='right'?1:0);
+   const side=s.block==='cleanup'?(point.x<grid.width/2?0:1):(zone==='right'?1:0);
+   s.valid=s.preview.propose(target,s.resize.size,side);
    if(s.valid){
     s.target=s.preview.target;const next=s.preview.preview;
     if(JSON.stringify(next.rows)!==JSON.stringify(this.layout!.rows)){

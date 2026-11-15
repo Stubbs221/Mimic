@@ -136,7 +136,10 @@ import MimicCore
         dragging = nil; dragTransaction = nil; dragPreview = nil
         return active
     }
-    func open(_ block: PanelBlockKind) { expanded = expanded == block ? nil : block; catalogVisible = false }
+    func open(_ block: PanelBlockKind) {
+        guard !block.isMiniOnly else { return }
+        expanded = expanded == block ? nil : block; catalogVisible = false
+    }
     func reset() { edit { $0.rows = PanelLayout.standard(for: .desktop).rows } }
 }
 
@@ -212,9 +215,10 @@ struct PanelGridLayout: Layout {
                 // An expanded card owns its row; invisible siblings must not set its height.
                 if let expanded, row.blocks.contains(expanded), cells[index].block != expanded { continue }
                 let full = row.size == .full || cells[index].block == expanded
-                let itemWidth = full || singleColumn ? width : (width - gap) / 2
+                let half = !full && (!singleColumn || cells[index].block?.isMiniOnly == true)
+                let itemWidth = half ? (width - gap) / 2 : width
                 let size = subviews[index].sizeThatFits(ProposedViewSize(width: itemWidth, height: nil))
-                frames[index] = CGRect(x: full || singleColumn ? 0 : CGFloat(cells[index].slot) * (itemWidth + gap), y: y, width: itemWidth, height: size.height)
+                frames[index] = CGRect(x: half ? CGFloat(cells[index].slot) * (itemWidth + gap) : 0, y: y, width: itemWidth, height: size.height)
                 height = max(height, size.height)
                 if singleColumn && !full { y += size.height + gap; height = 0 }
             }
@@ -247,19 +251,29 @@ struct PanelGrid: View {
     init(model: TaskCoordinator, layout: PanelLayoutController, frameStore: PanelFrameStore = PanelFrameStore()) {
         self.model = model; self.layout = layout; _frameStore = State(initialValue: frameStore)
     }
-    private var visibleExpansion: PanelBlockKind? { layout.editing || layout.removing || layout.dragging != nil ? nil : layout.expanded }
+    private var visibleExpansion: PanelBlockKind? {
+        layout.editing || layout.removing || layout.dragging != nil || layout.expanded?.isMiniOnly == true ? nil : layout.expanded
+    }
     private var policy: MimicMotionPolicy { MimicMotionPolicy(source: .pointer, reduceMotion: model.motionSettings.nativeReduceMotion, multiplier: model.motionSettings.multiplier, retro: theme.retro) }
     private var accessibility = MimicAccessibility()
     private var rows: [PanelLayoutRow] {
         var rows = layout.layout.rows.map { row in
             var row = row; row.slots = row.slots.map { block in block.flatMap { $0.isCustom && layout.customPanels[$0] == nil && layout.servicePanels[$0] == nil ? nil : $0 } }; return row
         }.filter { !$0.blocks.isEmpty }
-        if let block = layout.expanded, !layout.layout.blocks.contains(block) { rows.insert(PanelLayoutRow(id: transientID, slots: [block]), at: 0) }
+        if let block = layout.expanded, !block.isMiniOnly, !layout.layout.blocks.contains(block) {
+            rows.insert(PanelLayoutRow(id: transientID, slots: [block]), at: 0)
+        }
         return rows
     }
     @State private var transientID = UUID()
     private var cells: [PanelGridCell] {
-        rows.flatMap { row in row.slots.enumerated().map { PanelGridCell(row: row.id, slot: $0.offset, block: $0.element) } }
+        rows.flatMap { row in
+            let suppressEmptyHalf = textScale > 1.2 && !layout.editing && layout.dragging == nil && row.blocks == [.cleanup]
+            return row.slots.enumerated().compactMap { slot, block -> PanelGridCell? in
+                if suppressEmptyHalf && block == nil { return nil }
+                return PanelGridCell(row: row.id, slot: slot, block: block)
+            }
+        }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: MimicMetrics.large) {
@@ -291,7 +305,7 @@ struct PanelGrid: View {
                         if let block = cell.block { card(block, row: cell.row) }
                         else { emptySlot(cell) }
                     }.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).disabled(hidden).accessibilityHidden(hidden)
-                        .modifier(PanelCardFeedback(enabled: cell.block != nil && !hidden, lifted: layout.dragging == cell.block && cell.block != nil,
+                        .modifier(PanelCardFeedback(enabled: cell.block != nil && cell.block != .cleanup && !hidden, lifted: layout.dragging == cell.block && cell.block != nil,
                                                     morphScale: dragMorphScale, grabAnchor: grabAnchor, policy: policy))
                         .transaction { if layout.dragging == cell.block && cell.block != nil { $0.animation = nil } }
                 }
@@ -386,6 +400,7 @@ struct PanelGrid: View {
         let expanded = visibleExpansion == block
         let compactTools = block == .utils && !expanded && !layout.editing
         let compactSimulators = block == .simulators && !expanded && theme.tiled
+        let compactCleanup = block == .cleanup && !layout.editing
         return VStack(alignment: .leading, spacing: 0) {
             // The retained zero-height catalog must not reserve a trailing gap below favorites.
             VStack(alignment: .leading, spacing: compactTools ? 0 : compactSimulators ? 8 : block == .ci ? 4 : 6) {
@@ -399,6 +414,8 @@ struct PanelGrid: View {
                         .id(project.path + project.branch + project.commit + snapshot.revision + block.rawValue)
                 } else if block == .workItem, !layout.editing {
                     WorkCardView(model: model, full: expanded || layout.layout.size(of: block) == .full)
+                } else if compactCleanup {
+                    CleanupCardView(model: model)
                 } else if block == .bootstrap, !layout.editing {
                     BootstrapCard(model: model, mode: expanded ? .expanded : layout.layout.size(of: block) == .full ? .full : .mini,
                                   header: theme.retro ? nil : AnyView(blockHeader(block, expanded: expanded)), hidesDefaultHeader: theme.retro)
@@ -422,7 +439,7 @@ struct PanelGrid: View {
                     }
                 }
                 // Bootstrap owns its retained subtree; another hidden card would reserve spacing and reparent its screen.
-                if block != .bootstrap && block != .workItem && !block.isCustom {
+                if block != .bootstrap && block != .workItem && !block.isCustom && !block.isMiniOnly {
                     // A single container prevents retained ForEach children from reserving collapsed row gaps.
                     MimicCollapse(expanded: expanded, source: layout.dragging == nil ? model.navigationSource : .keyboard, retainsContent: true) {
                         VStack(alignment: .leading, spacing: 8) { content(block) }
@@ -432,11 +449,11 @@ struct PanelGrid: View {
                             .background(PanelControlRegion())
                     }.frame(minWidth: 0, maxWidth: .infinity)
                 }
-            }.frame(maxHeight: (block == .ci || block == .ai || block == .simulators || block == .utils) && !expanded && !layout.editing ? .infinity : nil, alignment: .topLeading)
+            }.frame(maxHeight: (compactCleanup || (block == .ci || block == .ai || block == .simulators || block == .utils) && !expanded && !layout.editing) ? .infinity : nil, alignment: .topLeading)
                 // Bootstrap marks only its controls and terminal so its text and free surface can disclose.
                 // Other hosted forms retain their whole-surface control exclusion.
-                .background { if block != .bootstrap || layout.editing { PanelControlRegion() } }
-        }.padding(block == .bootstrap || block == .ci ? EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12) : block == .workItem && !expanded ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : compactSimulators ? SimulatorCompactLayout.tileInsets : MimicMetrics.cardInsets)
+                .background { if block != .bootstrap && !compactCleanup || layout.editing { PanelControlRegion() } }
+        }.padding(block == .bootstrap || block == .ci || compactCleanup ? EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12) : block == .workItem && !expanded ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : compactSimulators ? SimulatorCompactLayout.tileInsets : MimicMetrics.cardInsets)
             .padding(.top, theme.retro ? NativeRetro.titleHeight(theme.appearance) * textScale + (theme.appearance == .windows95 ? 3 : 0) : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             // Content changes never give one collapsed tile a different height from its neighbours.
             .frame(height: expanded ? nil : MimicMetrics.collapsedCardHeight * (theme.tiled ? max(1, textScale) : 1), alignment: .topLeading)
@@ -463,7 +480,7 @@ struct PanelGrid: View {
                 }
             }
             .environment(\.mimicInsideSurface, true)
-            .modifier(PanelCardTooltip(message: text(layout.removing ? "panel.layout.remove" : "panel.layout.drag.hint"), preservesChildHelp: (block == .bootstrap || block == .builds || block == .workItem || block == .ci) && !layout.removing))
+            .modifier(PanelCardTooltip(message: text(layout.removing ? "panel.layout.remove" : "panel.layout.drag.hint"), preservesChildHelp: (compactCleanup || block == .bootstrap || block == .builds || block == .workItem || block == .ci) && !layout.removing))
             .id(block.scrollID).accessibilityIdentifier("panel.block." + block.rawValue)
     }
     private func blockHeader(_ block: PanelBlockKind, expanded: Bool) -> some View {
@@ -492,8 +509,10 @@ struct PanelGrid: View {
                     .background(PanelDragHeaderRegion())
                 Spacer(minLength: 0)
                 Menu {
-                    Button(text("panel.layout.full")) { layout.edit(preserving: block) { try $0.resize(block, to: .full) } }
-                    Button(text("panel.layout.mini")) { layout.edit(preserving: block) { try $0.resize(block, to: .mini) } }
+                    if !block.isMiniOnly {
+                        Button(text("panel.layout.full")) { layout.edit(preserving: block) { try $0.resize(block, to: .full) } }
+                        Button(text("panel.layout.mini")) { layout.edit(preserving: block) { try $0.resize(block, to: .mini) } }
+                    }
                     Button(text("panel.layout.up")) { move(block, direction: -1) }
                     Button(text("panel.layout.down")) { move(block, direction: 1) }
                     Menu(text("panel.layout.replace")) {
@@ -539,9 +558,11 @@ struct PanelGrid: View {
                 layout.edit(preserving: block) { try $0.resize(block, to: .mini); try $0.move(block, to: row.id, slot: row.slots.firstIndex(of: nil) ?? 1) }
             }
         }
-        return [
+        let resize: [NativeRetroMenuEntry] = block.isMiniOnly ? [] : [
             .init(text("panel.layout.full"), enabled: enabled) { layout.edit(preserving: block) { try $0.resize(block, to: .full) } },
-            .init(text("panel.layout.mini"), enabled: enabled) { layout.edit(preserving: block) { try $0.resize(block, to: .mini) } },
+            .init(text("panel.layout.mini"), enabled: enabled) { layout.edit(preserving: block) { try $0.resize(block, to: .mini) } }
+        ]
+        return resize + [
             .init(text("panel.layout.up"), enabled: enabled) { move(block, direction: -1) },
             .init(text("panel.layout.down"), enabled: enabled) { move(block, direction: 1) },
             .init(text("panel.layout.replace"), enabled: { enabled() && !replacements.isEmpty }, children: replacements),
@@ -596,7 +617,7 @@ struct PanelGrid: View {
         let bottom = geometry.map(\.frame.maxY).max() ?? 0
         let valid = visible && point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= bottom + 32
         let zone = valid ? PanelDragResize.Zone.resolve(x: point.x, width: width) : nil
-        let resized = advanceDwell && dragResize?.update(zone: zone, pointer: pointer, time: time) == true
+        let resized = !block.isMiniOnly && advanceDwell && dragResize?.update(zone: zone, pointer: pointer, time: time) == true
         if resized { dragMorphPending = true }
         if let dragMorph { dragMorphScale = dragMorph.scale(at: time) }
         if !valid {
@@ -609,7 +630,8 @@ struct PanelGrid: View {
             let target = PanelDragGeometry.retainedTarget(point: point, block: block, layout: current, cells: geometry,
                                                          current: layout.acceptedDragTarget, size: dragResize?.size ?? .full, resized: resized)
             withAnimation(policy.animation(.dragGeometry)) {
-                dragValid = layout.previewDrag(at: target, size: dragResize?.size, miniSlot: zone?.slot)
+                let side = block.isMiniOnly ? (point.x < width / 2 ? 0 : 1) : zone?.slot
+                dragValid = layout.previewDrag(at: target, size: dragResize?.size, miniSlot: side)
             }
         }
         lastHitPoint = point
@@ -632,7 +654,7 @@ struct PanelGrid: View {
         layout.edit(preserving: block) { try $0.move(block, before: row) }
     }
     private func open(_ block: PanelBlockKind) {
-        guard !layout.editing, layout.dragging == nil else { return }
+        guard !block.isMiniOnly, !layout.editing, layout.dragging == nil else { return }
         if block == .builds, let record = model.builds.panelActivity, !record.status.isPending { model.showBuildResult(record.id); return }
         let policy = MimicMotionPolicy(source: .current, reduceMotion: model.motionSettings.nativeReduceMotion, multiplier: model.motionSettings.multiplier, retro: theme.retro)
         withAnimation(policy.moves ? policy.animation(.disclosure) : nil) { layout.open(block) }
@@ -734,7 +756,7 @@ extension PanelBlockKind {
         case .simulators: .simulators
         case .usage: .ai
         case .tool(let action):
-            switch action { case .generation: .utils; case .localization: .localization; case .proto: .protocols; case .format: .format; case .fullCleanup: .fullCleanup; case .derivedDataCleanup: .derivedDataCleanup; default: nil }
+            switch action { case .generation, .fullCleanup, .derivedDataCleanup: .utils; case .localization: .localization; case .proto: .protocols; case .format: .format; default: nil }
         default: nil
         }
     }

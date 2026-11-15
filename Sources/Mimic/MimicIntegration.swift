@@ -142,6 +142,7 @@ import MimicCore
         result["isPreview"] = .bool(record.profileExecution?.preview == true)
         result["startedAt"] = record.startedAt.map { .string($0.ISO8601Format()) } ?? .null
         result["finishedAt"] = record.finishedAt.map { .string($0.ISO8601Format()) } ?? .null
+        if record.cleanupTool != nil { result["cleanupPhase"] = .string(model.cleanupPhase(record)) }
         if record.action == .bootstrap {
             let phase: String
             switch self.model.launchState {
@@ -164,6 +165,36 @@ import MimicCore
             result["error"] = record.error.map(BridgeValue.string) ?? .null
         }
         return .object(result)
+    }
+
+    /// Only disclose the current checkout's cleanup identity and controls.
+    private func cleanupState(for current: ProjectContext?) -> BridgeValue {
+        let active = model.activeCleanup
+        let elsewhere = active.map { $0.project.path != current?.path } ?? false
+        var fields: [String: BridgeValue] = ["busyElsewhere": .bool(elsewhere)]
+        if let active, !elsewhere, let tool = active.cleanupTool {
+            var activity: [String: BridgeValue] = [
+                "id": .string(active.id.uuidString), "toolID": .string(tool.rawValue),
+                "phase": .string(model.cleanupPhase(active)),
+                "canCancel": .bool(active.status == .queued || active.status == .running)
+            ]
+            if let progress = model.cleanupProgress[active.id] {
+                activity["progress"] = .object([
+                    "unit": .string(progress.unit.rawValue),
+                    "completed": .number(Double(progress.completed)), "total": .number(Double(progress.total))
+                ])
+            }
+            fields["active"] = .object(activity)
+        }
+        if let current, let result = model.latestCleanupResult(checkout: current.path),
+           let tool = result.cleanupTool, let finishedAt = result.finishedAt {
+            fields["result"] = .object([
+                "id": .string(result.id.uuidString), "status": .string(result.status.rawValue),
+                "toolID": .string(tool.rawValue),
+                "finishedAtMS": .number(finishedAt.timeIntervalSince1970 * 1000)
+            ])
+        }
+        return .object(fields)
     }
     private func remote(_ run: RemoteTestRun) -> BridgeValue {
         .object(["id": .string(run.id.uuidString), "branch": .string(run.branch), "plan": .string(run.plan.rawValue), "status": .string(run.status), "createdAt": .string(run.createdAt.ISO8601Format()), "updatedAt": run.updatedAt.map { .string($0.ISO8601Format()) } ?? .null, "error": run.error.map { .string(text($0)) } ?? .null, "jenkinsURL": (run.buildURL ?? run.queueURL).map { .string($0.absoluteString) } ?? .null, "gitlabURL": run.pipelineURL.map { .string($0.absoluteString) } ?? .null, "allureURL": run.allureURL.map { .string($0.absoluteString) } ?? .null, "pipelineID": run.pipelineID.map { .number(Double($0)) } ?? .null, "sha": run.sha.map(BridgeValue.string) ?? .null, "jobs": .array(run.jobs.map { .object(["name": .string($0.name), "status": .string($0.status), "allowFailure": .bool($0.allowFailure), "url": .string($0.url.absoluteString)]) })])
@@ -203,6 +234,7 @@ import MimicCore
             return .object(item)
         }
         var fields: [String: BridgeValue] = ["branchRebase": .bool(current.map { model.branchSwitch.rebaseEnabled(path: $0.path) } ?? false), "branchSwitch": current.flatMap { model.branchSwitch.latest(path: $0.path) }.map(Self.branchMetadata) ?? .null, "checkoutLocked": .bool(model.switchingBranch), "toolsPreferences": (try? BridgeValue.encode(model.toolsPreferences.value)) ?? .null, "ciSummaries": .array(ciSummaries.map { Self.compactCI($0) }), "ciSummary": Self.compactCI(ciSummary), "notices": .array(current.map { notifications.poll(checkout: $0.path) } ?? []), "layout": (try? BridgeValue.encode(layoutStore.prepareForPresentation(.codex))) ?? .null, "workspace": threadID.flatMap { try? BridgeValue.encode(workspaceStore.load($0)) } ?? .null, "needsBinding": .bool(threadID != nil && current == nil), "queue": .array(self.model.records.filter { $0.status == .running || $0.status == .queued }.map(self.task) + self.model.builds.records.filter { $0.status == .running || $0.status == .queued || $0.status == .preparing }.map { BuildBridge.summary(self.model.builds.presentation($0)) } + simulatorQueue), "simulator": self.model.simulatorScreen.viewerMetadata(thread: threadID, project: current), "context": current.map { Self.context($0, profile: self.model.activeProfile) } ?? .null, "version": .number(3), "profile": (try? BridgeValue.encode(self.model.activeProfile.map { ["id": $0.id, "revision": $0.revision, "title": $0.profile.title] })) ?? .null, "interface": (try? BridgeValue.encode(self.model.activeProfile?.profile.interface.map { interface in ProfileInterface(version: interface.version, bindings: interface.bindings.filter { binding in definitions.contains { $0.id == binding.actionID } }, toolTitles: interface.toolTitles, generatorTitles: interface.generatorTitles, toolDescriptions: interface.toolDescriptions, toolEffects: interface.toolEffects, generatorDescriptions: interface.generatorDescriptions) })) ?? .null, "actions": .array(actions), "builds": .array(self.model.builds.records.filter { current == nil ? threadID == nil : $0.project.path == current?.path }.suffix(100).reversed().map { BuildBridge.summary(self.model.builds.presentation($0)) }), "tasks": .array(self.model.records.filter { current == nil ? threadID == nil : $0.project.path == current?.path }.suffix(100).reversed().map(self.task)), "runs": .array(self.model.profileRemote.runs.filter { current == nil ? threadID == nil : $0.checkout.path == current?.path }.prefix(100).map(self.profileRemoteSummary)), "jenkinsConfigured": .bool(self.model.jenkinsSettings.connection != nil), "progress": .string(self.model.branchSwitch.active.map { text("branch.phase." + $0.phase.rawValue) } ?? (self.model.bootstrapIsBlocked ? text("bootstrap.xcode.waiting") : self.model.busy ? text("status.running") : text("status.idle")))]
+        fields["cleanup"] = cleanupState(for: current)
         if includeAppearance || includeCodexAppearance {
             let card = current.flatMap { model.builds.panelActivity(project: $0) }
             fields["buildCardActivityID"] = card.map { .string($0.id.uuidString) } ?? .null
@@ -356,7 +388,13 @@ import MimicCore
             fields["delivery"] = AgentWorkflow.delivery(request.helperIdentity)
             return .object(fields)
         case "get_task", "get_task_diagnostic", "cancel_local_task", "open_native_task":
-            guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)), let record = self.model.records.first(where: { $0.id == id }), canAccess(record.project, threadID: request.threadID) else { throw self.failure("notFound") }
+            guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)) else { throw self.failure("notFound") }
+            if request.method == "cancel_local_task", let admission = model.cleanupAdmission,
+               admission.id == id, project(request.threadID)?.path == admission.project.path {
+                model.cancel(id: id)
+                return self.state(threadID: request.threadID)
+            }
+            guard let record = self.model.records.first(where: { $0.id == id }), canAccess(record.project, threadID: request.threadID) else { throw self.failure("notFound") }
             if request.method == "cancel_local_task" { self.model.cancel(id: id); return self.state(threadID: request.threadID) }
             if request.method == "open_native_task" { self.model.showHistory(id: id, focusTerminal: true); return self.task(record) }
             if request.method == "get_task" { return self.task(record) }
@@ -401,16 +439,23 @@ import MimicCore
         var toolAdmission: String?
         if preventToolRepeat {
             guard let role = execution.binding?.role, let tool = ProjectTool.allCases.first(where: { $0.roles.contains(role) }) else { throw failure("arguments") }
-            let key = context.path + "|" + tool.rawValue
-            guard !model.toolAdmissions.contains(key), !model.records.contains(where: { $0.project.path == context.path && ProjectTool.identify($0) == tool && [.queued, .running].contains($0.status) }) else { throw failure("toolBusy") }
-            model.toolAdmissions.insert(key); toolAdmission = key
+            if !tool.isCleanup {
+                let key = context.path + "|" + tool.rawValue
+                guard !model.toolAdmissions.contains(key), !model.records.contains(where: { $0.project.path == context.path && ProjectTool.identify($0) == tool && [.queued, .running].contains($0.status) }) else { throw failure("toolBusy") }
+                model.toolAdmissions.insert(key); toolAdmission = key
+            }
         }
         defer { if let toolAdmission { model.toolAdmissions.remove(toolAdmission) } }
         guard self.ledger.count < 10000 else { throw self.failure("capacity") }
         self.ledger[id.uuidString] = .object(["parameters": fingerprint])
         self.defaults.set(try JSONEncoder().encode(self.ledger), forKey: "mcpLocalRequests")
         let operation = Task<BridgeValue, Error> {
-            let record: TaskRecord? = await withCheckedContinuation { continuation in
+            let record: TaskRecord? = try await withCheckedThrowingContinuation { continuation in
+                // Check on the same actor turn as requestProfile's reservation. Replays were handled above the admission gate.
+                if execution.cleanupTool != nil, self.model.activeCleanup != nil {
+                    continuation.resume(throwing: self.failure("cleanupBusy"))
+                    return
+                }
                 self.model.requestProfile(execution: execution, expected: context, recordID: id, reveal: false) { continuation.resume(returning: $0) }
             }
             guard let record else { throw self.failure("admission") }

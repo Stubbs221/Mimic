@@ -27,10 +27,16 @@ public struct PanelWorkspace: Codable, Equatable, Sendable {
         self.defaults = defaults
         workspaces = defaults.data(forKey: "panelWorkspaces").flatMap { try? ProfileCompatibility.decoder(compatibility).decode([String: PanelWorkspace].self, from: $0) } ?? [:]
     }
-    public func load(_ threadID: String) -> PanelWorkspace { workspaces[threadID] ?? PanelWorkspace() }
+    public func load(_ threadID: String) -> PanelWorkspace {
+        var workspace = workspaces[threadID] ?? PanelWorkspace()
+        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.isMiniOnly == true { workspace.expanded = nil }
+        return workspace
+    }
     public func save(_ workspace: PanelWorkspace, for threadID: String) throws {
         guard !threadID.isEmpty, threadID.utf8.count <= 256, workspaces.count < 10000 || workspaces[threadID] != nil else { throw PanelLayoutError.invalid }
         try workspace.validate()
+        var workspace = workspace
+        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.isMiniOnly == true { workspace.expanded = nil }
         var next = workspaces; next[threadID] = workspace
         let data = try JSONEncoder().encode(next)
         defaults.set(data, forKey: "panelWorkspaces"); workspaces = next

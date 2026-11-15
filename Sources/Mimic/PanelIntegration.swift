@@ -24,7 +24,7 @@ extension MimicIntegration {
             "panel_get_workspace": [], "panel_save_workspace": ["workspace"], "panel_save_layout": ["layout", "expectedRevision"],
             "panel_setup": ["operation"], "panel_branches": [], "panel_switch_branch": ["branch", "context", "requestID"],
             "panel_preview_generator": ["actionID", "parameters", "context", "requestID"], "panel_generate": ["actionID", "parameters", "context", "requestID"], "panel_get_preview": ["taskID"],
-            "panel_terminal_open": ["taskID", "publicKey"], "panel_terminal_poll": ["channelID"], "panel_terminal_send": ["channelID", "packet"], "panel_terminal_close": ["channelID"], "panel_secret_input": ["taskID"], "panel_bootstrap_control": ["taskID", "operation"]]
+            "panel_terminal_open": ["taskID", "publicKey"], "panel_terminal_poll": ["channelID"], "panel_terminal_send": ["channelID", "packet"], "panel_terminal_close": ["channelID"], "panel_secret_input": ["taskID"], "panel_bootstrap_control": ["taskID", "operation"], "panel_cleanup_control": ["taskID", "operation"]]
         guard let allowed = keys[request.method], Set(p.keys) == allowed else { throw failure("arguments") }
         switch request.method {
         case "panel_set_appearance":
@@ -84,9 +84,10 @@ extension MimicIntegration {
             }
             if operation == "credentials" { panelCredentials(project: project(threadID)); return .object(["done": .bool(true)]) }
             try await model.panelSetup(operation, project: project(threadID)); return .object(["done": .bool(true)])
-        case "panel_bootstrap_control":
+        case "panel_bootstrap_control", "panel_cleanup_control":
             guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)), let current = project(threadID),
-                  let record = model.records.first(where: { $0.id == id && $0.project.path == current.path && $0.action == .bootstrap }),
+                  let record = model.records.first(where: { $0.id == id && $0.project.path == current.path }),
+                  request.method == "panel_bootstrap_control" ? record.action == .bootstrap : record.cleanupTool != nil,
                   record.status == .queued, model.launchState == .blockedByXcode(id) else { throw failure("notFound") }
             switch p["operation"]?.string {
             case "retry": model.retryBootstrap(id: id)

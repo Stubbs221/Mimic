@@ -232,6 +232,7 @@ import MimicCore
         fields["panel_get_preview"] = ["taskID": string]
         fields["get_generator_preview"] = ["taskID": string]
         fields["panel_bootstrap_control"] = ["taskID": string, "operation": .object(["type": .string("string"), "enum": .array([.string("retry"), .string("activateXcode")])])]
+        fields["panel_cleanup_control"] = fields["panel_bootstrap_control"]
         fields["panel_terminal_open"] = ["taskID": string, "publicKey": string]
         for name in ["panel_terminal_poll", "panel_terminal_close"] { fields[name] = ["channelID": string] }
         fields["panel_terminal_send"] = ["channelID": string, "packet": object]; fields["panel_secret_input"] = ["taskID": string]

@@ -1,18 +1,18 @@
 // Created by Василий Маслов on 06.10.2026.
 /** Serialized counterpart of MimicCore.PanelLayout. Mutations return validated transaction values. */
-export const catalog=['bootstrap','utils','builds','ci','simulators','workItem','generateUI','generateModule','generateFeature','localization','protocols','format','fullCleanup','derivedDataCleanup','uiTests','qualityGates','beta'] as const;
+export const catalog=['bootstrap','utils','builds','ci','simulators','workItem','generateUI','generateModule','generateFeature','localization','protocols','format','cleanup','uiTests','qualityGates','beta'] as const;
 export type Block=typeof catalog[number]|`profile:${string}:${string}`;
 export type Row={id:string;slots:(Block|null)[]};
 export type Layout={version:number;revision:number;rows:Row[]};
 export type InsertionTarget={row:string;slot:number}|{before?:string};
 export const standard=():Layout=>({version:1,revision:0,rows:[['bootstrap'],['utils','builds'],['ci','simulators']].map(slots=>({id:crypto.randomUUID(),slots:slots as Block[]}))});
-export function validate(layout:Layout){const blocks=layout.rows.flatMap(row=>row.slots.filter(Boolean));if(layout.version!==1||!Number.isSafeInteger(layout.revision)||layout.revision<0||layout.rows.length>catalog.length+32||new Set(layout.rows.map(r=>r.id)).size!==layout.rows.length||layout.rows.some(r=>![1,2].includes(r.slots.length)||!r.slots.some(Boolean))||new Set(blocks).size!==blocks.length||blocks.some(b=>!catalog.some(item=>item===b)&&!/^profile:[a-zA-Z0-9._-]{1,100}:[a-zA-Z0-9._-]{1,100}$/.test(String(b))))throw new Error('layout.invalid');return layout;}
+export function validate(layout:Layout){const blocks=layout.rows.flatMap(row=>row.slots.filter(Boolean));if(layout.version!==1||!Number.isSafeInteger(layout.revision)||layout.revision<0||layout.rows.length>catalog.length+32||new Set(layout.rows.map(r=>r.id)).size!==layout.rows.length||layout.rows.some(r=>![1,2].includes(r.slots.length)||!r.slots.some(Boolean)||r.slots.length===1&&r.slots.includes('cleanup'))||new Set(blocks).size!==blocks.length||blocks.some(b=>!catalog.some(item=>item===b)&&!/^profile:[a-zA-Z0-9._-]{1,100}:[a-zA-Z0-9._-]{1,100}$/.test(String(b))))throw new Error('layout.invalid');return layout;}
 export function change(layout:Layout,operation:(value:Layout)=>void){const next=structuredClone(layout);operation(next);return validate(next);}
 export function remove(layout:Layout,block:Block){for(const row of layout.rows)row.slots=row.slots.map(b=>b===block?null:b);layout.rows=layout.rows.filter(r=>r.slots.some(Boolean));}
-export function add(layout:Layout,block:Block,size:'full'|'mini'='full',before?:string){if(layout.rows.some(r=>r.slots.includes(block)))throw new Error('layout.duplicate');const index=before?layout.rows.findIndex(r=>r.id===before):layout.rows.length;if(index<0)throw new Error('layout.invalid');layout.rows.splice(index,0,{id:crypto.randomUUID(),slots:size==='full'?[block]:[block,null]});}
+export function add(layout:Layout,block:Block,size:'full'|'mini'='full',before?:string){if(layout.rows.some(r=>r.slots.includes(block)))throw new Error('layout.duplicate');const index=before?layout.rows.findIndex(r=>r.id===before):layout.rows.length;if(index<0)throw new Error('layout.invalid');layout.rows.splice(index,0,{id:crypto.randomUUID(),slots:size==='full'&&block!=='cleanup'?[block]:[block,null]});}
 export function move(layout:Layout,block:Block,before?:string,slot?:number){const row=layout.rows.find(r=>r.slots.includes(block));if(!row)throw new Error('layout.invalid');if(slot!==undefined){const target=layout.rows.find(r=>r.id===before);if(!target||target.slots.length!==2||![0,1].includes(slot)||target.slots[slot]!==null||row.slots.length!==2)throw new Error('layout.occupied');remove(layout,block);target.slots[slot]=block;}else{if(row.id===before)return;const size=row.slots.length===1?'full':'mini';remove(layout,block);add(layout,block,size,before);}}
-export function resize(layout:Layout,block:Block,size:'full'|'mini'){const row=layout.rows.find(r=>r.slots.includes(block));if(!row)throw new Error('layout.invalid');if(row.slots.length===(size==='full'?1:2))return;if(size==='mini')row.slots=[block,null];else{const other=row.slots.find(b=>b&&b!==block);row.slots=[block];if(other)layout.rows.splice(layout.rows.indexOf(row)+1,0,{id:crypto.randomUUID(),slots:[other,null]});}}
-export function replace(layout:Layout,block:Block,next:Block){if(layout.rows.some(r=>r.slots.includes(next)))throw new Error('layout.duplicate');const row=layout.rows.find(r=>r.slots.includes(block));if(!row)throw new Error('layout.invalid');row.slots[row.slots.indexOf(block)]=next;}
+export function resize(layout:Layout,block:Block,size:'full'|'mini'){const row=layout.rows.find(r=>r.slots.includes(block));if(!row||block==='cleanup'&&size==='full')throw new Error('layout.invalid');if(row.slots.length===(size==='full'?1:2))return;if(size==='mini')row.slots=[block,null];else{const other=row.slots.find(b=>b&&b!==block);row.slots=[block];if(other)layout.rows.splice(layout.rows.indexOf(row)+1,0,{id:crypto.randomUUID(),slots:[other,null]});}}
+export function replace(layout:Layout,block:Block,next:Block){if(layout.rows.some(r=>r.slots.includes(next)))throw new Error('layout.duplicate');const row=layout.rows.find(r=>r.slots.includes(block));if(!row)throw new Error('layout.invalid');row.slots[row.slots.indexOf(block)]=next;if(next==='cleanup'&&row.slots.length===1)row.slots.push(null);}
 
 /** Mirrors PanelLayout.insert: rotate within a mini run; displace to a vacancy across full rows. */
 export function insert(layout:Layout,block:Block,destination:InsertionTarget,size?:'full'|'mini',miniSlot?:number,generatedRowIDs:string[]=[]){
@@ -64,6 +64,7 @@ export class DragPreview {
  constructor(origin:Layout,readonly block:Block){this.origin=structuredClone(origin);this.preview=structuredClone(origin);}
  propose(destination:InsertionTarget|null,size?:'full'|'mini',miniSlot?:number){
   if(!destination){this.valid=false;return false;}
+  if(this.block==='cleanup')size='mini';
   try{
    const target=this.resolve(destination),side=miniSlot??0;
    if(JSON.stringify(target)===JSON.stringify(this.target)&&this.size===size&&this.side===side){this.valid=true;return true;}

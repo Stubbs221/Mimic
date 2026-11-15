@@ -586,3 +586,48 @@ main{max-width:520px;padding:16px}.panel-grid{position:relative;gap:12px;isolati
 .build-card-controls[data-mode]:not([data-mode=extended]) .build-current-work{gap:4px}
 .build-work-context,.build-case-coverage{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .build-work-context,.build-case-coverage{font-variant-numeric:tabular-nums}
+/* Cleanup occupies one grid cell. Its screens share the same area for the result fade. */
+html #app .panel-block[data-block=cleanup]{display:flex;flex-direction:column;gap:0}
+#app .panel-block[data-block=cleanup]:not(.dragging){scale:1}
+:root[data-appearance=tileGrid] #app .panel-block[data-block=cleanup]{padding:12px;border:0}
+#app .panel-block[data-block=cleanup]>.block-summary{display:flex;flex:1;min-height:0;overflow:visible;margin-top:0}
+:root[data-retro=true] #app .panel-block[data-block=cleanup]>.block-summary{padding-bottom:8px}
+.cleanup-card{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);container-type:inline-size;width:100%;min-width:0}
+.cleanup-screen{grid-area:1/1;display:flex;flex-direction:column;min-width:0;min-height:0;opacity:0;visibility:hidden}
+.cleanup-screen[data-visible]{opacity:1;visibility:visible}
+:root[data-appearance=tileGrid] .cleanup-card[data-fading] .cleanup-screen{
+ transition:opacity var(--motion-feedback,125ms) cubic-bezier(.23,1,.32,1),visibility 0s var(--motion-feedback,125ms)
+}
+:root[data-appearance=tileGrid] .cleanup-card[data-fading] .cleanup-screen[data-visible]{transition-delay:0s}
+@media(prefers-reduced-motion:reduce){
+ :root[data-appearance=tileGrid] .cleanup-card[data-fading] .cleanup-screen{transition:none}
+}
+.cleanup-ready,.cleanup-active{justify-content:space-between;gap:4px}
+.cleanup-heading,.cleanup-phase{font-size:calc(var(--mimic-heading) * var(--bootstrap-text-scale,1));line-height:1.35;overflow-wrap:anywhere}
+.cleanup-commands{display:grid;gap:8px}
+.cleanup-card button{min-width:0;padding:4px 6px;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
+:root[data-appearance=tileGrid] .cleanup-cancel{min-height:calc(32px * var(--bootstrap-text-scale,1))}
+:root[data-appearance=tileGrid] .cleanup-launch{min-height:calc(44px * var(--bootstrap-text-scale,1))}
+:root[data-appearance=tileGrid] .cleanup-card button{background:var(--mimic-paper);color:var(--mimic-ink);border:0;border-radius:var(--mimic-controlRadius);font-size:calc(var(--mimic-body) * var(--bootstrap-text-scale,1));font-weight:600}
+:root[data-appearance=tileGrid] .cleanup-card button:hover:not(:disabled){background:var(--mimic-accentSoft)}
+:root[data-retro=true] .cleanup-native-heading{display:none}
+:root[data-retro=true] .cleanup-ready{justify-content:center}
+:root[data-retro=true] .cleanup-card button{min-height:calc(26px * var(--bootstrap-text-scale,1))}
+.cleanup-short{display:none}
+@container (max-width:9.5rem){
+ .cleanup-launch[data-cleanup-tool=fullCleanup] .cleanup-label{display:none}
+ .cleanup-short{display:inline}
+}
+.cleanup-work{display:grid;gap:4px;min-width:0}
+.cleanup-meter{display:block;appearance:none;width:100%;height:6px;border:0;border-radius:4px;overflow:hidden;color:var(--mimic-accent);background:var(--mimic-line)}
+.cleanup-meter::-webkit-progress-bar{background:var(--mimic-line)}
+.cleanup-meter::-webkit-progress-value{background:var(--mimic-accent);border-radius:4px}
+.cleanup-meter::-moz-progress-bar{background:var(--mimic-accent)}
+:root[data-retro=true] .cleanup-meter{height:13px;border-radius:0;border:1px inset var(--retro-line)}
+:root[data-retro=true] .cleanup-meter::-webkit-progress-value{background:var(--retro-title);border-radius:0}
+.cleanup-count,.cleanup-finished-tool{font-size:calc(var(--mimic-caption) * var(--bootstrap-text-scale,1));color:var(--muted);overflow-wrap:anywhere}
+.cleanup-result,.cleanup-elsewhere{align-items:center;justify-content:center;gap:8px;text-align:center;overflow-wrap:anywhere}
+.cleanup-elsewhere{font-size:calc(var(--mimic-body) * var(--bootstrap-text-scale,1))}
+.cleanup-outcome{font-size:calc(18px * var(--bootstrap-text-scale,1));line-height:1.2;color:var(--mimic-error)}
+.cleanup-outcome[data-status=succeeded]{color:var(--mimic-success)}
+.cleanup-outcome[data-status=cancelled]{color:var(--muted)}

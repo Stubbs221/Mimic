@@ -7,6 +7,20 @@ import MimicCore
 @testable import Mimic
 
 @Suite(.serialized) @MainActor struct ProjectToolsAppTests {
+    private final class CleanupFixtureXcode: XcodeApplicationService {
+        var hasRunningXcode = true
+        var allowsClosing = false
+        private(set) var quitRequests = 0
+
+        func closeXcode(timeout: Duration) async -> Bool {
+            quitRequests += 1
+            if allowsClosing { hasRunningXcode = false }
+            return allowsClosing
+        }
+
+        func activateXcode() {}
+    }
+
     @Test func profileTitlesReachBothSurfacesAndResetWithoutProfile() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolLabels-" + UUID().uuidString)
         let suite = "ToolLabels-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
@@ -131,6 +145,144 @@ import MimicCore
         try await wait { model.records.allSatisfy { $0.status == .succeeded } }
         #expect(model.canLaunchTool(.format))
     }
+    @Test func cleanupAdmissionIsSharedAcrossCheckoutsAndRequestReplays() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Cleanup-" + UUID().uuidString)
+        let name = root.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        func checkout(_ name: String) throws -> ProjectContext {
+            let url = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            for args in [["init", "-b", "main"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "fixture"]] {
+                try #require(EnvironmentInspector.capture("/usr/bin/git", args, directory: url.path).0 == 0)
+            }
+            return try EnvironmentInspector.project(path: url.path)
+        }
+        let a = try checkout("a")
+        let b = try checkout("b")
+        var manifest = try #require(JSONSerialization.jsonObject(with: Profile11Fixture.data()) as? [String: Any])
+        var actions = try #require(manifest["actions"] as? [[String: Any]])
+        let bindings = try #require((manifest["interface"] as? [String: Any])?["bindings"] as? [[String: Any]])
+        for tool in [ProjectTool.derivedDataCleanup, .fullCleanup] {
+            let actionID = try #require(bindings.first { $0["role"] as? String == tool.rawValue }?["actionID"] as? String)
+            let index = try #require(actions.firstIndex { $0["id"] as? String == actionID })
+            actions[index]["requiredTools"] = []
+            actions[index]["requiredFiles"] = []
+            // Neither fixture action touches the real caches or starts Xcode.
+            actions[index]["steps"] = [[
+                "executable": tool == .derivedDataCleanup ? "/usr/bin/true" : "/bin/sleep",
+                "arguments": tool == .derivedDataCleanup ? [] : ["4"],
+                "directory": "${checkout}"
+            ]]
+        }
+        manifest["actions"] = actions
+        let storage = root.appendingPathComponent("Storage")
+        _ = try Profile11Fixture.install(directory: storage, data: JSONSerialization.data(withJSONObject: manifest))
+        let helper = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/TaskHost")
+        let xcode = CleanupFixtureXcode()
+        let model = TaskCoordinator(directory: storage, helperURL: helper, xcodeApplications: xcode, defaults: defaults)
+        defer { model.stopAndExit() }
+        model.aiUsage.stop()
+        model.projects = [a, b]
+        model.selectedProjectPath = a.path
+        let integration = MimicIntegration(model: model, defaults: defaults)
+        try integration.workspaceStore.save(PanelWorkspace(checkout: a.path), for: "codex-a")
+        try integration.workspaceStore.save(PanelWorkspace(checkout: b.path), for: "opencode:b")
+        let derived = try model.profileExecution(.derivedDataCleanup)
+        let full = try model.profileExecution(.fullCleanup)
+        let first = UUID()
+        let second = UUID()
+        let fullParameters: [String: BridgeValue] = [
+            "actionID": .string(full.actionID), "parameters": .object([:]),
+            "context": MimicIntegration.context(b, profile: model.activeProfile), "requestID": .string(second.uuidString)
+        ]
+
+        model.requestProfile(execution: derived, expected: a, recordID: first, reveal: false)
+        #expect(model.cleanupAdmission?.id == first)
+        var accepted: TaskRecord?
+        model.requestProfile(execution: full, expected: b, recordID: second, reveal: false) { accepted = $0 }
+        #expect(accepted == nil && model.cleanupAdmission?.id == first)
+        try await wait { model.launchState == .blockedByXcode(first) }
+        let same = try await integration.handle(.init(method: "get_state", threadID: "codex-a"))
+        let elsewhere = try await integration.handle(.init(method: "get_state", threadID: "opencode:b"))
+        #expect(same["cleanup"]["active"]["phase"].string == "blocked")
+        #expect(elsewhere["cleanup"]["busyElsewhere"] == .bool(true))
+        #expect(elsewhere["cleanup"]["active"] == .null)
+        do {
+            _ = try await integration.handle(.init(method: "run_local_action", parameters: fullParameters, threadID: "opencode:b"))
+            Issue.record("A second checkout admitted cleanup while the first was blocked")
+        } catch let error as MimicIntegration.IntegrationError {
+            #expect(error.code == "cleanupBusy")
+        }
+        let retry: [String: BridgeValue] = ["taskID": .string(first.uuidString), "operation": .string("retry")]
+        xcode.allowsClosing = true
+        _ = try await integration.handle(.init(method: "panel_cleanup_control", parameters: retry, threadID: "codex-a"))
+        try await wait { model.records.first(where: { $0.id == first })?.status == .succeeded }
+        #expect(xcode.quitRequests == 2 && model.activeCleanup == nil)
+
+        let requestID = UUID()
+        var next = fullParameters
+        next["requestID"] = .string(requestID.uuidString)
+        let request = MimicBridgeRequest(method: "panel_run_tool", parameters: next, threadID: "opencode:b")
+        let started = try await integration.handle(request)
+        let replay = try await integration.handle(request)
+        #expect(started["id"].string == requestID.uuidString && replay["id"] == started["id"])
+        try await wait { model.activeCleanup?.status == .running }
+        _ = try await integration.handle(.init(method: "cancel_local_task", parameters: ["taskID": .string(requestID.uuidString)], threadID: "opencode:b"))
+        try await wait { model.records.first(where: { $0.id == requestID })?.status == .cancelled }
+        #expect(model.activeCleanup == nil && model.records.count == 2)
+    }
+
+    @Test func cleanupTileKeepsItsHalfAndHeightAcrossNativeSkins() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicCleanupTile-" + UUID().uuidString)
+        let suite = root.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        model.aiUsage.stop()
+        defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let project = ProjectContext(path: root.path)
+        model.projects = [project]
+        model.selectedProjectPath = project.path
+        model.activeProfile = try Profile11Fixture.snapshot(directory: root)
+        model.readiness = [.derivedDataCleanup: [], .fullCleanup: []]
+
+        let output = URL(fileURLWithPath: "/private/tmp/mimic-cleanup-native")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for (skin, color) in [(PanelAppearance.tileGrid, ColorScheme.light), (.tileGrid, .dark), (.windows95, .light), (.windowsXP, .light)] {
+            for scale in [CGFloat(1), 2] {
+                let width: CGFloat = scale == 2 ? 288 : 528
+                let frames = PanelFrameStore()
+                model.panelLayout.begin()
+                model.panelLayout.edit(preserving: .cleanup) { $0.rows = [.init(slots: [nil, .cleanup]), .init(slots: [.builds])] }
+                model.panelLayout.finish()
+                let view = NSHostingView(rootView: PanelGrid(model: model, layout: model.panelLayout, frameStore: frames).frame(width: width)
+                    .environment(\.mimicTextScale, scale).environment(\.mimicPanelAppearance, skin).environment(\.colorScheme, color))
+                view.frame = NSRect(x: 0, y: 0, width: width, height: view.fittingSize.height)
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+                let card = try #require(frames.logical[PanelBlockKind.cleanup.rawValue])
+                let peer = try #require(frames.logical[PanelBlockKind.builds.rawValue])
+                let gap = MimicMetrics.large
+                #expect(abs(card.width - (width - gap) / 2) < 1)
+                #expect(abs(card.maxX - width) < 1)
+                #expect(abs(card.height - 160 * scale) < 1)
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let tone = color == .dark ? "dark" : "light"
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(skin.rawValue)-\(tone)-\(Int(scale)).png"))
+
+                var running = TaskRecord(action: .derivedDataCleanup, project: project)
+                running.status = .running
+                model.records = [running]
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+                #expect(frames.logical[PanelBlockKind.cleanup.rawValue] == card)
+                #expect(frames.logical[PanelBlockKind.builds.rawValue] == peer)
+                model.records = []
+            }
+        }
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         let end = ContinuousClock.now.advanced(by: .seconds(8))
         while !condition(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }

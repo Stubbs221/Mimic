@@ -920,6 +920,22 @@
 "panel.block.format" = "Форматирование";
 "panel.block.fullCleanup" = "Полная очистка";
 "panel.block.derivedDataCleanup" = "DerivedData";
+"panel.block.cleanup" = "Очистка";
+"cleanup.full.short" = "Полная";
+"cleanup.cancel" = "Отменить";
+"cleanup.xcodeQuit" = "Если Xcode открыт, Mimic запросит его закрытие и дождётся выхода.";
+"cleanup.otherCheckout" = "Очистка выполняется в другой копии";
+"cleanup.phase.queued" = "В очереди";
+"cleanup.phase.checking" = "Проверка проекта…";
+"cleanup.phase.closing" = "Закрытие Xcode…";
+"cleanup.phase.blocked" = "Xcode не закрыт";
+"cleanup.phase.running" = "Выполняется";
+"cleanup.phase.cancelling" = "Отмена…";
+"cleanup.progress" = "Ход очистки";
+"cleanup.progress.entries" = "%ld из %ld элементов";
+"cleanup.progress.caches" = "%ld из %ld каталогов";
+"cleanup.progress.steps" = "%ld из %ld шагов";
+"cleanup.progress.short" = "%ld из %ld";
 "panel.block.uiTests" = "UI-тесты CI";
 "panel.block.qualityGates" = "Quality Gates";
 "panel.block.beta" = "Beta";
@@ -1089,6 +1105,7 @@
 "tools.effects.derivedData" = "Удалит содержимое общей папки Xcode DerivedData для всех проектов этого пользователя. Xcode должен быть закрыт. При следующей сборке данные создадутся заново.";
 "mcp.error.toolsConflict" = "Избранное изменилось в другой панели. Данные обновлены — повторите изменение.";
 "mcp.error.toolBusy" = "Этот инструмент уже выполняется или ожидает в очереди для выбранного проекта.";
+"mcp.error.cleanupBusy" = "Очистка уже выполняется или ожидает запуска.";
 
 "simulator.workspace.title" = "Workspace для доступа Xcode";
 "simulator.workspace.choose" = "Выбрать workspace";

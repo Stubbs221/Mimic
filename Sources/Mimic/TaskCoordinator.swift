@@ -100,6 +100,9 @@ final class TaskCoordinator: ObservableObject {
     let toolsPreferences: ToolsPreferencesModel
     @Published var selectedProjectTool: ProjectTool?
     @Published var toolAdmissions: Set<String> = []
+    @Published private(set) var cleanupAdmission: TaskRecord?
+    @Published private(set) var cleanupAdmissionResult: TaskRecord?
+    @Published private(set) var cleanupProgress: [UUID: CleanupProgress] = [:]
     let panelLayout: PanelLayoutController
     var scrollSource: MimicMotionSource { panelScroll.source }
     @Published
@@ -700,6 +703,10 @@ final class TaskCoordinator: ObservableObject {
 
     func openTool(_ action: MimicAction, source: MimicMotionSource = .current) {
         self.navigationSource = source
+        if action.isCleanup, let tool = ProjectTool(rawValue: action.rawValue) {
+            self.openProjectTool(tool, source: source)
+            return
+        }
         if action == .bootstrap {
             self.panelLayout.expanded = .bootstrap
             if self.panelPage != .home { self.returnHome(source: source) }
@@ -1244,11 +1251,21 @@ final class TaskCoordinator: ObservableObject {
 
     // MARK: - Task lifecycle
 
+    /// Cleanup targets may be shared by every checkout. Prefer a running task when an older queue already contains several cleanups.
+    var activeCleanup: TaskRecord? {
+        let pending = self.records.filter { ($0.status == .running || $0.status == .queued) && $0.cleanupTool != nil }
+        return pending.first { $0.status == .running } ?? pending.min { $0.createdAt < $1.createdAt } ?? self.cleanupAdmission
+    }
+
     var canRequestQuickBootstrap: Bool {
-        self.hasCompatibleProfile && self.canRequestQuickCleanup && !self.bootstrapLocked
+        self.hasCompatibleProfile && self.canRequestQuickTask && !self.bootstrapLocked
     }
 
     var canRequestQuickCleanup: Bool {
+        self.canRequestQuickTask && self.activeCleanup == nil
+    }
+
+    private var canRequestQuickTask: Bool {
         self.hasCompatibleProfile && self.project != nil && !self.admissionsClosed && !self.switchingBranch && self.checkoutGate.admissions == 0 && self.pendingCount < 100
     }
 
@@ -1458,6 +1475,14 @@ final class TaskCoordinator: ObservableObject {
 
     private func launchPersisted(id: UUID, command: CommandSpec, firstStep: Bool) {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        let record = self.records[index]
+        let cleanupSteps = record.cleanupTool.map { _ in record.profileExecution?.action?.steps ?? [] }
+        let measuresCleanup = cleanupSteps.map { steps in
+            steps.isEmpty || (steps.count == 1 && steps.first?.cleanup != nil)
+        } ?? false
+        if let cleanupSteps, !measuresCleanup {
+            self.cleanupProgress[id] = CleanupProgress(unit: .steps, completed: record.completedProfileSteps ?? 0, total: cleanupSteps.count)
+        }
         if self.records[index].simulator != nil { self.simulatorLaunchDevelopers[id] = command.environment["DEVELOPER_DIR"] }
         if firstStep, self.records[index].action == .bootstrap {
             self.bootstrapProgress = BootstrapProgress(options: self.records[index].options, matchers: self.records[index].profileExecution?.action?.progress ?? []); self.bootstrapProgressID = id
@@ -1475,6 +1500,12 @@ final class TaskCoordinator: ObservableObject {
         let runner = PTYSession(); session = runner
         runner.onOutput = { [weak self] bytes in
             guard let self else { return }
+            if measuresCleanup {
+                let tail = String(decoding: (self.buffers[id] ?? Data()).suffix(128) + bytes, as: UTF8.self)
+                if let progress = CleanupProgress.latest(in: tail), self.cleanupProgress[id] != progress {
+                    self.cleanupProgress[id] = progress
+                }
+            }
             if self.records.first(where: { $0.id == id })?.action == .bootstrap {
                 self.bootstrapProgress.consume(bytes)
                 if self.quickBootstrapActivity?.request.id == id { self.quickBootstrapActivity?.progress = self.bootstrapProgress }
@@ -1563,6 +1594,7 @@ final class TaskCoordinator: ObservableObject {
         self.log?.close(); self.log = nil; self.session = nil
         if self.records[index].action == .bootstrap { self.bootstrapProgress.finish(succeeded: self.records[index].status == .succeeded) }
         let completedRecord = self.records[index]
+        self.cleanupProgress[id] = nil
         agentMetadataPending.insert(id)
         Task {
             await self.finishAgentMetadata(completedRecord)
@@ -1606,7 +1638,10 @@ final class TaskCoordinator: ObservableObject {
 
     func cancel(id: UUID) {
         self.simulatorOpenRequests[id] = nil
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = records.firstIndex(where: { $0.id == id }) else {
+            if self.cleanupAdmission?.id == id { self.cleanupAdmission?.status = .cancelled }
+            return
+        }
         if self.records[index].status == .running {
             if let session { session.cancel() }
             else { self.records[index].status = .cancelled; self.records[index].finishedAt = Date(); self.persist(); self.startNext() }
@@ -1901,6 +1936,12 @@ extension TaskCoordinator {
 
     func requestProfile(execution: ProfileExecution, expected: ProjectContext? = nil, recordID: UUID = UUID(), quick: Bool = false, reveal: Bool = true, navigate: Bool = true, installingMint: Bool = false, completion: ((TaskRecord?) -> Void)? = nil) {
         guard expected != nil || execution.binding?.role != .bootstrap || !self.bootstrapLocked else { completion?(nil); return }
+        let cleanup = execution.cleanupTool != nil
+        if cleanup, self.activeCleanup != nil {
+            self.rejectRequest("mcp.error.cleanupBusy", quick: quick)
+            completion?(nil)
+            return
+        }
         guard let current = expected ?? self.project, let action = execution.action, action.remote == nil,
               expected == nil || self.projects.contains(current), !self.admissionsClosed, !self.switchingBranch,
               self.pendingCount < 100, self.checkoutGate.admitTask() else { completion?(nil); return }
@@ -1923,6 +1964,8 @@ extension TaskCoordinator {
         let navigationSource = MimicMotionSource.current
         var request = execution.record(id: recordID, project: current)
         request.installingMint = installingMint ? true : nil
+        // Reserve before inspecting the checkout asynchronously. The queued record takes over before the reservation is released.
+        if cleanup { self.cleanupAdmission = request }
         if bootstrap && reveal {
             self.requestingBootstrap = true
             self.quickBootstrapActivity = QuickBootstrapActivity(request: request)
@@ -1931,6 +1974,14 @@ extension TaskCoordinator {
             var admitted: TaskRecord?
             defer {
                 if bootstrap && reveal { self.requestingBootstrap = false }
+                if cleanup {
+                    if var rejected = self.cleanupAdmission, !self.records.contains(where: { $0.id == recordID }) {
+                        if rejected.status != .cancelled { rejected.status = .failed }
+                        rejected.finishedAt = Date()
+                        self.cleanupAdmissionResult = rejected
+                    }
+                    self.cleanupAdmission = nil
+                }
                 self.checkoutGate.finishAdmission(); self.objectWillChange.send(); completion?(admitted)
                 if self.stoppingForExit { self.finishExitIfReady() }
             }
@@ -1947,7 +1998,8 @@ extension TaskCoordinator {
                 } else {
                     checked = try await Task.detached { try EnvironmentInspector.project(path: current.path, developerDirectory: current.developerDirectory, appleTarget: current.appleTarget) }.value
                 }
-                guard !self.admissionsClosed, self.pendingCount < 100 else { return }
+                guard !self.admissionsClosed, self.pendingCount < 100,
+                      !cleanup || self.cleanupAdmission?.status != .cancelled else { return }
                 guard checked.path == current.path, checked.developerDirectory == current.developerDirectory,
                       expected == nil || (checked == current && self.projects.contains(current)) else { throw MimicError.changedCheckout }
                 request.project = checked
