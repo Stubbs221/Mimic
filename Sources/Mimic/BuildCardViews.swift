@@ -173,14 +173,13 @@ struct BuildCardView: View {
             if (extended || !popup.isEmpty) && label != text("build.tests.target") { Text(label).mimicFont(.caption).foregroundStyle(.secondary).frame(width: 88, alignment: .leading) }
             BuildSelectionPopup(title: label, selection: binding, options: options, height: extended || !popup.isEmpty ? 32 : full ? 28 : 24)
                 .mimicSelection(label, selection: binding, options: options, labelsHidden: true)
-                .accessibilityLabel(label).mimicHelp(values.first { $0.value == binding.wrappedValue }?.title ?? empty)
+                .accessibilityLabel(label)
                 .frame(maxWidth: .infinity)
         }
     }
     private var targetPicker: some View {
         selection(text("build.tests.target"), binding: targetSelection, values: targets.map { .init($0.name, $0.name) })
             .disabled(builds.panelBusy || targets.isEmpty).accessibilityIdentifier("build.tests.target")
-            .mimicHelp(targets.isEmpty ? text("build.tests.noTargets") : builds.draft.testTarget ?? "")
     }
     private var targetSection: some View {
         VStack(alignment: .leading, spacing: 8) {

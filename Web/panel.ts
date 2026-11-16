@@ -1,3 +1,4 @@
+import {installTooltips,setTooltip} from './tooltip';
 import {remoteBranchPicker} from './ci-branch-picker';
 import {WorkPanel,type WorkSnapshot} from './work-panel';
 // Shared appearance is private presentation metadata; task and workspace identities stay stable.
@@ -175,6 +176,7 @@ const appearancePicker=new AppearancePicker(t,async(value,expectedRevision)=>{
  try{const regular=await document.fonts.load(`11px "${family}"`,'Проверка Ёё'),bold=await document.fonts.load(`bold 11px "${family}"`,'Проверка Ёё');const caption=value==='windowsXP'?await document.fonts.load('bold 13px "Mimic XP Caption"','Проверка Ёё'):regular;return regular.length>0&&bold.length>0&&caption.length>0;}catch{return false;}
 });
 installRetroInteractions();
+installTooltips();
 function installWorkspace(next:State){
  const appearance=appearanceState.accept(next.codexAppearance,next.appearance);
  appearancePicker.update(appearanceState.snapshot);
@@ -241,10 +243,10 @@ function renderGrid(){
    else if(!summaries.length&&state?.ciLoading){if(!view.summary.querySelector('.ci-skeleton')){view.summary.replaceChildren();const placeholder=element('div','','ci-skeleton');placeholder.setAttribute('aria-label',t('ci.loading'));placeholder.append(element('span'),element('span'),element('span'));view.summary.append(placeholder);}}
    else renderCompactRuns(view.summary,summaries.slice(0,row.slots.length===1&&!narrow?2:1),t,openCI,link,analyzeCI);
    let account=view.title.querySelector<HTMLElement>('.ci-account');if(!account){account=element('span','','ci-account');view.title.append(account);}
-   const username=summaries[0]?.accountUsername??state?.ciAccount;account.textContent=username?'@'+username:'';account.title=account.textContent;account.hidden=!username;
+   const username=summaries[0]?.accountUsername??state?.ciAccount;account.textContent=username?'@'+username:'';setTooltip(account, account.textContent, account);account.hidden=!username;
   }else if(block==='utils'){renderToolsCompact(view.summary,row.slots.length===1&&!narrow);
   }else if(block==='simulators'){renderSimulatorCompact(view.summary);
-  }else{view.summary.textContent=blockStatus(block);view.summary.title=view.summary.textContent;}view.title.title=blockTitle(block)+'\n'+t('layout.drag.hint');
+  }else{view.summary.textContent=blockStatus(block);setTooltip(view.summary, view.summary.textContent, view.summary);}
   if(editLayout&&view.editor.dataset.layout!==stableJSON(layout)){view.editor.dataset.layout=stableJSON(layout);const grip=button(t('layout.drag'),()=>{},false,'drag-handle');grip.setAttribute('aria-label',t('layout.drag')+' '+blockTitle(block));grip.onkeydown=event=>{if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();const index=editLayout!.rows.findIndex(r=>r.slots.includes(block));if(event.key==='ArrowUp'&&index>0)edit(l=>move(l,block,l.rows[index-1].id));if(event.key==='ArrowDown')edit(l=>move(l,block,l.rows[index+2]?.id),block);}};view.editor.replaceChildren(grip,editMenu(block));}
   if(block==='bootstrap'){ensureBootstrapContent(view.content);updateBootstrap(isExpanded? 'expanded':row.slots.length===1?'full':'mini',!!editLayout||view.node.hidden);}else if(isExpanded||showFullBootstrap||showCompactSimulator)ensureBlockContent(block,view.content);
  }
@@ -306,11 +308,11 @@ function ensureBootstrapContent(host:HTMLElement){
  if(bootstrapView){if(bootstrapView.host!==host){host.append(...Array.from(bootstrapView.host.children));bootstrapView.host=host;}return;}
  host.classList.add('bootstrap-content');const projectCaption=element('p','','retro-bootstrap-project');const controls=element('div','','bootstrap-controls'),launchers=element('div','','bootstrap-launchers');
  const buttons=(['ios','tvos'] as const).map(platform=>button(platform==='ios'?'iOS':'tvOS',()=>void launchBootstrap(platform),false,'primary'));
- for(const [i,b]of buttons.entries()){b.dataset.platform=i===0?'ios':'tvos';b.title=t(i===0?'bootstrap_ios':'bootstrap_tvos');const icon=element('span','','bootstrap-platform-icon');icon.setAttribute('aria-hidden','true');icon.innerHTML=i===0?'<svg viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 3h2M7.5 12.5h1"/></svg>':'<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5 14h6M8 11.5V14"/></svg>';b.prepend(icon);launchers.append(b);}
+ for(const [i,b]of buttons.entries()){b.dataset.platform=i===0?'ios':'tvos';const icon=element('span','','bootstrap-platform-icon');icon.setAttribute('aria-hidden','true');icon.innerHTML=i===0?'<svg viewBox="0 0 16 16"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><path d="M7 3h2M7.5 12.5h1"/></svg>':'<svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5 14h6M8 11.5V14"/></svg>';b.prepend(icon);launchers.append(b);}
  const platform=element('span','','bootstrap-platform'),notice=element('p','','bootstrap-notice'),stages=element('div','','bootstrap-stages'),description=element('p',t('bootstrap.preparation.description'),'bootstrap-description');
  const stateLabel=element('p','','bootstrap-state'),time=element('span','','bootstrap-time'),progress=element('progress','','bootstrap-progress');progress.max=1;
  const actions=element('div','','bootstrap-actions'),failure=element('p','','error bootstrap-error');
- notice.title=t('bootstrap.xcode.notice');
+ setTooltip(notice, t('bootstrap.xcode.notice'));
  const noticeIcon=element('span','','bootstrap-notice-icon');noticeIcon.setAttribute('aria-hidden','true');noticeIcon.innerHTML='<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5v4M8 11h.01"/></svg>';notice.append(noticeIcon,element('span',t('bootstrap.xcode.launch.notice')));
  const result=element('div','','bootstrap-result'),footer=element('div','','bootstrap-details-footer'),technical=element('details','','bootstrap-technical');technical.append(element('summary',t('task.technical')),element('p','','mono'));
  result.append(stateLabel,time,progress);controls.append(projectCaption,launchers,platform,actions,result,notice,stages,failure);
@@ -347,7 +349,7 @@ function updateBootstrap(mode=bootstrapMode,hidden=bootstrapHidden){
  const phaseKey='bootstrap.phase.'+task?.bootstrap?.phase;
  view.state.textContent=bootstrapLaunching?t('bootstrap.phase.checking'):task?(task.status==='running'&&task.progress?task.progress:phaseKey in ru?t(phaseKey):t(task.status)):'';
  view.state.className='bootstrap-state status '+(task?.status??'idle');view.state.classList.toggle('bootstrap-live-state',active);
- view.state.hidden=!view.state.textContent;view.state.title=view.state.textContent;
+ view.state.hidden=!view.state.textContent;setTooltip(view.state, view.state.textContent, view.state);
  const seconds=task?.startedAt?Math.max(0,Math.floor(((task.finishedAt?Date.parse(task.finishedAt):Date.now())-Date.parse(task.startedAt))/1000)):0;
  const duration=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
  view.time.textContent=task?(active?'':(task.bootstrap!.platform==='tvos'?'tvOS':'iOS'))+(task.startedAt?(active?'':' · ')+duration:''):'';view.time.hidden=!view.time.textContent||task?.bootstrap?.phase==='blocked';
@@ -427,7 +429,7 @@ function renderToolsCompact(host:HTMLElement,full:boolean){
   const role=id==='generation'?generatorRole():toolRoles[id][0],action=uiAction(role);
   const configuration=isRetro(panelAppearance)&&action?toolConfiguration(action):null,values=action?{...Object.fromEntries(action.parameters.map(p=>[p.id,p.defaultValue])),...actionValues.get(action.id)}:{};
   const valid=!!action&&action.parameters.every(p=>!p.required||!!values[p.id])&&!!configuration&&!configuration.missing.length&&(action.presentation!=='generator'||!!previews.get(action.id)?.plan);
-  run.textContent=toolBusy(id)?t('stop'):t('run');run.disabled=busy||stale||!!editLayout||!!state?.checkoutLocked||(toolBusy(id)?!task?.canCancel:!valid);run.title=!valid&&!toolBusy(id)?t('tools.compact.needsParameters'):'';
+  run.textContent=toolBusy(id)?t('stop'):t('run');run.disabled=busy||stale||!!editLayout||!!state?.checkoutLocked||(toolBusy(id)?!task?.canCancel:!valid);setTooltip(run, !valid&&!toolBusy(id)?t('tools.compact.needsParameters'):'');
   const presented=isRetro(panelAppearance)?wrapper:row;if(host.children[index]!==presented)host.insertBefore(presented,host.children[index]??null);if(focused===row&&row.isConnected)row.focus({preventScroll:true});
  }
 }
@@ -448,10 +450,10 @@ function ensureToolsContent(host:HTMLElement){
  if(selectedTool){ensureToolForm(selectedTool,host,true);return;}
  if(host.dataset.toolsPage!=='catalog'){host.replaceChildren();host.dataset.toolsPage='catalog';for(const id of tools){if(id==='fullCleanup')host.append(element('hr'));const row=element('div','','tools-catalog-row');row.dataset.tool=id;
   const open=button('',()=>openProjectTool(id),false,'tools-catalog-open');open.append(element('span',toolSymbols[id],'tools-icon'));const caption=element('span','','tools-catalog-caption');caption.append(element('strong',toolTitle(id)),element('span',toolDescription(id),'muted'));open.append(caption);row.append(open);
-  const up=button('↑',()=>moveTool(id,-1),false,'quiet tools-move'),down=button('↓',()=>moveTool(id,1),false,'quiet tools-move'),pin=button('☆',()=>toggleTool(id),false,'quiet tools-pin');up.dataset.direction='up';down.dataset.direction='down';up.title=t('tools.move.up');down.title=t('tools.move.down');pin.dataset.pin=id;row.append(up,down,pin);host.append(row);
+  const up=button('↑',()=>moveTool(id,-1),false,'quiet tools-move'),down=button('↓',()=>moveTool(id,1),false,'quiet tools-move'),pin=button('☆',()=>toggleTool(id),false,'quiet tools-pin');up.dataset.direction='up';down.dataset.direction='down';setTooltip(up,t('tools.move.up'));setTooltip(down,t('tools.move.down'));pin.dataset.pin=id;row.append(up,down,pin);host.append(row);
  }}
  for(const id of tools){const row=host.querySelector<HTMLElement>('[data-tool="'+id+'"]')!,index=toolsPreferences.favorites.indexOf(id);row.querySelector('strong')!.textContent=toolTitle(id);const up=row.querySelector<HTMLButtonElement>('[data-direction="up"]')!,down=row.querySelector<HTMLButtonElement>('[data-direction="down"]')!,pin=row.querySelector<HTMLButtonElement>('[data-pin]')!;
-  up.hidden=down.hidden=index<0;up.disabled=busy||index<=0;down.disabled=busy||index<0||index>=toolsPreferences.favorites.length-1;pin.disabled=busy||index<0&&toolsPreferences.favorites.length===3;pin.textContent=index<0?'☆':'★';pin.title=t(index<0?'tools.pin':'tools.unpin');pin.setAttribute('aria-label',pin.title+' · '+toolTitle(id));pin.setAttribute('aria-pressed',String(index>=0));
+  up.hidden=down.hidden=index<0;up.disabled=busy||index<=0;down.disabled=busy||index<0||index>=toolsPreferences.favorites.length-1;pin.disabled=busy||index<0&&toolsPreferences.favorites.length===3;pin.textContent=index<0?'☆':'★';const pinLabel=t(index<0?'tools.pin':'tools.unpin');setTooltip(pin,pinLabel);pin.setAttribute('aria-label',pinLabel+' · '+toolTitle(id));pin.setAttribute('aria-pressed',String(index>=0));
  }
 }
 function generatorRole(){return toolGenerator==='ui'?'generateUI':toolGenerator==='module'?'generateModule':'generateFeature';}
@@ -545,7 +547,7 @@ async function setup(operation:string){if(operation==='appearance'){chrome.showA
 function render(){root.setAttribute('aria-busy',String(busy));banner.textContent=[preview?t('preview'):'',error,stale?t('stale'):'',notice].filter(Boolean).join(' · ');banner.className=error||stale?'error':'banner';if(!state){contextLabel.textContent=t('loading');workStatus.textContent='';return;}installWorkspace(state);
  const active=[...state.tasks.map(t=>({...t,type:'task' as const})),...(state.builds??[]).map(item=>({...item,title:t((item as BuildRecord).actionKey??'operation.'+item.parameters.operation),type:'build' as const}))].find(t=>['running','preparing'].includes(t.status));
  const project=state.context?.checkoutId.split('/').pop()??t('noCheckout'),xcode=state.context?.xcode.split('/').find(p=>p.endsWith('.app'))??t('build.chooseXcode');const contextText=[project,state.context?.branch,xcode].filter(Boolean).join(' · ');
- middleText(contextLabel,contextText);contextLabel.title=contextText;contextLabel.disabled=busy||!!state.checkoutLocked;branchSwitchPanel.update(state,busy);workStatus.textContent=active?t(active.needsInput?'notification.input':active.status):state.progress??t('ready');
+ middleText(contextLabel,contextText);setTooltip(contextLabel, contextText);contextLabel.disabled=busy||!!state.checkoutLocked;branchSwitchPanel.update(state,busy);workStatus.textContent=active?t(active.needsInput?'notification.input':active.status):state.progress??t('ready');
  const records=[...state.tasks.map(item=>({...item,type:'task' as const})),...(state.builds??[]).map(item=>({...item,type:'build' as const})),...state.runs.map(item=>({...item,type:'run' as const,title:item.branch}))].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
  const activity=records.find(item=>'needsInput'in item&&item.needsInput)??records.find(item=>['running','preparing','queued','triggering','pending'].includes(item.status))??(records[0]&&['failed','interrupted','unknown','submissionFailed'].includes(records[0].status)?records[0]:null);
  chrome.update({delivery:state.delivery,tiled:panelAppearance!=='legacy',retro:isRetro(panelAppearance),context:state.context,busy,locked:!!state.checkoutLocked,stale,editing:!!editLayout,rebase:!!state.branchRebase,catalogOpen,historyOpen,activity,progress:state.progress,needsBinding:state.needsBinding});

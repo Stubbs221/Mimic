@@ -30,7 +30,6 @@ struct TileGridIdentity: View {
                 }.buttonStyle(.plain).mimicFont(.caption).foregroundStyle(.secondary)
                     .frame(minWidth: 0, maxWidth: 288 * textScale, alignment: .leading).layoutPriority(-1)
                     .disabled(model.project == nil || model.switchingBranch)
-                    .mimicHelp(model.project?.branch ?? text("branch.choose"))
                     .accessibilityIdentifier("branch.toggle").accessibilityLabel(text("branch.choose"))
                     .accessibilityValue(model.project?.branch ?? "")
                 Spacer(minLength: 0)
@@ -67,7 +66,7 @@ struct MimicChromeIconButton: View {
     var body: some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 16 * textScale)) }
             .buttonStyle(MimicChromeButtonStyle(selected: selected, iconOnly: true))
-            .mimicHelp(label).accessibilityLabel(label).accessibilityIdentifier(identifier)
+            .mimicIconHelp(label).accessibilityLabel(label).accessibilityIdentifier(identifier)
             .accessibilityValue(selected ? text("panel.expanded") : "")
     }
 }

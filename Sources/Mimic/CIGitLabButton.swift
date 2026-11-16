@@ -67,7 +67,7 @@ struct CIGitLabButton: View {
             GitLabMark().foregroundStyle(.secondary).frame(width: 18 * self.textScale, height: 18 * self.textScale).frame(width: 28 * self.textScale, height: 28 * self.textScale)
         }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
             .background(PanelControlRegion())
-            .mimicHelp(text("ci.open.gitlab"))
+            .mimicIconHelp(text("ci.open.gitlab"))
             .accessibilityLabel(text("ci.open.gitlab"))
             .accessibilityIdentifier("ci.gitlab")
     }

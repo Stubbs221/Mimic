@@ -314,13 +314,6 @@
             "family": "retro"
           },
           {
-            "type": "NativeRetroHelpMarker",
-            "kind": "NSViewRepresentable",
-            "file": "Sources/Mimic/NativeRetroHelp.swift",
-            "line": 35,
-            "family": "retro"
-          },
-          {
             "type": "NativeRetroActionBody",
             "kind": "View",
             "file": "Sources/Mimic/NativeRetroControl.swift",
@@ -416,20 +409,6 @@
             "kind": "NSView",
             "file": "Sources/Mimic/NativeRetroWindows.swift",
             "line": 241,
-            "family": "retro"
-          },
-          {
-            "type": "NativeRetroHelpAnchor",
-            "kind": "NSView",
-            "file": "Sources/Mimic/NativeRetroHelp.swift",
-            "line": 48,
-            "family": "retro"
-          },
-          {
-            "type": "NativeRetroTooltipText",
-            "kind": "NSView",
-            "file": "Sources/Mimic/NativeRetroHelp.swift",
-            "line": 162,
             "family": "retro"
           },
           {
@@ -3467,6 +3446,70 @@
         2
       ],
       "figmaNodes": []
+    },
+    {
+      "id": "tooltip",
+      "pattern": "tooltip",
+      "native": {
+        "views": [
+          {
+            "type": "NativeRetroHelpMarker",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 34,
+            "family": "tooltip"
+          },
+          {
+            "type": "NativeRetroHelpAnchor",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 53,
+            "family": "tooltip"
+          },
+          {
+            "type": "NativeRetroTooltipText",
+            "kind": "NSView",
+            "file": "Sources/Mimic/NativeRetroHelp.swift",
+            "line": 451,
+            "family": "tooltip"
+          }
+        ],
+        "files": [
+          "Sources/Mimic/NativeRetroHelp.swift",
+          "Sources/Mimic/MimicTheme.swift"
+        ],
+        "applicable": true
+      },
+      "web": {
+        "files": [
+          "Web/tooltip.ts",
+          "Web/panel.css"
+        ],
+        "applicable": true
+      },
+      "themes": [
+        "bLight",
+        "bDark",
+        "windows95",
+        "windowsXP"
+      ],
+      "sizes": [
+        "action",
+        "compactTile"
+      ],
+      "states": [
+        "hover",
+        "keyboardFocus",
+        "disabled",
+        "multiline"
+      ],
+      "textScale": [
+        100
+      ],
+      "figmaNodes": [
+        "679:4029",
+        "679:4030"
+      ]
     }
   ]
 }

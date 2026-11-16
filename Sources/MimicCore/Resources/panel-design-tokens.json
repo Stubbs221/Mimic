@@ -24,7 +24,10 @@
       "usageBlue": "#7d9bb5",
       "softSurface": "#f6f8f4",
       "branchLocal": "#6647a6",
-      "branchOrigin": "#146e61"
+      "branchOrigin": "#146e61",
+      "tooltipBackground": "#191b1d",
+      "tooltipForeground": "#ffffff",
+      "tooltipBorder": "#303236"
     },
     "dark": {
       "paper": "#1f202a",
@@ -47,7 +50,10 @@
       "usageBlue": "#a0bdd3",
       "softSurface": "#303731",
       "branchLocal": "#c4adf2",
-      "branchOrigin": "#66d4c2"
+      "branchOrigin": "#66d4c2",
+      "tooltipBackground": "#191b1d",
+      "tooltipForeground": "#ffffff",
+      "tooltipBorder": "#51545b"
     }
   },
   "metrics": {
@@ -65,6 +71,45 @@
     "dragMiniZonePercent": 40,
     "dragHoldMS": 180,
     "dragResizeMS": 250,
-    "dragGeometryMS": 160
+    "dragGeometryMS": 160,
+    "spaceMedium": 8,
+    "borderWidth": 1,
+    "tooltipRadius": 12,
+    "tooltipPaddingX": 12,
+    "tooltipPaddingY": 7,
+    "tooltipGap": 6,
+    "tooltipMaxWidth": 320,
+    "tooltipLineHeight": 16,
+    "tooltipHoverMS": 500,
+    "tooltipWarmMS": 400
+  },
+  "retroPalettes": {
+    "windows95": {
+      "tooltipBackground": "#ffffe1",
+      "tooltipForeground": "#000000",
+      "tooltipBorder": "#000000"
+    },
+    "windowsXP": {
+      "tooltipBackground": "#ffffe1",
+      "tooltipForeground": "#000000",
+      "tooltipBorder": "#000000"
+    }
+  },
+  "motion": {
+    "easeOut": [
+      0.23,
+      1,
+      0.32,
+      1
+    ],
+    "feedbackMS": 125
+  },
+  "retroMotion": {
+    "windows95": {
+      "tooltipEnterMs": 0
+    },
+    "windowsXP": {
+      "tooltipEnterMs": 150
+    }
   }
 }

@@ -185,7 +185,7 @@ private struct MimicDocumentHost<Content: View>: NSViewRepresentable {
 private struct MimicDocumentRoot<Content: View>: View {
     let content: Content
     let inherited: EnvironmentValues
-    var body: some View { content.environment(\.self, inherited) }
+    var body: some View { content.mimicTooltipCoordinateRoot().environment(\.self, inherited) }
 }
 
 /// The available width selects sidebar or menu without replacing retained category bodies.
@@ -269,7 +269,7 @@ struct ProjectBar: View {
                     Button { model.toggleSection(.branches); if model.expandedSection == .branches { model.loadBranches() } } label: {
                         Label(project.branch, systemImage: "arrow.triangle.branch").lineLimit(1).truncationMode(.middle)
                     }.buttonStyle(.plain).mimicFont(.caption).disabled(model.switchingBranch)
-                        .mimicHelp(project.branch).accessibilityIdentifier("branch.toggle")
+                        .accessibilityIdentifier("branch.toggle")
                         .accessibilityLabel(text("branch.choose")).accessibilityValue(project.branch)
                         .layoutPriority(-1)
                     Spacer(minLength: 2)
@@ -277,11 +277,11 @@ struct ProjectBar: View {
                         get: { model.branchSwitch.rebaseEnabled(path: project.path) },
                         set: { value in do { try model.branchSwitch.setRebase(value, path: project.path) } catch { model.branchError = text("branch.blocked") } }
                     )).toggleStyle(MimicCheckboxStyle()).mimicFont(.caption).fixedSize()
-                        .disabled(model.switchingBranch).mimicHelp(text("branch.rebase.help"))
+                        .disabled(model.switchingBranch).mimicActionHelp(text("branch.rebase.help"))
                         .accessibilityIdentifier("branch.rebase")
                 } else { Text(text("project.no.branch")).mimicFont(.caption); Spacer() }
                 Button { model.toggleSettings() } label: { Image(systemName: "gearshape") }
-                    .buttonStyle(.plain).mimicHelp(text("settings")).accessibilityIdentifier("settings.toggle")
+                    .buttonStyle(.plain).mimicIconHelp(text("settings")).accessibilityIdentifier("settings.toggle")
             }.foregroundStyle(.secondary)
             if let operation = model.branchStatusOperation {
                 BranchSwitchStatus(model: model, operation: operation)
@@ -360,7 +360,7 @@ struct BranchPicker: View {
                     get: { model.branchSwitch.rebaseEnabled(path: project.path) },
                     set: { value in do { try model.branchSwitch.setRebase(value, path: project.path) } catch { model.branchError = text("branch.blocked") } }
                 )).toggleStyle(MimicCheckboxStyle()).mimicFont(.body).disabled(model.switchingBranch)
-                    .mimicHelp(text("branch.rebase.help")).accessibilityIdentifier("branch.rebase")
+                    .mimicActionHelp(text("branch.rebase.help")).accessibilityIdentifier("branch.rebase")
                 Text(text("branch.rebase.help")).mimicFont(.caption).foregroundStyle(.secondary)
             }
         }

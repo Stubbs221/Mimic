@@ -7,6 +7,7 @@ const title = strings.title.replaceAll('&','&amp;').replaceAll('<','&lt;').repla
 const tokens = JSON.parse(await readFile('../Sources/MimicCore/Resources/panel-design-tokens.json','utf8'));
 const variables = values => Object.entries(values).map(([key,value])=>`--mimic-${key}:${typeof value === "number" ? value + (key.endsWith("MS") ? "ms" : key.endsWith("Percent") ? "%" : "px") : value}`).join(';');
 const light = variables(tokens.palettes.light), dark = variables(tokens.palettes.dark);
+const tooltipRetro = Object.entries(tokens.retroPalettes).map(([mode, palette]) => `:root[data-appearance="${mode}"]{${variables(palette)}}`).join('');
 const tokenCSS = `:root{${light};${variables(tokens.metrics)}}:root[data-theme="dark"]{${dark}}@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){${dark}}}`;
 // Keep approved Figma vectors local while the MCP resource remains one self-contained document.
 const icons = await Promise.all(['branch','chevron','plus','history','gear'].map(async name=>`--mimic-icon-${name}:url("data:image/svg+xml;base64,${(await readFile(`assets/chrome/${name}.svg`)).toString('base64')}")`));
@@ -19,6 +20,6 @@ const retroCSS=await Promise.all(['win95','xp'].map(async theme=>{
  return `:root[data-appearance=${theme==='win95'?'windows95':'windowsXP'}]{${variables.join(';')}}`;
 }));
 const themes=await Promise.all(['retro-common','windows95','windows-xp'].map(name=>readFile('themes/'+name+'.css','utf8')));
-const css = tokenCSS + '\n:root{' + icons.join(';') + '}\n' + await readFile('panel.css','utf8') + '\n' + themes.join('\n') + '\n' + retroCSS.join('\n') + '\n' + await readFile('node_modules/@xterm/xterm/css/xterm.css','utf8');
+const css = tokenCSS + tooltipRetro + '\n:root{' + icons.join(';') + '}\n' + await readFile('panel.css','utf8') + '\n' + themes.join('\n') + '\n' + retroCSS.join('\n') + '\n' + await readFile('node_modules/@xterm/xterm/css/xterm.css','utf8');
 const js = result.outputFiles[0].text.replaceAll('</script','<\\/script');
 await writeFile('../Sources/MimicMCP/Resources/panel.html', `<!-- Created by Василий Маслов on 05.10.2026. -->\n<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${css}</style></head><body><main id="app" aria-busy="true"></main><script>${js}</script></body></html>`);

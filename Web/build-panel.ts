@@ -156,7 +156,7 @@ export class BuildPanel {
    root.querySelectorAll<HTMLButtonElement>('[data-resource-restore]').forEach(b=>b.disabled=!this.resources?.canRecover||this.busy);
    for(const input of Array.from(root.querySelectorAll<HTMLSelectElement>('select[data-build-field]'))){const field=input.dataset.buildField as keyof BuildDraft;const choices:({id:string;name:string}|string)[]=field==='scheme'?this.catalogue?.schemes??[]:field==='destinationID'?this.catalogue?.destinations??[]:field==='configuration'?this.catalogue?.configurations??[]:(this.catalogue?.testTargets??[]).map(t=>({id:t.name,name:t.name}));
     const signature=key(choices);if(input.dataset.choices!==signature){input.replaceChildren(new Option(this.t(field==='testTarget'&&!choices.length?'build.tests.noTargets':'build.choose'),''),...choices.map(c=>typeof c==='string'?new Option(c,c):new Option(c.name,c.id)));input.dataset.choices=signature;}
-    input.value=String(this.draft[field]??'');input.disabled=this.busy||!choices.length;input.title=input.selectedOptions[0]?.text??'';
+    input.value=String(this.draft[field]??'');input.disabled=this.busy||!choices.length;
    }
    root.querySelectorAll<HTMLButtonElement>('[data-build-action]').forEach(b=>b.disabled=this.busy||!!this.resources?.blocking||!this.context||b.dataset.buildAction==='tests'&&!this.testsCompatible);
    root.querySelectorAll<HTMLButtonElement>('[data-catalogue-refresh]').forEach(b=>b.disabled=this.loading||this.busy);

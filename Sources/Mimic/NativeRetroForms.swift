@@ -234,7 +234,6 @@ struct MimicSelection<Value: Hashable, Original: View>: View {
                         NativeRetroSelectionView(titles: options.map(\.title), identities: options.map { AnyHashable($0.value) }, selected: options.firstIndex { $0.value == selection },
                                                  appearance: theme.appearance, scale: scale, label: title,
                                                  commit: { index in guard options.indices.contains(index) else { return }; selection = options[index].value })
-                            .mimicNativeControlHelp(options.first(where: { $0.value == selection })?.title ?? "")
                     }
                 }
         }
@@ -297,7 +296,6 @@ private struct NativeRetroSelectionView: NSViewRepresentable {
         if view.selectedIndex != selected || view.scale != scale { view.closePopup() }
         view.selectedIndex = selected; view.scale = scale; view.commit = commit
         view.setAccessibilityLabel(label); view.setAccessibilityValue(selected.flatMap { titles.indices.contains($0) ? titles[$0] : nil })
-        view.setAccessibilityHelp(selected.flatMap { titles.indices.contains($0) ? titles[$0] : nil })
         view.needsDisplay = true
     }
     static func dismantleNSView(_ view: NativeRetroSelectionControl, coordinator: ()) { view.closePopup() }

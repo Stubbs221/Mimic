@@ -631,3 +631,34 @@ html #app .panel-block[data-block=cleanup]{display:flex;flex-direction:column;ga
 .cleanup-outcome{font-size:calc(18px * var(--bootstrap-text-scale,1));line-height:1.2;color:var(--mimic-error)}
 .cleanup-outcome[data-status=succeeded]{color:var(--mimic-success)}
 .cleanup-outcome[data-status=cancelled]{color:var(--muted)}
+
+:root[data-appearance] .macro-preview-square:hover{outline:2px solid var(--mimic-accent);outline-offset:1px}
+
+/* Tooltips are drawn in the top layer, even inside scrolling cards and dialogs. */
+.mimic-tooltip {
+ position: fixed;
+ inset: auto;
+ margin: 0;
+ box-sizing: border-box;
+ width: max-content;
+ max-width: min(var(--mimic-tooltipMaxWidth), calc(100vw - 2 * var(--mimic-spaceMedium)));
+ max-height: calc(100vh - 2 * var(--mimic-spaceMedium));
+ padding: var(--mimic-tooltipPaddingY) var(--mimic-tooltipPaddingX);
+ border: 0;
+ box-shadow: inset 0 0 0 var(--mimic-borderWidth) var(--mimic-tooltipBorder);
+ border-radius: var(--mimic-tooltipRadius);
+ background: var(--mimic-tooltipBackground);
+ color: var(--mimic-tooltipForeground);
+ font: 400 var(--mimic-body)/var(--mimic-tooltipLineHeight) -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+ overflow: hidden;
+ pointer-events: none;
+}
+:root[data-retro=true] .mimic-tooltip {
+ border-radius: 0;
+ padding: 4px 5px;
+ font: 400 var(--mimic-caption)/14px var(--tooltip-retro-font);
+}
+:root[data-appearance=windows95] { --tooltip-retro-font: 'Mimic Win95'; }
+:root[data-appearance=windowsXP] { --tooltip-retro-font: 'Mimic Tahoma', sans-serif; }

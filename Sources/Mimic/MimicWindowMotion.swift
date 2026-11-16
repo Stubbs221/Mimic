@@ -33,6 +33,7 @@ struct MimicWindowRoot<Content: View>: View {
             .progressViewStyle(MimicActivityProgressStyle())
             .offset(y: self.presentation.offset).allowsHitTesting(self.presentation.interactive)
             .accessibilityHidden(!self.presentation.interactive).preferredColorScheme(self.appearance?.selection.isRetro == true ? .light : self.settings.previewColorScheme)
+            .mimicTooltipCoordinateRoot()
     }
 }
 

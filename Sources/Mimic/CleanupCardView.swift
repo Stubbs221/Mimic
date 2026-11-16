@@ -86,7 +86,7 @@ struct CleanupCardView: View {
         }
         .buttonStyle(TileGridButtonStyle(height: 44 * textScale, horizontalPadding: 6))
         .disabled(!model.canLaunchTool(tool))
-        .mimicHelp(effects)
+        .mimicActionHelp(effects)
         .accessibilityLabel(title)
         .accessibilityHint(effects)
         .accessibilityIdentifier("cleanup.launch." + tool.rawValue)

@@ -41,7 +41,6 @@ struct CICompactBody: View {
                     .lineLimit(1).mimicHelp(self.summary.displayID ?? text("ci.compact.launch"))
                 Spacer(minLength: 2)
                 CIStatusBadge(status: self.summary.status).lineLimit(1)
-                    .mimicHelp(text("ci.status." + self.summary.status))
                 if self.summary.stale {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
                         .mimicHelp(text("ci.compact.stale")).accessibilityLabel(text("ci.compact.stale"))

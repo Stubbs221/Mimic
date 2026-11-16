@@ -68,6 +68,20 @@ import MimicCore
         selection.titles = []; selection.openPopup(keyboard: true); #expect(selection.popup == nil)
     }
 
+    @Test func tooltipTrackingFollowsThemeWithoutRecreatingTheArea() throws {
+        let anchor = NativeRetroHelpAnchor(frame: .init(x: 0, y: 0, width: 100, height: 30))
+        let tracking = try #require(anchor.trackingAreas.first)
+        #expect(tracking.options.contains(.inVisibleRect))
+        anchor.choice = .windowsXP
+        anchor.frame.size.width = 150
+        anchor.updateTrackingAreas()
+        anchor.choice = .windows95
+        #expect(anchor.trackingAreas.count == 1 && anchor.trackingAreas.first === tracking)
+
+        anchor.choice = .tileGrid
+        #expect(anchor.trackingAreas.count == 1 && anchor.trackingAreas.first === tracking)
+    }
+
     @Test func tooltipDelayKeyboardPriorityAndStaleCancellation() async throws {
         let root = NSView(frame: .init(x: 0, y: 0, width: 400, height: 180))
         let parent = NativeRetroHelpAnchor(frame: root.bounds); parent.choice = .windowsXP; parent.message = "Card help"
@@ -75,6 +89,10 @@ import MimicCore
         let control = NativeRetroControl(frame: child.frame); root.addSubview(control); root.addSubview(parent); root.addSubview(child)
         let window = window(root); defer { NativeRetroHelpCoordinator.shared.hide(); window.contentView = nil; window.close() }
         let help = NativeRetroHelpCoordinator.shared
+        let previousLocation = help.mouseLocation, previousWindowAtPoint = help.windowAtPoint
+        help.mouseLocation = { window.convertPoint(toScreen: CGPoint(x: child.frame.midX, y: child.frame.midY)) }
+        help.windowAtPoint = { _, _ in window.windowNumber }
+        defer { help.mouseLocation = previousLocation; help.windowAtPoint = previousWindowAtPoint }
         window.makeFirstResponder(control); #expect(help.keyboardAnchor(window: window) === child)
         #expect(help.handleEvent(try key(44, characters: "/", flags: .command, window: window.windowNumber)) == nil && help.panel != nil)
         help.hide(); #expect(help.handleEvent(try key(44, characters: "ю", flags: .command, window: window.windowNumber)) == nil && help.panel != nil)
@@ -91,6 +109,12 @@ import MimicCore
         help.reducedMotion = { true }; help.schedule(child, keyboard: false); help.show(generation: help.generation, keyboard: false)
         #expect(help.panel?.alphaValue == 1); help.hide(); help.reducedMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         help.schedule(child, keyboard: false); child.choice = .tileGrid; help.show(generation: help.generation, keyboard: false); #expect(help.panel == nil)
+        help.schedule(child, keyboard: true)
+        let modern = try #require(help.panel)
+        try renderPopup(modern, name: "tooltip-modern-long")
+        #expect(modern.frame.width <= MimicTheme.metric("tooltipMaxWidth"))
+        #expect(help.handleEvent(try key(53, window: window.windowNumber)) == nil && help.panel == nil)
+        #expect(window.firstResponder === control)
     }
 
     @Test func retainedPlainSecureAndMultilineEditorsSurviveFourThemes() async throws {

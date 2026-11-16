@@ -218,7 +218,7 @@ struct NativeRetroTitle: View {
                 Image(nsImage: image).interpolation(.none).frame(width: 16, height: 16).accessibilityHidden(true)
             }
             Text(title).font(Font(NativeRetro.font(theme.appearance, role: .heading, bold: true, scale: textScale)))
-                .foregroundStyle(.white).lineLimit(1).mimicHelp(title)
+                .foregroundStyle(.white).lineLimit(1)
                 .shadow(color: xp ? Color(nsColor: NativeRetro.rgb(0x0f0f8a)) : .clear, radius: 0, x: 1, y: 1)
             Spacer(minLength: 0)
             if !block.isMiniOnly {

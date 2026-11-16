@@ -36,7 +36,7 @@ export class ServiceToolPanel {
   this.uid.title=this.t(action.usesUID?'service.uidUsed':'service.uidUnused');this.fields.replaceChildren(...this.currentVariant().fields.filter(f=>!f.advanced).map(f=>this.editor(f)));this.paint();
  }
  private editor(field:ServiceField){
-  const label=node('label','','service-field');label.title=field.title;let input:HTMLInputElement|HTMLSelectElement;
+  const label=node('label','','service-field');let input:HTMLInputElement|HTMLSelectElement;
   if(field.choices&&!field.customChoice){const select=node('select');for(const option of field.choices)select.append(new Option(option.title,option.value));input=select;}
   else{const editor=node('input');editor.type=field.secret?'password':field.kind==='boolean'?'checkbox':'text';editor.placeholder=field.title;editor.autocomplete='off';editor.spellcheck=false;
    if(field.choices){const list=node('datalist');list.id='service-choices-'+crypto.randomUUID();for(const choice of field.choices){const option=node('option',choice.title);option.value=choice.value;list.append(option);}editor.setAttribute('list',list.id);label.append(list);}input=editor;}

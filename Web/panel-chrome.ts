@@ -1,3 +1,4 @@
+import {setTooltip} from './tooltip';
 import {fadePopup} from './retro-interactions';
 import {MimicAbout,type MimicDelivery} from './about';
 // Created by Василий Маслов on 08.10.2026.
@@ -54,10 +55,10 @@ export class PanelChrome {
   const heading=this.heading,row=this.row;
   this.identity.type='button';this.identity.append(node('span','chrome-brand',t('title')),this.project);heading.append(this.identity);
   this.identity.onclick=()=>this.toggle('context',this.identity);
-  this.identity.setAttribute('aria-label',t('context.details'));this.identity.title=t('context.details');
+  this.identity.setAttribute('aria-label',t('context.details'));setTooltip(this.identity, t('context.details'));
   this.branch.type='button';this.branch.append(icon('branch'),this.branchName,icon('chevron'),this.rebase);
   this.branch.setAttribute('aria-label',t('branch.local'));this.branch.onclick=dependencies.branches;
-  this.rebase.title=t('branch.rebase');this.rebase.setAttribute('aria-label',t('branch.rebase'));
+  setTooltip(this.rebase, t('branch.rebase'));this.rebase.setAttribute('aria-label',t('branch.rebase'));
   this.actionButton=this.iconButton('plus',t('newAction'),()=>{this.close(false);dependencies.newAction();});
   this.historyButton=this.iconButton('history',t('history'),()=>{this.close(false);dependencies.history();});
   this.settingsButton=this.iconButton('gear',t('settings'),()=>this.toggle('settings',this.settingsButton));
@@ -112,9 +113,9 @@ export class PanelChrome {
   this.branchContext=branchContext;
   if(state.editing&&!previous?.editing)this.close(false);
   const project=state.context?.checkoutId.split('/').filter(Boolean).at(-1)??this.dependencies.t('noCheckout');
-  this.project.textContent='· '+project;this.project.title=state.context?.checkoutId??project;
+  this.project.textContent='· '+project;setTooltip(this.project, state.context?.checkoutId);
   this.branchName.textContent=state.context?.branch??this.dependencies.t('branch.local');
-  this.branch.title=state.context?.branch??this.dependencies.t('branch.local');
+  setTooltip(this.branch, state.context?.branch, this.branchName);
   this.branch.setAttribute('aria-description',state.rebase?this.dependencies.t('branch.rebase'):'');this.rebase.hidden=!!state.retro||!state.rebase;
   this.branch.disabled=!state.context||state.busy||state.locked||state.stale||state.editing;
   this.actionButton.disabled=!state.context||state.busy||state.locked||state.stale||state.editing;
@@ -124,7 +125,7 @@ export class PanelChrome {
   this.status.dataset.status=state.locked?'locked':state.editing?'editing':attention;
   this.status.disabled=!activity||state.editing||state.locked;
   this.status.textContent=state.editing?this.dependencies.t('chrome.editing'):state.locked?this.dependencies.t('chrome.locked'):activity?activity.title+' · '+this.dependencies.t(activity.needsInput?'notification.input':activity.status):state.context?state.progress??this.dependencies.t('ready'):this.dependencies.t('chrome.noProject');
-  this.status.title=this.status.textContent;
+  setTooltip(this.status, this.status.textContent, this.status);
   this.updateSwitch();
   if(this.opened==='context')this.renderContext();
   if(this.opened==='settings')for(const b of Array.from(this.popupBody.querySelectorAll<HTMLButtonElement>('[data-setup]')))b.disabled=b.dataset.setup==='appearance'?false:state.busy||!['profile','notifications'].includes(b.dataset.setup!)&&!state.context;
@@ -150,7 +151,7 @@ export class PanelChrome {
   this.opened='appearance';this.trigger=this.settingsButton;this.popup.hidden=false;this.host.hidden=false;this.host.classList.toggle('appearance-only',!this.state?.tiled);
   this.popupTitle.textContent=this.dependencies.t('setup.appearance');this.popupBody.replaceChildren(host);fadePopup(this.popup);(host.querySelector('[tabindex="0"]') as HTMLElement|null)?.focus();
  }
- private iconButton(name:string|null,label:string,action:()=>void){const b=this.textButton(label,action);b.className='chrome-icon-button';b.setAttribute('aria-label',label);b.title=label;if(name)b.replaceChildren(icon(name));return b;}
+ private iconButton(name:string|null,label:string,action:()=>void){const b=this.textButton(label,action);b.className='chrome-icon-button';b.setAttribute('aria-label',label);setTooltip(b, label);if(name)b.replaceChildren(icon(name));return b;}
  private textButton(label:string,action:()=>void){const b=node('button','',label);b.type='button';b.onclick=action;return b;}
  private toggle(kind:Popup,trigger:HTMLButtonElement){
   if(this.opened===kind){this.close();return false;}
@@ -178,8 +179,9 @@ export class PanelChrome {
    const row=this.textButton('',()=>{this.select.value=branch.id;this.updateSwitch();});
    row.className='chrome-branch-option';row.dataset.branch=branch.id;row.setAttribute('role','option');
    const marker=node('span','chrome-branch-marker');marker.dataset.source=branch.isRemote?'origin':'local';marker.setAttribute('aria-hidden','true');
-   row.append(marker,node('span','chrome-branch-option-name',branch.name),node('span','chrome-branch-source',branch.isRemote?'origin':'local'));
-   row.title=(branch.isRemote?'origin/':'')+branch.name;
+   const name=node('span','chrome-branch-option-name',branch.name);
+   row.append(marker,name,node('span','chrome-branch-source',branch.isRemote?'origin':'local'));
+   setTooltip(row, (branch.isRemote?'origin/':'')+branch.name, name);
    row.setAttribute('aria-current',String(!branch.isRemote&&branch.name===this.state?.context?.branch));
    return row;
   }));

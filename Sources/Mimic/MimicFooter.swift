@@ -184,7 +184,7 @@ struct MimicFooter: View {
                 Text(text("footer.history")).mimicFont(.body).fixedSize()
             }
         }.buttonStyle(MimicChromeButtonStyle())
-            .mimicHelp(text("footer.history") + " · ⌘1").accessibilityLabel(text("footer.history"))
+            .mimicActionHelp(text("footer.history") + " · ⌘1").accessibilityLabel(text("footer.history"))
             .accessibilityValue(disclosureValue(model.panelPage == .home && model.expandedSection == .tasks))
             .accessibilityIdentifier("tasks.toggle")
     }
@@ -220,12 +220,12 @@ struct MimicFooter: View {
                 if let project = self.model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.workspace)) }
             } label: { Label("Xcode", systemImage: "hammer").padding(.horizontal, MimicMetrics.medium).frame(height: MimicMetrics.footerRow).fixedSize(horizontal: true, vertical: false) }
                 .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).disabled(self.model.project == nil || !self.model.canOpenXcode || self.model.switchingBranch)
-                .mimicHelp(text("open.xcode")).accessibilityLabel(text("open.xcode")).accessibilityIdentifier("footer.xcode")
+                .mimicIconHelp(text("open.xcode")).accessibilityLabel(text("open.xcode")).accessibilityIdentifier("footer.xcode")
             Button {
                 if let project = self.model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
             } label: { Label(text("footer.finder"), systemImage: "folder").padding(.horizontal, MimicMetrics.medium).frame(height: MimicMetrics.footerRow).fixedSize(horizontal: true, vertical: false) }
                 .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).disabled(self.model.project == nil)
-                .mimicHelp(text("open.finder")).accessibilityLabel(text("open.finder")).accessibilityIdentifier("footer.finder")
+                .mimicIconHelp(text("open.finder")).accessibilityLabel(text("open.finder")).accessibilityIdentifier("footer.finder")
         }.mimicFont(.caption).frame(height: MimicMetrics.footerRow)
     }
 
@@ -242,12 +242,12 @@ struct MimicFooter: View {
                     if let project = model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.workspace)) }
                 } label: { shortcutLabel("Xcode", symbol: "hammer", iconOnly: layout.iconOnly) }
                     .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).disabled(model.project == nil || !model.canOpenXcode || model.switchingBranch)
-                    .mimicHelp(text("open.xcode")).accessibilityLabel(text("open.xcode")).accessibilityIdentifier("footer.xcode")
+                    .mimicIconHelp(text("open.xcode")).accessibilityLabel(text("open.xcode")).accessibilityIdentifier("footer.xcode")
                 Button {
                     if let project = model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
                 } label: { shortcutLabel(text("footer.finder"), symbol: "folder", iconOnly: layout.iconOnly) }
                     .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).disabled(model.project == nil)
-                    .mimicHelp(text("open.finder")).accessibilityLabel(text("open.finder")).accessibilityIdentifier("footer.finder")
+                    .mimicIconHelp(text("open.finder")).accessibilityLabel(text("open.finder")).accessibilityIdentifier("footer.finder")
             }.mimicFont(.caption)
         }.frame(height: MimicMetrics.footerRow)
     }

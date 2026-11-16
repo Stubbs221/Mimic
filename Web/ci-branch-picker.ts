@@ -1,3 +1,4 @@
+import {setTooltip} from './tooltip';
 // Created by Василий Маслов on 27.10.2026.
 type Translate=(key:string)=>string;
 type Tool=(name:string,args:Record<string,unknown>)=>Promise<any>;
@@ -11,7 +12,7 @@ export function remoteBranchPicker(host:HTMLElement,initial:string,tool:Tool,t:T
  const message=document.createElement('p'),list=document.createElement('div');list.className='ci-branch-results';popup.append(search,message,list);host.append(trigger,popup);
  trigger.setAttribute('aria-controls',popup.id);trigger.setAttribute('aria-expanded','false');
  let chosen='',revision=0,timer:ReturnType<typeof setTimeout>|undefined;
- const label=()=>{trigger.textContent=(chosen||t('ci.launch.branch'))+' ⌄';trigger.title=chosen;};label();
+ const label=()=>{trigger.textContent=(chosen||t('ci.launch.branch'))+' ⌄';setTooltip(trigger, chosen, trigger);};label();
  const close=()=>{popup.hidePopover();trigger.focus({preventScroll:true});};
  const choose=(branch:string)=>{chosen=branch;label();select(branch);close();};
  async function load(query:string,restore=false){
@@ -21,7 +22,7 @@ export function remoteBranchPicker(host:HTMLElement,initial:string,tool:Tool,t:T
    const branches=(result.branches as unknown[]).filter((value):value is string=>typeof value==='string');
    if(restore&&initial&&branches.includes(initial)){chosen=initial;label();select(initial);}
    message.textContent=branches.length?'':t('ci.launch.noBranches');
-   for(const branch of branches){const row=document.createElement('button');row.type='button';row.className='ci-branch-option';row.textContent=branch;row.title=branch;row.setAttribute('aria-pressed',String(branch===chosen));row.onclick=()=>choose(branch);row.onkeydown=event=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();const rows=Array.from(list.querySelectorAll('button')),index=rows.indexOf(row);rows[event.key==='Home'?0:event.key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.focus();};list.append(row);}
+   for(const branch of branches){const row=document.createElement('button');row.type='button';row.className='ci-branch-option';row.textContent=branch;setTooltip(row, branch, row);row.setAttribute('aria-pressed',String(branch===chosen));row.onclick=()=>choose(branch);row.onkeydown=event=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;event.preventDefault();const rows=Array.from(list.querySelectorAll('button')),index=rows.indexOf(row);rows[event.key==='Home'?0:event.key==='End'?rows.length-1:Math.max(0,Math.min(rows.length-1,index+(event.key==='ArrowDown'?1:-1)))]?.focus();};list.append(row);}
   }catch(error){if(current===revision)message.textContent=error instanceof Error?error.message:t('ci.error.network');}
  }
  trigger.onclick=()=>{

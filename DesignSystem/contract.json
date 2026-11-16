@@ -41,7 +41,8 @@
     "profilePanel",
     "serviceTools",
     "diagnostics",
-    "panelFeedback"
+    "panelFeedback",
+    "tooltip"
   ],
   "requiredSettingsGroups": [
     "application",
@@ -29703,6 +29704,165 @@
         "INSTANCE": 2,
         "RECTANGLE": 14
       }
+    },
+    {
+      "id": "679:4029",
+      "name": "Mimic / Tooltip",
+      "pageId": "3:3",
+      "type": "COMPONENT_SET",
+      "variants": [
+        {
+          "id": "679:4021",
+          "name": "Theme=B Light",
+          "width": 200,
+          "height": 32
+        },
+        {
+          "id": "679:4023",
+          "name": "Theme=B Dark",
+          "width": 200,
+          "height": 32
+        },
+        {
+          "id": "679:4025",
+          "name": "Theme=Windows 95",
+          "width": 153,
+          "height": 24
+        },
+        {
+          "id": "679:4027",
+          "name": "Theme=Windows XP",
+          "width": 148,
+          "height": 24
+        }
+      ],
+      "types": {
+        "COMPONENT_SET": 1,
+        "COMPONENT": 4,
+        "TEXT": 4
+      },
+      "refs": [
+        [
+          "variable",
+          "VariableID:679:4010",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4011",
+          "679:4022"
+        ],
+        [
+          "variable",
+          "VariableID:679:4012",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4017",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4013",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4014",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4015",
+          "679:4021"
+        ],
+        [
+          "variable",
+          "VariableID:679:4018",
+          "679:4022"
+        ],
+        [
+          "variable",
+          "VariableID:679:4010",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4011",
+          "679:4024"
+        ],
+        [
+          "variable",
+          "VariableID:679:4012",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4017",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4013",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4014",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4015",
+          "679:4023"
+        ],
+        [
+          "variable",
+          "VariableID:679:4018",
+          "679:4024"
+        ],
+        [
+          "variable",
+          "VariableID:679:4010",
+          "679:4025"
+        ],
+        [
+          "variable",
+          "VariableID:679:4011",
+          "679:4026"
+        ],
+        [
+          "variable",
+          "VariableID:679:4012",
+          "679:4025"
+        ],
+        [
+          "variable",
+          "VariableID:679:4017",
+          "679:4025"
+        ],
+        [
+          "variable",
+          "VariableID:679:4010",
+          "679:4027"
+        ],
+        [
+          "variable",
+          "VariableID:679:4011",
+          "679:4028"
+        ],
+        [
+          "variable",
+          "VariableID:679:4012",
+          "679:4027"
+        ],
+        [
+          "variable",
+          "VariableID:679:4017",
+          "679:4027"
+        ]
+      ]
     }
   ],
   "requiredVariants": {
@@ -30874,6 +31034,12 @@
     "333:3819": [
       "Skin=windows95",
       "Skin=windowsXP"
+    ],
+    "679:4029": [
+      "Theme=B Light",
+      "Theme=B Dark",
+      "Theme=Windows 95",
+      "Theme=Windows XP"
     ]
   },
   "dependencies": [
@@ -34646,6 +34812,146 @@
         "WEB": "var(--mimic-codeLineHeight)",
         "iOS": "16 * textScale"
       }
+    },
+    {
+      "id": "VariableID:679:4010",
+      "name": "tooltipBackground",
+      "collectionId": "VariableCollectionId:3:8",
+      "type": "COLOR",
+      "scopes": [
+        "FRAME_FILL",
+        "SHAPE_FILL"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipBackground)",
+        "iOS": "MimicTheme().color(.tooltipBackground)"
+      }
+    },
+    {
+      "id": "VariableID:679:4011",
+      "name": "tooltipForeground",
+      "collectionId": "VariableCollectionId:3:8",
+      "type": "COLOR",
+      "scopes": [
+        "TEXT_FILL"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipForeground)",
+        "iOS": "MimicTheme().color(.tooltipForeground)"
+      }
+    },
+    {
+      "id": "VariableID:679:4012",
+      "name": "tooltipBorder",
+      "collectionId": "VariableCollectionId:3:8",
+      "type": "COLOR",
+      "scopes": [
+        "STROKE_COLOR"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipBorder)",
+        "iOS": "MimicTheme().color(.tooltipBorder)"
+      }
+    },
+    {
+      "id": "VariableID:679:4013",
+      "name": "tooltipRadius",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "CORNER_RADIUS"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipRadius)",
+        "iOS": "MimicTheme.metric(.tooltipRadius)"
+      }
+    },
+    {
+      "id": "VariableID:679:4014",
+      "name": "tooltipPaddingX",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "GAP"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipPaddingX)",
+        "iOS": "MimicTheme.metric(.tooltipPaddingX)"
+      }
+    },
+    {
+      "id": "VariableID:679:4015",
+      "name": "tooltipPaddingY",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "GAP"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipPaddingY)",
+        "iOS": "MimicTheme.metric(.tooltipPaddingY)"
+      }
+    },
+    {
+      "id": "VariableID:679:4016",
+      "name": "tooltipGap",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "GAP"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipGap)",
+        "iOS": "MimicTheme.metric(.tooltipGap)"
+      }
+    },
+    {
+      "id": "VariableID:679:4017",
+      "name": "tooltipMaxWidth",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "WIDTH_HEIGHT"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipMaxWidth)",
+        "iOS": "MimicTheme.metric(.tooltipMaxWidth)"
+      }
+    },
+    {
+      "id": "VariableID:679:4018",
+      "name": "tooltipLineHeight",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [
+        "LINE_HEIGHT"
+      ],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipLineHeight)",
+        "iOS": "MimicTheme.metric(.tooltipLineHeight)"
+      }
+    },
+    {
+      "id": "VariableID:679:4019",
+      "name": "tooltipHoverMS",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipHoverMS)",
+        "iOS": "MimicTheme.metric(.tooltipHoverMS)"
+      }
+    },
+    {
+      "id": "VariableID:679:4020",
+      "name": "tooltipWarmMS",
+      "collectionId": "VariableCollectionId:3:33",
+      "type": "FLOAT",
+      "scopes": [],
+      "codeSyntax": {
+        "WEB": "var(--mimic-tooltipWarmMS)",
+        "iOS": "MimicTheme.metric(.tooltipWarmMS)"
+      }
     }
   ],
   "styles": [
@@ -35411,6 +35717,33 @@
           "windows95": "#000080",
           "windowsXP": "#2fbe2f"
         }
+      },
+      "tooltipBackground": {
+        "id": "VariableID:679:4010",
+        "values": {
+          "bLight": "#191b1d",
+          "bDark": "#191b1d",
+          "windows95": "#ffffe1",
+          "windowsXP": "#ffffe1"
+        }
+      },
+      "tooltipForeground": {
+        "id": "VariableID:679:4011",
+        "values": {
+          "bLight": "#ffffff",
+          "bDark": "#ffffff",
+          "windows95": "#000000",
+          "windowsXP": "#000000"
+        }
+      },
+      "tooltipBorder": {
+        "id": "VariableID:679:4012",
+        "values": {
+          "bLight": "#303236",
+          "bDark": "#51545b",
+          "windows95": "#000000",
+          "windowsXP": "#000000"
+        }
       }
     },
     "metrics": {
@@ -35573,6 +35906,38 @@
       "toolTitleWidth": {
         "id": "VariableID:85:12",
         "value": 112
+      },
+      "tooltipRadius": {
+        "id": "VariableID:679:4013",
+        "value": 12
+      },
+      "tooltipPaddingX": {
+        "id": "VariableID:679:4014",
+        "value": 12
+      },
+      "tooltipPaddingY": {
+        "id": "VariableID:679:4015",
+        "value": 7
+      },
+      "tooltipGap": {
+        "id": "VariableID:679:4016",
+        "value": 6
+      },
+      "tooltipMaxWidth": {
+        "id": "VariableID:679:4017",
+        "value": 320
+      },
+      "tooltipLineHeight": {
+        "id": "VariableID:679:4018",
+        "value": 16
+      },
+      "tooltipHoverMS": {
+        "id": "VariableID:679:4019",
+        "value": 500
+      },
+      "tooltipWarmMS": {
+        "id": "VariableID:679:4020",
+        "value": 400
       }
     }
   },
@@ -38494,7 +38859,10 @@
       "branchOrigin",
       "inputLine",
       "title",
-      "progress"
+      "progress",
+      "tooltipBackground",
+      "tooltipForeground",
+      "tooltipBorder"
     ],
     "metrics": [
       "panelWidth",
@@ -38536,7 +38904,15 @@
       "toolGlyphSize",
       "toolActionWidth",
       "toolQuietActionWidth",
-      "toolTitleWidth"
+      "toolTitleWidth",
+      "tooltipRadius",
+      "tooltipPaddingX",
+      "tooltipPaddingY",
+      "tooltipGap",
+      "tooltipMaxWidth",
+      "tooltipLineHeight",
+      "tooltipHoverMS",
+      "tooltipWarmMS"
     ]
   },
   "nativeInventory": [
@@ -39036,7 +39412,8 @@
       "type": "NativeRetroHelpMarker",
       "kind": "NSViewRepresentable",
       "file": "Sources/Mimic/NativeRetroHelp.swift",
-      "line": 35
+      "line": 124,
+      "family": "tooltip"
     },
     {
       "type": "MimicPanel",
@@ -39754,15 +40131,15 @@
       "type": "NativeRetroHelpAnchor",
       "kind": "NSView",
       "file": "Sources/Mimic/NativeRetroHelp.swift",
-      "line": 48,
-      "family": "retro"
+      "line": 150,
+      "family": "tooltip"
     },
     {
       "type": "NativeRetroTooltipText",
       "kind": "NSView",
       "file": "Sources/Mimic/NativeRetroHelp.swift",
-      "line": 162,
-      "family": "retro"
+      "line": 637,
+      "family": "tooltip"
     },
     {
       "type": "DocumentView",
@@ -39951,6 +40328,11 @@
     {
       "id": "468:3",
       "name": "Очистка · сравнение A–C",
+      "type": "FRAME"
+    },
+    {
+      "id": "679:4030",
+      "name": "Mimic / Tooltip / Review",
       "type": "FRAME"
     }
   ],

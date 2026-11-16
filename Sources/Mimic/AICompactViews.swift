@@ -170,7 +170,7 @@ private struct AICompactBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text(self.summary.name).lineLimit(1).foregroundStyle(.secondary).mimicHelp(self.summary.metadata)
+                Text(self.summary.name).lineLimit(1).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 if self.summary.stale || self.summary.hasError {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
@@ -186,7 +186,7 @@ private struct AICompactBody: View {
                 }
                 if self.summary.windows.isEmpty {
                     Text(self.summary.emptyStatus).foregroundStyle(.secondary).lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true).mimicHelp(self.summary.metadata)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ForEach(self.summary.windows) { window in AICompactWindowView(summary: window, provider: summary.provider, now: self.now) }
                 }

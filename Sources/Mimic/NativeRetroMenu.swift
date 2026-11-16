@@ -48,7 +48,7 @@ private struct NativeRetroMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         ZStack {
             content.opacity(appearance.isRetro ? 0 : 1).allowsHitTesting(!appearance.isRetro).disabled(appearance.isRetro).accessibilityHidden(appearance.isRetro)
-            if appearance.isRetro { NativeRetroMenuButton(title: title, items: items, appearance: appearance, scale: scale, reducedMotion: motion?.nativeReduceMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion).mimicNativeControlHelp(title) }
+            if appearance.isRetro { NativeRetroMenuButton(title: title, items: items, appearance: appearance, scale: scale, reducedMotion: motion?.nativeReduceMotion ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
         }.frame(minHeight: appearance.isRetro ? 23 * scale : nil).accessibilityElement(children: .contain)
     }
 }

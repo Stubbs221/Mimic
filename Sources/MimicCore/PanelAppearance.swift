@@ -15,6 +15,7 @@ public enum PanelAppearance: String, Codable, CaseIterable, Sendable {
 /// The same approved design values are bundled in native and in the generated Web resource.
 public struct PanelDesignTokens: Decodable, Sendable {
     public let palettes: [String: [String: String]]
+    public let retroPalettes: [String: [String: String]]
     public let metrics: [String: Double]
     public static let shared: Self = {
         guard let url = MimicCoreResources.bundle.url(forResource: "panel-design-tokens", withExtension: "json"),

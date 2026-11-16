@@ -476,11 +476,11 @@ struct PanelGrid: View {
                             .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.color("accent"), lineWidth: 1.5))
                             .contentShape(RoundedRectangle(cornerRadius: theme.cardRadius))
                     }.buttonStyle(.plain).accessibilityLabel(text("panel.layout.remove") + ": " + layout.title(block))
-                        .accessibilityIdentifier("panel.remove." + block.rawValue)
+                        .accessibilityIdentifier("panel.remove." + block.rawValue).mimicIconHelp(text("panel.layout.remove") + ": " + layout.title(block))
                 }
             }
             .environment(\.mimicInsideSurface, true)
-            .modifier(PanelCardTooltip(message: text(layout.removing ? "panel.layout.remove" : "panel.layout.drag.hint"), preservesChildHelp: (compactCleanup || block == .bootstrap || block == .builds || block == .workItem || block == .ci) && !layout.removing))
+
             .id(block.scrollID).accessibilityIdentifier("panel.block." + block.rawValue)
     }
     private func blockHeader(_ block: PanelBlockKind, expanded: Bool) -> some View {
@@ -489,7 +489,7 @@ struct PanelGrid: View {
                 Image(systemName: block.symbol).foregroundStyle(theme.tiled || accessibility.increasedContrast ? Color.primary : PanelCardPalette.color(block))
                 Text(layout.title(block))
                     .font(.system(size: (block == .simulators && !expanded && theme.tiled ? 14 : MimicTheme.metric("heading")) * (theme.tiled ? textScale : 1), weight: .semibold))
-                    .lineLimit(2).mimicHelp(layout.title(block))
+                    .lineLimit(2)
                 if block == .ci, let username = (expanded ? model.ciPresentedState : model.ci).user?.username {
                     Text("@" + username).mimicFont(.caption).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.tail).frame(maxWidth: 110, alignment: .leading).mimicHelp("@" + username)
@@ -505,7 +505,7 @@ struct PanelGrid: View {
             HStack {
                 Image(systemName: "line.3.horizontal").mimicHelp(text("panel.layout.drag.hint"))
                     .background(PanelDragHeaderRegion())
-                Text(layout.title(block)).mimicFont(.heading).lineLimit(2).mimicHelp(layout.title(block))
+                Text(layout.title(block)).mimicFont(.heading).lineLimit(2)
                     .background(PanelDragHeaderRegion())
                 Spacer(minLength: 0)
                 Menu {
@@ -722,16 +722,6 @@ private struct PanelCardFeedback: ViewModifier {
             hovered = inside
             FramePerformanceTrace.event("Panel hover changed")
         }
-    }
-}
-
-/// A card-wide tooltip must not replace Bootstrap's launch and Xcode explanations.
-private struct PanelCardTooltip: ViewModifier {
-    let message: String
-    let preservesChildHelp: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if self.preservesChildHelp { content }
-        else { content.mimicHelp(self.message) }
     }
 }
 

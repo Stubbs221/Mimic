@@ -53,7 +53,7 @@ export function renderCompactCI(host:HTMLElement,summary:CICompactSummary|null|u
   const timing=host.querySelector('.ci-compact-timing')!;for(const cls of ['ci-compact-start','ci-compact-elapsed']){const span=document.createElement('span');span.className=cls;timing.append(span);}
  }
  host.querySelector('.ci-run-id')!.textContent=ciDisplayID(summary,t);
- const status=host.querySelector<HTMLElement>('.ci-compact-status')!;status.textContent=t('ci.status.'+summary.status);status.title=status.textContent;status.dataset.status=summary.status;status.dataset.completion='';
+ const status=host.querySelector<HTMLElement>('.ci-compact-status')!;status.textContent=t('ci.status.'+summary.status);status.dataset.status=summary.status;status.dataset.completion='';
  const stale=host.querySelector<HTMLElement>('.ci-compact-stale')!;stale.hidden=!summary.stale;stale.textContent='⚠';stale.setAttribute('aria-label',t('ci.compact.stale'));stale.title=t('ci.compact.stale');
  middleText(host.querySelector('.ci-compact-branch')!,summary.branch);
  renderCIProgress(host.querySelector('.ci-progress-group')!,summary,t,ciActive(summary),host.querySelector<HTMLElement>('.ci-compact-count'));

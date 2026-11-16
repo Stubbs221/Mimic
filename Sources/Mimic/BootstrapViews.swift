@@ -121,7 +121,7 @@ struct BootstrapCard: View {
                         .frame(maxWidth: .infinity)
                 }.buttonStyle(BootstrapControlStyle(primary: true, fillsWidth: true))
                     .disabled(!self.model.canRequestQuickBootstrap || self.model.checking)
-                    .mimicHelp(text("quick.bootstrap." + platform.rawValue))
+                    .mimicActionHelp(text("quick.bootstrap." + platform.rawValue))
                     .accessibilityIdentifier("bootstrap.launch." + platform.rawValue)
                     .background(PanelControlRegion())
             }
@@ -220,7 +220,7 @@ struct BootstrapQuitNotice: View {
             Button { self.source = .current; self.showingDetails.toggle() } label: {
                 Label(text(self.compact ? "bootstrap.xcode.compact" : "bootstrap.xcode.short"), systemImage: "info.circle")
                     .mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.buttonStyle(.plain).mimicHelp(text("bootstrap.xcode.notice")).accessibilityLabel(text("bootstrap.xcode.details"))
+            }.buttonStyle(.plain).mimicActionHelp(text("bootstrap.xcode.notice")).accessibilityLabel(text("bootstrap.xcode.details"))
                 .accessibilityValue(disclosureValue(self.showingDetails))
             MimicCollapse(expanded: self.showingDetails, source: self.source) {
                 Text(text("bootstrap.xcode.notice")).mimicFont(.caption).foregroundStyle(.secondary)
