@@ -98,23 +98,23 @@ struct AIUsageTrendPopoverTests {
         #expect(AIUsageTrendFormat.source(.codex).contains("Codex"))
         #expect(AIUsageTrendFormat.source(.claude).contains("Claude"))
     }
-    @Test
-    func renderDetailAt340PointsInBothThemes() throws {
+    @Test(arguments: PanelAppearance.allCases)
+    func renderDetailAt340PointsInEveryTheme(style: PanelAppearance) throws {
         let state = AIUsageTrendPopoverState(points: self.points())
         let output = ProcessInfo.processInfo.environment["MIMIC_TREND_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
+        for name in style.isRetro ? [NSAppearance.Name.aqua] : [.aqua, .darkAqua] {
             for mode in ["peak", "day", "large"] {
                 if mode == "day" { state.select(7) }
                 if mode == "large" { state.replacePoints(self.points().map { .init(date: $0.date, tokens: Int.max) }); state.select(7) }
-                let view = NSHostingView(rootView: AIUsageTrendDetail(provider: .codex, state: state).background(Color(nsColor: .windowBackgroundColor)))
+                let view = NSHostingView(rootView: AIUsageTrendDetail(appearance: style, provider: .codex, state: state))
                 view.appearance = NSAppearance(named: name)
                 view.frame = NSRect(x: 0, y: 0, width: 340, height: view.fittingSize.height); view.layoutSubtreeIfNeeded()
                 #expect(view.fittingSize.width == 340 && view.fittingSize.height < 240)
                 if let output {
                     let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                     view.cacheDisplay(in: view.bounds, to: bitmap)
-                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("trend-" + mode + "-" + name.rawValue + ".png"))
+                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("trend-" + style.rawValue + "-" + mode + "-" + name.rawValue + ".png"))
                 }
             }
             state.replacePoints(self.points())

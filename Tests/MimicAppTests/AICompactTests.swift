@@ -67,6 +67,7 @@ struct AICompactTests {
     @Test func staleAndExpiredWindowsRetainValuesWithoutForecastOrMarker() throws {
         for value in [self.summary(stale: true), self.summary(expired: true)] {
             #expect(value.stale && value.windows.count == 2)
+            #expect(value.visibleStatus == text("usage.stale"))
             for window in value.windows {
                 #expect(window.percent == 19 && window.pace == .stale)
                 #expect(window.pace.tick == nil && window.warningSymbol == nil)
@@ -92,10 +93,11 @@ struct AICompactTests {
         let empty = AICompactProviderSummary(provider: .claude, snapshot: nil, error: nil, refreshing: false, now: self.now)
         #expect(empty.windows.isEmpty && empty.emptyStatus == text("usage.unavailable"))
         let loading = AICompactProviderSummary(provider: .claude, snapshot: nil, error: .network, refreshing: true, now: self.now)
-        #expect(loading.emptyStatus == text("usage.refreshing"))
+        #expect(loading.emptyStatus == text("usage.refreshing") && loading.visibleStatus == nil)
         for error in [AIUsageError.authentication, .keychainAccess, .missingCLI, .unsupported, .invalidResponse, .network, .timeout, .cancelled, .accountChanged, .rateLimited(retryAt: nil)] {
             let value = AICompactProviderSummary(provider: .claude, snapshot: nil, error: error, refreshing: false, now: self.now)
             #expect(!value.emptyStatus.hasPrefix("usage.") && value.hasError && value.windows.isEmpty)
+            #expect(value.visibleStatus == text("usage.compact.errorState"))
             #expect(value.metadata.contains(text(error.localizationKey)))
         }
     }
@@ -200,24 +202,26 @@ struct AICompactTests {
     }
 
     /// Real card dimensions and realistic missing/error data exercise the production columns.
-    @Test func rendersBothSizesInThemesContrastAndReducedMotion() async throws {
+    @Test(arguments: PanelAppearance.allCases)
+    func rendersBothSizesInThemesContrastAndReducedMotion(style: PanelAppearance) async throws {
         let empty = AICompactProviderSummary(provider: .claude, snapshot: nil, error: .unsupported, refreshing: false, now: self.now)
         let missing = AICompactProviderSummary(provider: .codex, snapshot: nil, error: nil, refreshing: false, now: self.now)
+        let loading = AICompactProviderSummary(provider: .glm, snapshot: nil, error: nil, refreshing: true, now: self.now)
         let cases: [(String, [AICompactProviderSummary])] = [
             ("both", [self.summary(), self.summary(.claude, used: 10)]),
             ("weekly", [self.summary(periods: [.weekly]), self.summary(.claude)]),
             ("session", [self.summary(periods: [.session]), self.summary(.claude, periods: [.weekly])]),
             ("empty", [missing, empty]), ("one-missing", [self.summary(), empty]),
-            ("stale", [self.summary(stale: true), self.summary(.claude, expired: true)]),
+            ("error", [empty, missing]), ("loading", [loading, missing]),
+            ("stale", [self.summary(periods: [.weekly], stale: true), self.summary(.claude, expired: true)]),
             ("bounds", [self.summary(used: 0), self.summary(.claude, used: 100)])
         ]
         let output = ProcessInfo.processInfo.environment["MIMIC_AI_COMPACT_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
         for (state, values) in cases {
-            let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "tileGrid") ?? .tileGrid
             let mini: CGFloat = style == .tileGrid ? 258 : 238
             for width in [mini, style == .tileGrid ? 528 : 488] {
-                for dark in [false, true] {
+                for dark in style.isRetro ? [false] : [false, true] {
                     for contrast in [false, true] {
                         let appearance: NSAppearance.Name = contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua)
                         let root = self.card(width == mini ? Array(values.prefix(1)) : values, width: width)
@@ -234,10 +238,58 @@ struct AICompactTests {
                         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                         view.cacheDisplay(in: view.bounds, to: bitmap)
                         if let output {
-                            try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("ai-\(state)-\(Int(width))-\(dark)-\(contrast).png"))
+                            try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("ai-\(style.rawValue)-\(state)-\(Int(width))-\(dark)-\(contrast).png"))
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @Test(arguments: PanelAppearance.allCases)
+    func rendersExtendedWithActiveGLM(style: PanelAppearance) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MimicAIExtended-" + UUID().uuidString)
+        let suite = directory.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let time = self.now
+        let adapters = AIProvider.allCases.map { CompactUsageAdapter($0, now: time) }
+        let usage = AIUsageCoordinator(defaults: defaults, fallback: .glm, adapters: adapters, clock: { time })
+        let model = TaskCoordinator(directory: directory, defaults: defaults)
+        model.aiUsage.stop()
+        defer {
+            usage.stop()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        usage.refreshAll()
+        for _ in 0..<1000 where !usage.refreshing.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(usage.activeProvider == .glm && usage.isExpanded(.glm) && !usage.isExpanded(.codex))
+        #expect(adapters.allSatisfy { $0.requests == 1 })
+        for dark in style.isRetro ? [false] : [false, true] {
+            let root = AIUsageSection(model: model, usage: usage, showsHeader: false)
+                .padding(12).frame(width: 420)
+                .modifier(MimicCardBackground())
+                .environment(\.mimicPanelAppearance, style)
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .environment(MimicAppearancePreview(reduceMotion: true, increasedContrast: false))
+            let host = NSHostingView(rootView: root)
+            let size = host.fittingSize
+            let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: size.width, height: size.height),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false; window.contentView = host
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            defer { window.close() }
+            window.orderFront(nil); host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(35))
+            #expect(abs(host.fittingSize.width - 420) < 1 && host.fittingSize.height > 200)
+            if let path = ProcessInfo.processInfo.environment["MIMIC_AI_COMPACT_PREVIEW_DIR"] {
+                let output = URL(fileURLWithPath: path)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try #require(bitmap.representation(using: .png, properties: [:])).write(
+                    to: output.appendingPathComponent("extended-\(style.rawValue)-\(dark).png")
+                )
             }
         }
     }

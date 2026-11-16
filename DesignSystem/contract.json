@@ -46808,31 +46808,31 @@
       "type": "AICompactProviders",
       "kind": "View",
       "file": "Sources/Mimic/AICompactViews.swift",
-      "line": 123
+      "line": 124
     },
     {
       "type": "AICompactColumns",
       "kind": "View",
       "file": "Sources/Mimic/AICompactViews.swift",
-      "line": 137
+      "line": 138
     },
     {
       "type": "AICompactBody",
       "kind": "View",
       "file": "Sources/Mimic/AICompactViews.swift",
-      "line": 167
+      "line": 168
     },
     {
       "type": "AICompactTrendView",
       "kind": "View",
       "file": "Sources/Mimic/AICompactViews.swift",
-      "line": 204
+      "line": 208
     },
     {
       "type": "AICompactWindowView",
       "kind": "View",
       "file": "Sources/Mimic/AICompactViews.swift",
-      "line": 262
+      "line": 266
     },
     {
       "type": "FrameDiagnosticsView",
@@ -47084,7 +47084,13 @@
       "type": "AIUsageProviderView",
       "kind": "View",
       "file": "Sources/Mimic/AIUsageViews.swift",
-      "line": 62
+      "line": 63
+    },
+    {
+      "type": "AIUsageMeter",
+      "kind": "View",
+      "file": "Sources/Mimic/AIUsageViews.swift",
+      "line": 186
     },
     {
       "type": "TaskHistoryContent",

@@ -25,15 +25,10 @@ struct AICompactWindowSummary: Identifiable {
         self.pace = AIUsagePace.evaluate(window: window, stale: snapshotStale, now: now)
     }
     var title: String {
-        text("usage.period." + self.id.rawValue) + " · \(self.percent)% " + text("usage.remaining")
+        self.shortTitle + " " + text("usage.remaining")
     }
-    var color: Color {
-        switch self.pace.severity {
-        case .normal: .blue
-        case .warning: .yellow
-        case .critical: .red
-        case nil: .gray
-        }
+    var shortTitle: String {
+        text("usage.period." + self.id.rawValue) + " · \(self.percent)%"
     }
     var warningSymbol: String? {
         switch self.pace {
@@ -83,11 +78,17 @@ struct AICompactProviderSummary: Identifiable {
     let emptyStatus: String
     let metadata: String
     let hasError: Bool
+    let refreshing: Bool
     let points: [AIUsageDailyPoint]
     let unknownModels: [String]
     nonisolated var id: AIProvider { self.provider }
     var name: String { self.provider.displayName }
     var stale: Bool { self.windows.contains(where: \.stale) }
+    var visibleStatus: String? {
+        if self.stale { return text("usage.stale") }
+        if self.refreshing || !self.hasError { return nil }
+        return text("usage.compact.errorState")
+    }
     var showsTrend: Bool { self.windows.map(\.id) == [.weekly] }
     func todayTokens(now: Date, calendar: Calendar = .current) -> Int? {
         self.points.first { calendar.isDate($0.date, inSameDayAs: now) }?.tokens
@@ -98,7 +99,7 @@ struct AICompactProviderSummary: Identifiable {
 
     init(provider: AIProvider, snapshot: AIUsageSnapshot?, error: AIUsageError?, refreshing: Bool, now: Date,
          points: [AIUsageDailyPoint] = [], unknownModels: [String] = []) {
-        self.provider = provider; self.hasError = error != nil
+        self.provider = provider; self.hasError = error != nil; self.refreshing = refreshing
         self.points = points; self.unknownModels = unknownModels
         self.windows = AIUsagePeriod.allCases.compactMap { period in
             guard let window = snapshot?.window(period) else { return nil }
@@ -170,12 +171,15 @@ private struct AICompactBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text(self.summary.name).lineLimit(1).foregroundStyle(.secondary)
+                Text(self.summary.name).lineLimit(1).mimicForeground(.muted).layoutPriority(1)
                 Spacer(minLength: 0)
-                if self.summary.stale || self.summary.hasError {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
-                        .mimicHelp(self.summary.stale ? text("usage.stale") + "\n" + self.summary.metadata : self.summary.metadata)
-                        .accessibilityLabel(self.summary.stale ? text("usage.stale") : self.summary.emptyStatus)
+                if let status = self.summary.visibleStatus {
+                    ViewThatFits(in: .horizontal) {
+                        Text(status).fixedSize()
+                        Image(systemName: "exclamationmark.circle").accessibilityLabel(status)
+                    }
+                    .mimicForeground(.muted)
+                    .mimicHelp(status + "\n" + self.summary.metadata)
                 }
             }
             Spacer(minLength: 4)
@@ -185,7 +189,7 @@ private struct AICompactBody: View {
                         .anchorPreference(key: AICompactTrendAnchor.self, value: .bounds) { $0 }
                 }
                 if self.summary.windows.isEmpty {
-                    Text(self.summary.emptyStatus).foregroundStyle(.secondary).lineLimit(3)
+                    Text(self.summary.emptyStatus).mimicForeground(.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ForEach(self.summary.windows) { window in AICompactWindowView(summary: window, provider: summary.provider, now: self.now) }
@@ -232,7 +236,7 @@ private struct AICompactTrendView: View, Equatable {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(self.todayReadout).mimicFont(.caption).monospacedDigit().foregroundStyle(.secondary)
+            Text(self.todayReadout).mimicFont(.caption).monospacedDigit().mimicForeground(.muted)
             if self.summary.points.isEmpty {
                 Text(text("usage.trend.empty")).mimicFont(.caption).foregroundStyle(.secondary)
                     .frame(height: 18)
@@ -264,33 +268,23 @@ private struct AICompactWindowView: View {
     let summary: AICompactWindowSummary
     let provider: AIProvider
     let now: Date
-    private var accessibility = MimicAccessibility()
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                Text(self.summary.title).monospacedDigit().fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    Text(self.summary.title).fixedSize()
+                    Text(self.summary.shortTitle).lineLimit(1)
+                }.monospacedDigit()
                 Spacer(minLength: 0)
                 if let symbol = self.summary.warningSymbol {
-                    Image(systemName: symbol).foregroundStyle(self.summary.color)
+                    Image(systemName: symbol).foregroundStyle(self.theme.usageColor(self.summary.pace, provider: self.provider))
                         .accessibilityLabel(self.summary.forecast)
                 }
             }
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    if theme.retro { NativeRetroArtwork(appearance: theme.appearance, kind: .progress(self.summary.fraction)) }
-                    else {
-                    Capsule().fill(Color.primary.opacity(0.06))
-                    Capsule().fill(theme.usageColor(summary.pace, provider: provider)).frame(width: geometry.size.width * self.summary.fraction)
-                    Capsule().stroke(Color.primary.opacity(self.accessibility.increasedContrast ? 0.6 : 0.15), lineWidth: 0.5)
-                    }
-                    if let tick = self.summary.pace.tick {
-                        RoundedRectangle(cornerRadius: theme.retro ? 0 : 1).fill(Color.secondary).frame(width: 2, height: theme.retro ? 7 : 6)
-                            .offset(x: theme.retro ? 3 + max(0, min(geometry.size.width - 8, (geometry.size.width - 6) * tick - 1)) : max(0, min(geometry.size.width - 2, geometry.size.width * tick - 1)))
-                    }
-                }
-            }.frame(height: theme.retro ? 13 : 6).accessibilityHidden(true)
+            AIUsageMeter(provider: self.provider, fraction: self.summary.fraction, pace: self.summary.pace)
+                .accessibilityHidden(true)
             Text(self.summary.window.resetsAt == nil ? text("usage.reset.unknown") : text("usage.reset") + " " + self.summary.resetText(now: self.now))
-                .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                .mimicForeground(.muted).monospacedDigit().lineLimit(1)
         }.mimicHelp(self.summary.tooltip)
             .accessibilityElement(children: .ignore).accessibilityLabel(self.summary.title).accessibilityValue(self.summary.tooltip)
     }

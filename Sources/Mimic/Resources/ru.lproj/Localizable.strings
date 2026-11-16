@@ -704,10 +704,12 @@
 "usage.updated" = "Обновлено:";
 "usage.lastUsed" = "Последний агент";
 "usage.refreshing" = "Обновление лимитов";
+"usage.refresh" = "Обновить";
 "usage.unavailable" = "Нет данных";
 "usage.compact.today" = "Сегодня";
 "usage.compact.todayTokens" = "Сегодня · %@ ток.";
 "usage.compact.paceMarker" = "Серая отметка — остаток при равномерном расходе до сброса.";
+"usage.compact.errorState" = "Ошибка обновления";
 "usage.compact.error.authentication" = "Требуется вход";
 "usage.compact.error.keychainAccess" = "Нужен доступ к Связке ключей";
 "usage.compact.error.missingCLI" = "CLI не найден";

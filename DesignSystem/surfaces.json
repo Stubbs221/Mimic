@@ -3023,35 +3023,35 @@
             "type": "AICompactProviders",
             "kind": "View",
             "file": "Sources/Mimic/AICompactViews.swift",
-            "line": 123,
+            "line": 124,
             "family": "aiUsage"
           },
           {
             "type": "AICompactColumns",
             "kind": "View",
             "file": "Sources/Mimic/AICompactViews.swift",
-            "line": 137,
+            "line": 138,
             "family": "aiUsage"
           },
           {
             "type": "AICompactBody",
             "kind": "View",
             "file": "Sources/Mimic/AICompactViews.swift",
-            "line": 167,
+            "line": 168,
             "family": "aiUsage"
           },
           {
             "type": "AICompactTrendView",
             "kind": "View",
             "file": "Sources/Mimic/AICompactViews.swift",
-            "line": 204,
+            "line": 208,
             "family": "aiUsage"
           },
           {
             "type": "AICompactWindowView",
             "kind": "View",
             "file": "Sources/Mimic/AICompactViews.swift",
-            "line": 262,
+            "line": 266,
             "family": "aiUsage"
           },
           {
@@ -3086,7 +3086,14 @@
             "type": "AIUsageProviderView",
             "kind": "View",
             "file": "Sources/Mimic/AIUsageViews.swift",
-            "line": 62,
+            "line": 63,
+            "family": "aiUsage"
+          },
+          {
+            "type": "AIUsageMeter",
+            "kind": "View",
+            "file": "Sources/Mimic/AIUsageViews.swift",
+            "line": 186,
             "family": "aiUsage"
           },
           {

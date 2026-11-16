@@ -470,7 +470,8 @@ struct PanelGrid: View {
             .overlay(alignment: .top) {
                 if theme.retro && !compactMacros {
                     let account = block == .ci ? (expanded ? model.ciPresentedState : model.ci).user.map { "@" + $0.username } : nil
-                    NativeRetroTitle(block: block, title: model.panelLayout.title(block), expanded: expanded, detail: account) { open(block) }
+                    NativeRetroTitle(block: block, title: block == .ai && expanded ? text("usage.title") : layout.title(block),
+                                     expanded: expanded, detail: account) { open(block) }
                         .padding(theme.appearance == .windows95 ? EdgeInsets(top: 3, leading: 3, bottom: 0, trailing: 3) : EdgeInsets())
                 }
             }
@@ -507,7 +508,7 @@ struct PanelGrid: View {
         Button { open(block) } label: {
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: block.symbol).foregroundStyle(Color.primary)
-                Text(layout.title(block))
+                Text(block == .ai && expanded ? text("usage.title") : layout.title(block))
                     .font(.system(size: (block == .simulators && !expanded ? 14 : MimicTheme.metric(.heading)) * (textScale), weight: .semibold))
                     .lineLimit(2)
                 if block == .ci, let username = (expanded ? model.ciPresentedState : model.ci).user?.username {

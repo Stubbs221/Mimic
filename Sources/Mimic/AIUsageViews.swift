@@ -42,12 +42,13 @@ struct AIUsageSection: View {
                 .accessibilityIdentifier("usage.toggle").accessibilityValue(disclosureValue(self.expanded) + " · " + self.usage.statusDescription)
             }
             MimicCollapse(expanded: self.expanded, source: self.model.navigationSource) {
-                VStack(alignment: .leading, spacing: MimicMetrics.large) {
-                    ForEach(AIProvider.allCases, id: \.self) { provider in
+                VStack(alignment: .leading, spacing: MimicMetrics.medium) {
+                    let active = self.usage.activeProvider
+                    ForEach([active] + AIProvider.allCases.filter { $0 != active }, id: \.self) { provider in
                         AIUsageProviderView(provider: provider, usage: self.usage)
                     }
                     HStack {
-                        Button(text("refresh")) { self.usage.refreshVisible() }.buttonStyle(RowButtonStyle())
+                        Button(text("usage.refresh")) { self.usage.refreshVisible() }.buttonStyle(MimicAuxiliaryButtonStyle())
                             .disabled(!self.usage.refreshing.isEmpty).accessibilityIdentifier("usage.refresh")
                         if !self.usage.refreshing.isEmpty { ProgressView().controlSize(.small).accessibilityLabel(text("usage.refreshing")) }
                     }
@@ -66,41 +67,54 @@ private struct AIUsageProviderView: View {
     private var snapshot: AIUsageSnapshot? { self.usage.snapshots[self.provider] }
     private var expanded: Bool { self.usage.isExpanded(self.provider) }
     var body: some View {
-        Surface {
-            VStack(alignment: .leading, spacing: MimicMetrics.medium) {
-                Button { self.usage.toggleProvider(self.provider) } label: {
-                    HStack(spacing: MimicMetrics.medium) {
-                        Text(self.provider.displayName).fontWeight(.semibold)
-                        if self.usage.activeProvider == self.provider {
-                            Text(text("usage.lastUsed")).mimicFont(.caption).foregroundStyle(.secondary)
-                        }
+        VStack(alignment: .leading, spacing: 0) {
+            Button { self.usage.toggleProvider(self.provider) } label: {
+                HStack(spacing: 8) {
+                    Text(self.provider.displayName).mimicFont(.body, weight: .semibold)
+                    if self.usage.activeProvider == self.provider {
                         Spacer(minLength: 4)
-                        Text(self.usage.percentage(for: self.provider)).monospacedDigit()
-                        Image(systemName: self.expanded ? "chevron.up" : "chevron.down").font(.system(size: 9))
-                    }.contentShape(Rectangle())
-                }.buttonStyle(RowButtonStyle())
-                    .accessibilityIdentifier("usage.provider.toggle." + self.provider.rawValue)
-                    .accessibilityValue(disclosureValue(self.expanded))
-                if self.expanded {
-                    Text(self.snapshot?.plan ?? text("usage.plan.unknown")).mimicFont(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(text("usage.lastUsed")).mimicFont(.caption).mimicForeground(.muted)
+                    }
+                    Spacer(minLength: 4)
+                    Text(self.usage.percentage(for: self.provider)).mimicFont(.caption).monospacedDigit().mimicForeground(.muted)
+                    Image(systemName: self.expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9))
+                        .mimicForeground(.muted)
+                        .accessibilityHidden(true)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)))
+            .accessibilityIdentifier("usage.provider.toggle." + self.provider.rawValue)
+            .accessibilityValue(disclosureValue(self.expanded))
+            if self.expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(self.snapshot?.plan ?? text("usage.plan.unknown")).mimicFont(.caption).mimicForeground(.muted).lineLimit(1)
                     ForEach(AIUsagePeriod.allCases, id: \.self) { period in self.window(period) }
                     AIUsageTrendView(provider: self.provider, points: self.usage.histories[self.provider] ?? [], unknownModels: self.usage.unknownModels[self.provider] ?? []).equatable()
                         .accessibilityIdentifier("usage.trend." + self.provider.rawValue)
-                    if let error = self.usage.errors[self.provider] {
-                        Text(text(error.localizationKey)).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if self.usage.refreshing.contains(self.provider) {
+                        Text(text("usage.refreshing")).mimicFont(.caption).mimicForeground(.muted)
+                    } else if let error = self.usage.errors[self.provider] {
+                        Text(text(error.localizationKey)).mimicFont(.caption).mimicForeground(.muted).fixedSize(horizontal: false, vertical: true)
                         if case .rateLimited = error, let retry = self.usage.nextRefresh[self.provider] {
-                            Text(text("usage.retry") + " " + retry.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).foregroundStyle(.secondary)
+                            Text(text("usage.retry") + " " + retry.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).mimicForeground(.muted)
                         }
                     }
                     if self.provider == .glm, self.snapshot == nil {
                         Link(text("opencode.usage.dashboard"), destination: URL(string: "https://z.ai/manage-apikey/coding-plan/personal/usage")!)
                     }
                     if let fetched = self.snapshot?.fetchedAt {
-                        Text(text("usage.updated") + " " + fetched.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).foregroundStyle(.secondary)
+                        Text(text("usage.updated") + " " + fetched.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).mimicForeground(.muted)
                     }
-                }
+                }.padding(EdgeInsets(top: 4, leading: 10, bottom: 10, trailing: 10))
             }
-        }.accessibilityElement(children: .contain)
+        }
+        .background {
+            let outline = RoundedRectangle(cornerRadius: self.theme.retro ? 0 : MimicTheme.metric(.controlRadius))
+            outline.fill(self.theme.color(.raised))
+            outline.strokeBorder(self.theme.color(.line), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
             .accessibilityIdentifier("usage.provider." + self.provider.rawValue)
             .onChange(of: self.expanded) { _, expanded in if !expanded { AIUsageTrendPopoverController.dismiss(for: self.provider) } }
     }
@@ -111,27 +125,16 @@ private struct AIUsageProviderView: View {
         let state = AIUsagePace.evaluate(window: window, stale: self.snapshot?.isStale(at: self.usage.currentDate) ?? false, now: self.usage.currentDate)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(text("usage.period." + period.rawValue)).fontWeight(.semibold)
+                Text(text("usage.period." + period.rawValue)).mimicFont(.body, weight: .semibold)
                 Spacer(minLength: 4)
                 self.warning(state)
             }
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    if theme.retro { NativeRetroArtwork(appearance: theme.appearance, kind: .progress(remaining.map { $0 / 100 })) }
-                    else {
-                    Capsule().fill(Color.primary.opacity(0.12))
-                    Capsule().fill(theme.usageColor(state, provider: provider)).frame(width: geometry.size.width * (remaining ?? 0) / 100)
-                    }
-                    if let tick = state.tick {
-                        RoundedRectangle(cornerRadius: theme.retro ? 0 : 1).fill(Color.secondary)
-                            .frame(width: 2, height: theme.retro ? 7 : 10).offset(x: theme.retro ? 3 + max(0, min(geometry.size.width - 8, (geometry.size.width - 6) * tick - 1)) : max(0, min(geometry.size.width - 2, geometry.size.width * tick - 1)))
-                    }
-                }
-            }.frame(height: theme.retro ? 13 : 6).mimicHelp(self.tooltip(state))
+            AIUsageMeter(provider: self.provider, fraction: remaining.map { $0 / 100 }, pace: state)
+                .mimicHelp(self.tooltip(state))
                 .accessibilityLabel(text("usage.period." + period.rawValue))
                 .accessibilityValue(self.remainingText(remaining) + " · " + self.tooltip(state))
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(self.remainingText(remaining)).monospacedDigit()
+                Text(self.remainingText(remaining)).mimicFont(.caption).monospacedDigit()
                 Spacer(minLength: 4)
                 if let reset = window?.resetsAt {
                     Text(text("usage.reset") + " " + reset.formatted(date: .abbreviated, time: .shortened))
@@ -145,14 +148,6 @@ private struct AIUsageProviderView: View {
     }
     private func remainingText(_ remaining: Double?) -> String {
         remaining.map { "\(Int($0.rounded()))% " + text("usage.remaining") } ?? text("usage.unavailable")
-    }
-    private func color(_ state: AIUsagePace.State) -> Color {
-        switch state.severity {
-        case .normal: .blue
-        case .warning: .yellow
-        case .critical: .red
-        case nil: .gray
-        }
     }
     @ViewBuilder private func warning(_ state: AIUsagePace.State) -> some View {
         switch state {
@@ -172,7 +167,7 @@ private struct AIUsageProviderView: View {
         }.mimicFont(.caption).mimicHelp(self.tooltip(state))
     }
     private func tooltip(_ state: AIUsagePace.State) -> String {
-        switch state {
+        let forecast = switch state {
         case .spent: text("usage.pace.spent")
         case let .healthy(projected): String(format: text("usage.pace.leftAtReset"), Int((100 - projected).rounded()))
         case let .closeToLimit(_, projected, _): String(format: text("usage.pace.usedAtReset"), Int(projected.rounded()))
@@ -181,5 +176,44 @@ private struct AIUsageProviderView: View {
         case .stale: text("usage.stale")
         default: text("usage.pace.unavailable")
         }
+        return state.tick == nil ? forecast : forecast + "\n" + text("usage.compact.paceMarker")
+    }
+}
+
+// MARK: - Reported balance and pacing
+
+/// The fill is the reported balance. The marker locates an even rate of use on the same track.
+struct AIUsageMeter: View {
+    let provider: AIProvider
+    let fraction: Double?
+    let pace: AIUsagePace.State
+    private var theme = MimicTheme()
+    private var accessibility = MimicAccessibility()
+
+    var body: some View {
+        GeometryReader { geometry in
+            let inset: CGFloat = self.theme.retro ? 3 : 0
+            let trackWidth = max(0, geometry.size.width - 2 * inset)
+            ZStack(alignment: .leading) {
+                if self.theme.retro {
+                    NativeRetroArtwork(appearance: self.theme.appearance, kind: .progress(self.fraction))
+                } else {
+                    Capsule().fill(self.theme.color(.line))
+                    if let fraction = self.fraction {
+                        Capsule().fill(self.theme.usageColor(self.pace, provider: self.provider))
+                            .frame(width: trackWidth * fraction)
+                    }
+                    if self.accessibility.increasedContrast {
+                        Capsule().strokeBorder(self.theme.color(.ink), lineWidth: 0.5)
+                    }
+                }
+                if let tick = self.pace.tick, trackWidth >= 2 {
+                    RoundedRectangle(cornerRadius: self.theme.retro ? 0 : 1)
+                        .fill(self.theme.color(.muted))
+                        .frame(width: 2, height: self.theme.retro ? 7 : 6)
+                        .offset(x: inset + min(trackWidth - 2, max(0, trackWidth * tick - 1)))
+                }
+            }
+        }.frame(height: self.theme.retro ? 13 : 6)
     }
 }
