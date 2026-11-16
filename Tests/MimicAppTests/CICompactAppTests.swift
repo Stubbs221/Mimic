@@ -83,10 +83,10 @@ private actor CompactAppClient: GitLabService {
         #expect(snapshot.summary.pipelineID == selected.pipelineID && snapshot.summary.checkout == fixture.a.path)
         #expect(model.ciInspection == nil && model.ci.selectedPipelineID == nil && model.project == fixture.a)
         let bridge = MimicIntegration.compactCI(selected)
-        let bridgePrompt = try #require(bridge["analysisPrompt"].string)
-        #expect(bridgePrompt.contains("pipelines/\(selected.pipelineID!)") && bridgePrompt.contains("fixture"))
+        #expect(bridge["gitlabURL"].string?.hasSuffix("/pipelines/\(selected.pipelineID!)") == true)
         #expect(bridge["failedChecks"].array?.count == 1)
         let prompt = snapshot.prompt(fragment: snapshot.text, comment: "")
+        #expect(prompt.contains("pipelines/\(selected.pipelineID!)") && prompt.contains("fixture"))
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         var opened: [URL] = []
@@ -120,10 +120,24 @@ private actor CompactAppClient: GitLabService {
         #expect(reply["ciSummary"]["gitlabURL"].string?.hasSuffix("/pipelines/\(pipelineID)") == true)
         let selected = try #require(model.ci.compactSummaries.last)
         let request = MimicBridgeRequest(method: "panel_get_ci_details", parameters: ["identity": .string(selected.identity), "refresh": .bool(false)], threadID: "a")
+        await #expect(throws: (any Error).self) {
+            _ = try await integration.handle(.init(method: "panel_prepare_ci_request", parameters: [
+                "identity": .string(selected.identity), "checkout": .string(fixture.b.path),
+                "mode": .string("analyze"), "requestID": .string(UUID().uuidString)
+            ], threadID: "a"))
+        }
         let detail = try await integration.handle(request)
         #expect(detail["summary"]["pipelineID"].integer == selected.pipelineID)
         #expect(detail["summary"]["checkout"].string == fixture.a.path)
         #expect(detail["jobs"].array?.count == 2 && model.ci.selectedPipelineID == nil && model.ciInspection == nil)
+        let feedParameters: [String: BridgeValue] = ["limit": .number(6), "operation": .string("more")]
+        let feed = try await integration.handle(.init(method: "panel_get_ci_feed", parameters: feedParameters, threadID: "a"))
+        let rows = try #require(feed["runs"].array)
+        #expect(rows.count == 2 && rows.allSatisfy { $0["checkout"].string == fixture.a.path })
+        #expect(model.ci.selectedPipelineID == nil && model.ciInspection == nil)
+        await #expect(throws: (any Error).self) {
+            _ = try await integration.handle(.init(method: "panel_get_ci_feed", parameters: feedParameters, threadID: "unbound"))
+        }
         do {
             _ = try await integration.handle(.init(method: "panel_get_ci_details", parameters: request.parameters, threadID: "b"))
             Issue.record("Another checkout's CI scope was accepted")
@@ -228,7 +242,7 @@ private actor CompactAppClient: GitLabService {
     @Test func nativeCompactGridSnapshotsAndOverlayFitLongValues() async throws {
         let fixture = try CompactAppFixture(twoRuns: true); defer { fixture.stop() }
         let model = fixture.model
-        let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "legacy") ?? .legacy
+        let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "tileGrid") ?? .tileGrid
         let width: CGFloat = style == .tileGrid ? 528 : 488
         try await self.wait { model.ci.compactSummaries.count == 2 && model.ci.compactSummaries.allSatisfy { $0.completed == 1 } }
         let summary = try #require(model.ci.compactSummary)
@@ -265,33 +279,74 @@ private actor CompactAppClient: GitLabService {
         #expect(section.fittingSize.width == 320 && section.fittingSize.height < 260)
     }
 
-    @Test func analysisTilesKeepFixedHeightAndRenderBothThemes() async throws {
+    @Test func compactR5RendersMiniAndFullInEveryTheme() async throws {
         let fixture = try CompactAppFixture(twoRuns: true, failedJob: true); defer { fixture.stop() }
         let model = fixture.model
         try await self.wait { model.ci.compactSummaries.count == 2 && model.ci.compactSummaries.allSatisfy { $0.canAnalyze } }
-        let output = URL(fileURLWithPath: "/private/tmp/Mimic-ci-analysis-previews")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for large in [false, true] { for dark in [false, true] { for full in [false, true] {
-            let scale = large ? 1.25 : 1.0
-            let width: CGFloat = full ? 528 : 258
-            let view = VStack(alignment: .leading, spacing: 4 * scale) {
-                Text("CI").frame(height: 20 * scale)
-                CICompactRuns(summaries: Array(model.ci.compactSummaries.prefix(full ? 2 : 1)), open: { _ in }, model: model)
-            }.padding(12 * scale).frame(width: width, height: 160 * scale)
-                .background(Color(nsColor: MimicTheme.native("surface", dark: dark)))
-                .environment(\.mimicPanelAppearance, .tileGrid).environment(\.mimicTextScale, scale)
-                .environment(\.colorScheme, dark ? .dark : .light)
+        let output = ProcessInfo.processInfo.environment["MIMIC_CI_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("light", .tileGrid, .light), ("dark", .tileGrid, .dark),
+            ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        func controls(_ view: NSView) -> [NativeRetroControl] {
+            if let control = view as? NativeRetroControl { return [control] }
+            return view.subviews.flatMap(controls)
+        }
+        for (name, appearance, scheme) in themes { for full in [false, true] {
+            model.panelLayout.begin()
+            model.panelLayout.edit { $0.rows = [.init(slots: full ? [.ci] : [.ci, .simulators])] }
+            model.panelLayout.finish()
+            let width: CGFloat = 528
+            let frames = PanelFrameStore()
+            var opened: [URL] = []
+            let view = PanelGrid(model: model, layout: model.panelLayout, frameStore: frames)
+                .frame(width: width)
+                .foregroundStyle(Color(nsColor: MimicTheme.resolved(.ink, appearance: appearance, dark: scheme == .dark)))
+                .background(Color(nsColor: MimicTheme.resolved(.paper, appearance: appearance, dark: scheme == .dark)))
+                .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, 1)
+                .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+                .environment(\.colorScheme, scheme)
             let host = NSHostingView(rootView: view)
-            let size = NSSize(width: width, height: 160 * scale)
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let size = NSSize(width: width, height: host.fittingSize.height)
+            let window = NSWindow(contentRect: NSRect(origin: .init(x: -10000, y: -10000), size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
             window.contentView = host; host.frame = NSRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()
-            #expect(abs(host.fittingSize.height - size.height) < 1)
-            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("\(full ? "full" : "mini")-\(dark ? "dark" : "light")-\(large ? "large" : "normal").png"))
-            window.contentView = nil; window.close()
-        } } }
+            defer { window.contentView = nil; window.close() }
+            try await self.wait { frames.logical["ci"] != nil }
+            let card = try #require(frames.logical["ci"])
+            #expect(abs(card.height - 160) < 1 && abs(card.width - (full ? 528 : 258)) < 1)
+            if appearance.isRetro {
+                let buttons = controls(host).filter {
+                    let rect = $0.convert($0.bounds, to: host)
+                    return abs($0.bounds.width - 28) < 1 && abs($0.bounds.height - 28) < 1
+                        && card.contains(CGPoint(x: rect.midX, y: rect.midY))
+                }
+                #expect(buttons.count == (full ? 2 : 1))
+                for button in buttons { #expect(button.accessibilityPerformPress()) }
+            } else {
+                window.makeKeyAndOrderFront(nil)
+                let runWidth = full ? (card.width - 24 - 12) / 2 : card.width - 24
+                let footerCenterFromTop = card.maxY - 12 - 8 - 14
+                for column in 0..<(full ? 2 : 1) {
+                    let right = card.minX + 12 + runWidth + CGFloat(column) * (runWidth + 12)
+                    let point = host.convert(CGPoint(x: right - 8 - 14, y: host.isFlipped ? footerCenterFromTop : host.bounds.height - footerCenterFromTop), to: nil)
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                                   context: nil, eventNumber: column + 1, clickCount: 1, pressure: 1))
+                        window.sendEvent(event)
+                    }
+                }
+            }
+            #expect(Set(opened) == Set(model.ci.compactSummaries.prefix(full ? 2 : 1).compactMap(\.gitlabURL)))
+            #expect(model.panelLayout.expanded == nil)
+            if let output {
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("native-\(name)-\(full ? "full" : "mini").png"))
+            }
+        } }
     }
 
     @Test func expandedRowUsesContentHeightWithoutHiddenPeersOrEmptySlots() {

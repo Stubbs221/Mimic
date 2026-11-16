@@ -3,7 +3,7 @@ import Foundation
 
 /// The same strict payload is used by Codex and the bundled terminal client.
 public enum BuildBridge {
-    public static let tools = ["start_build_configuration", "get_build_configuration_state", "get_build_configuration", "build_project", "run_selected_tests", "get_build_activity", "cancel_build_activity", "get_build_diagnostic", "get_build_readiness", "wait_build_activity", "get_build_result"]
+    public static let tools = ["start_build_configuration", "get_build_configuration_state", "get_build_configuration", "build_project", "build_for_testing", "run_selected_tests", "get_build_activity", "cancel_build_activity", "get_build_diagnostic", "get_build_readiness", "wait_build_activity", "get_build_result"]
     public static func context(_ value: BridgeValue) throws -> ProjectContext {
         guard let fields = value.object, Set(fields.keys).isSubset(of: ["checkoutId", "branch", "sha", "xcode", "appleTarget", "profileID", "profileRevision"]), let path = value["checkoutId"].string, let branch = value["branch"].string, let sha = value["sha"].string, let xcode = value["xcode"].string else { throw BuildError.context }
         let target = value["appleTarget"] == .null ? nil : try JSONDecoder().decode(AppleTarget.self, from: JSONEncoder().encode(value["appleTarget"]))
@@ -72,6 +72,10 @@ public enum BuildBridge {
         result["errorCount"] = record.errorCount.map { .number(Double($0)) } ?? .null
         result["warningCount"] = record.warningCount.map { .number(Double($0)) } ?? .null
         result["errorCode"] = record.errorCode.map(BridgeValue.string) ?? .null
+        result["runDiagnostic"] = (try? .encode(record.runDiagnostic)) ?? .null
+        result["xcodeRecovery"] = (try? .encode(record.xcodeRecovery)) ?? .null
+        result["xcodeCheckInProgress"] = .bool(record.xcodeCheckInProgress == true)
+        result["queueReleased"] = .bool(record.queueReleased == true)
         result["resultBundlePath"] = record.resultBundlePath.map(BridgeValue.string) ?? .null
         result["resultSummaryPath"] = record.resultSummaryPath.map(BridgeValue.string) ?? .null
         result["workflowID"] = record.workflowID.map(BridgeValue.string) ?? .null

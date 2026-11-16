@@ -18,6 +18,10 @@ public struct SimulatorActivity: Codable, Sendable, Identifiable {
     public var status: BuildStatus = .queued
     public var queueReleased = false
     public var errorCode: String?
+    /// Optional for history written before connection stages were diagnosed.
+    public var connectionDiagnostic: SimulatorConnectionDiagnostic?
+    /// Last entered connection stage, independent of the shared queue status.
+    public var connectionStep: SimulatorConnectionDiagnostic.Step?
     public var profileID: String?
     public var profileRevision: String?
     /// Device-only views carry no checkout execution authority; legacy project is a queue-display adapter.
@@ -29,15 +33,22 @@ public struct SimulatorActivity: Codable, Sendable, Identifiable {
     }
     public var holdsQueue: Bool { status == .preparing || status == .running || status == .unknown && !queueReleased }
     public var metadata: BridgeValue {
-        .object(["profileID": profileID.map(BridgeValue.string) ?? .null, "profileRevision": profileRevision.map(BridgeValue.string) ?? .null, "id": .string(id.uuidString), "kind": .string(kind.rawValue), "status": .string(status.rawValue), "deviceID": .string(deviceID.uuidString), "sessionID": sessionID.map { .string($0.uuidString) } ?? .null, "createdAt": .string(createdAt.ISO8601Format()), "queueReleased": .bool(queueReleased), "errorCode": errorCode.map(BridgeValue.string) ?? .null])
+        .object(["profileID": profileID.map(BridgeValue.string) ?? .null, "profileRevision": profileRevision.map(BridgeValue.string) ?? .null, "id": .string(id.uuidString), "kind": .string(kind.rawValue), "status": .string(status.rawValue), "deviceID": .string(deviceID.uuidString), "sessionID": sessionID.map { .string($0.uuidString) } ?? .null, "createdAt": .string(createdAt.ISO8601Format()), "queueReleased": .bool(queueReleased), "errorCode": errorCode.map(BridgeValue.string) ?? .null, "connectionStep": connectionStep.map { .string($0.rawValue) } ?? .null, "connectionDiagnostic": connectionDiagnostic?.metadata ?? .null])
     }
 }
 
 /// The private UI observation is routed in MCP _meta; only explicit observe_simulator exposes it to the model.
 public enum SimulatorBridge {
     public static let tools = ["get_simulator_configuration", "start_simulator_session", "install_simulator_app", "perform_simulator_action", "observe_simulator", "close_simulator_session", "get_simulator_activity", "refresh_simulator_screen"]
-    public static let viewerTools = ["simulator_ui_devices", "simulator_ui_viewer_action", "simulator_ui_authorize", "simulator_ui_attach", "simulator_ui_detach", "simulator_ui_viewer_heartbeat", "simulator_ui_frame", "simulator_ui_video", "simulator_ui_video_stop", "simulator_ui_video_poll", "simulator_ui_video_size", "simulator_ui_masks", "simulator_ui_input", "simulator_ui_input_event", "simulator_ui_input_cancel"]
+    public static let viewerTools = ["simulator_ui_devices", "simulator_ui_select_device", "simulator_ui_cancel_authorize", "simulator_ui_viewer_action", "simulator_ui_authorize", "simulator_ui_attach", "simulator_ui_detach", "simulator_ui_viewer_heartbeat", "simulator_ui_frame", "simulator_ui_video", "simulator_ui_video_stop", "simulator_ui_video_poll", "simulator_ui_video_size", "simulator_ui_masks", "simulator_ui_input", "simulator_ui_input_event", "simulator_ui_input_cancel"]
     public static let appTools = viewerTools + ["simulator_ui_action", "simulator_ui_observe", "simulator_ui_heartbeat", "simulator_ui_release_unknown"]
+    /// Older HTML uses this private alias to decide whether to open the file picker. Public discovery stays factual.
+    public static func viewerConfiguration(_ configuration: BridgeValue) -> BridgeValue {
+        guard var fields = configuration.object else { return configuration }
+        fields["appleAccessAuthorized"] = fields["workspaceAuthorized"] ?? .bool(false)
+        fields["workspaceAuthorized"] = fields["workspaceSelected"] ?? fields["workspaceAuthorized"]
+        return .object(fields)
+    }
     public static func action(_ value: BridgeValue) throws -> AppleSimulatorAction {
         guard let fields = value.object, let kind = value["type"].string else { throw AppleSimulatorError.arguments }
         func exact(_ names: Set<String>) throws { guard Set(fields.keys) == names.union(["type"]) else { throw AppleSimulatorError.arguments } }

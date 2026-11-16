@@ -26,6 +26,22 @@ struct BuildTests {
         #expect(tests.arguments.filter { $0.hasPrefix("-only-testing:") } == ["-only-testing:Tests/Class/testMethod", "-only-testing:Tests/OtherClass"])
         #expect(tests.arguments.contains("-resultBundlePath")); #expect(tests.arguments.last == "test")
     }
+    @Test func buildForTestingCompilesWithoutSelectingOrExecutingTests() throws {
+        let project = ProjectContext(path: "/private/tmp/fixture", branch: "fixture", commit: "pinned", developerDirectory: "/fixture/Developer", appleTarget: .init(path: "Fixture.xcodeproj"))
+        var parameters = BuildParameters(operation: .buildForTesting, scheme: "Chat-AllTests", destinationID: destination, testPlan: "chat-all-tests")
+        let command = try parameters.command(project: project, resultBundlePath: "/private/tmp/fixture.xcresult")
+        #expect(command.arguments.last == "build-for-testing")
+        #expect(command.arguments.contains("-testPlan") && command.arguments.contains("chat-all-tests"))
+        #expect(!command.arguments.contains("test") && !command.arguments.contains("-enumerate-tests"))
+        #expect(!command.arguments.contains { $0.hasPrefix("-only-testing") })
+        #expect(command.environment["DEVELOPER_DIR"] == "/fixture/Developer")
+        parameters.testIdentifiers = ["Tests/Suite/test()"]
+        #expect(throws: BuildError.arguments) { try parameters.validate() }
+        parameters.testIdentifiers = []; parameters.operation = .test
+        #expect(throws: BuildError.testsRequired) { try parameters.validate() }
+        parameters.operation = .buildForTesting; parameters.backend = .xcodeMCP
+        #expect(throws: BuildError.unsupported) { try parameters.validate() }
+    }
     @Test func destinationsKeepAppleSimulatorsAndRejectIneligibleDevices() {
         let text = """
         Available destinations:
@@ -157,7 +173,7 @@ struct BuildTests {
     @Test func capturedBoundResultsHaveAuthoritativeSuccess() throws {
         let path = try #require(Bundle.module.url(forResource: "Xcode26_5Results", withExtension: "json", subdirectory: "Fixtures"))
         let fixture = try JSONDecoder().decode(BridgeValue.self, from: Data(contentsOf: path))
-        for operation in BuildOperation.allCases {
+        for operation in [BuildOperation.build, .test] {
             #expect(XcodeBuildProfile.status(operation: operation, result: fixture["results"][operation.rawValue], isError: false) == .succeeded)
         }
         #expect(fixture["results"]["test"]["counts"]["total"].integer == 1)

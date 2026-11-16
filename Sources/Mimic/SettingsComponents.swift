@@ -14,7 +14,7 @@ struct SettingsCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12, content: content)
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(theme.color("surface"), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
+            .background(theme.color(.surface), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
             .modifier(NativeRetroSurface())
     }
 }
@@ -79,8 +79,8 @@ struct SettingsCategoryNavigation: View {
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .foregroundStyle(theme.color(model.settingsGroup == group ? theme.retro ? "onAccent" : "paper" : "ink"))
-                                .background(model.settingsGroup == group ? theme.color(theme.retro ? "accent" : "ink") : .clear,
+                                .foregroundStyle(theme.color(model.settingsGroup == group ? theme.retro ? .onAccent : .paper : .ink))
+                                .background(model.settingsGroup == group ? theme.color(theme.retro ? .accent : .ink) : .clear,
                                             in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
                                 .contentShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
                         }.buttonStyle(.plain)
@@ -88,7 +88,7 @@ struct SettingsCategoryNavigation: View {
                             .accessibilityAddTraits(model.settingsGroup == group ? .isSelected : [])
                     }
                 }.padding(8).frame(width: 132)
-                    .background(theme.color("surface"), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
+                    .background(theme.color(.surface), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
                     .modifier(NativeRetroSurface())
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("settings.categories")

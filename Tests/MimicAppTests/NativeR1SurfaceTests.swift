@@ -263,7 +263,7 @@ import MimicCore
         model.aiUsage.stop()
         var snapshot = WorkContextSnapshot(); snapshot.phase = "ready"
         snapshot.issue = WorkIssue(key: "DEMO-248", title: String(repeating: "Очень длинное название задачи 👩🏽‍💻 王秀英 ", count: 10), status: "В работе", url: "https://example.invalid/DEMO-248")
-        for appearance in [PanelAppearance.tileGrid, .legacy, .windows95, .windowsXP] {
+        for appearance in [PanelAppearance.tileGrid, .windows95, .windowsXP] {
             model.appearance.select(appearance)
             for width: CGFloat in [238, 258, 488, 528] {
                 let full = width > 258

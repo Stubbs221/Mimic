@@ -214,7 +214,7 @@ struct AICompactTests {
         let output = ProcessInfo.processInfo.environment["MIMIC_AI_COMPACT_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
         for (state, values) in cases {
-            let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "legacy") ?? .legacy
+            let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "tileGrid") ?? .tileGrid
             let mini: CGFloat = style == .tileGrid ? 258 : 238
             for width in [mini, style == .tileGrid ? 528 : 488] {
                 for dark in [false, true] {

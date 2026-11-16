@@ -63,6 +63,8 @@ final class TaskCoordinator: ObservableObject {
     var diagnostic = ""
     @Published
     var message = ""
+    let panelNotices = PanelNoticeCenter()
+    var panelNoticeSubscriptions = Set<AnyCancellable>()
     @Published
     var bootstrapOptions = BootstrapOptions.standard()
     @Published
@@ -96,8 +98,13 @@ final class TaskCoordinator: ObservableObject {
     let motionSettings = MimicMotionSettings()
     private(set) var navigationSource = MimicMotionSource.automatic
     let panelScroll = MimicPanelScroll()
+    lazy var ciRepair = CIRepairCoordinator(root: self.builds.artifactRoot)
     let branchSwitch: BranchSwitchCoordinator
     let toolsPreferences: ToolsPreferencesModel
+    @Published private(set) var macroPreview: MacroPreviewModel?
+    @Published private(set) var macroPilot: MacroPreviewModel?
+    private var macroPilotOwnerID: String?
+    private static let macroPilotPreference = "macroPilot.profileID"
     @Published var selectedProjectTool: ProjectTool?
     @Published var toolAdmissions: Set<String> = []
     @Published private(set) var cleanupAdmission: TaskRecord?
@@ -144,6 +151,8 @@ final class TaskCoordinator: ObservableObject {
     var localBranches: [LocalBranch] = []
     @Published
     var loadingBranches = false
+    @Published private(set) var loadingOriginBranches = false
+    @Published private(set) var originBranchesUnavailable = false
     @Published
     var branchError = ""
     @Published
@@ -164,7 +173,10 @@ final class TaskCoordinator: ObservableObject {
     }
     var simulatorError: String {
         get { simulatorPanel.error }
-        set { if simulatorPanel.error != newValue { simulatorPanel.error = newValue } }
+        set {
+            simulatorPanel.error = newValue
+            self.panelCondition("simulator.catalogue", "panel.notice.simulatorCatalogue", newValue, project: self.project)
+        }
     }
     private(set) var simulatorDeveloper: String {
         get { simulatorPanel.presentation.developer }
@@ -203,6 +215,7 @@ final class TaskCoordinator: ObservableObject {
     private var simulatorContextProject: ProjectContext?
     private var simulatorRefreshTask: Task<Void, Never>?
     private var simulatorRefreshRequested = false
+    private var simulatorBuildDestination: (project: ProjectContext, developer: String?, deviceID: UUID)?
     private var simulatorOpenRequests: [UUID: SimulatorPanelOperation] = [:]
     private var simulatorUIRequests: [UUID: SimulatorPanelOperation] = [:]
     private var simulatorDismissedFailures: Set<UUID> = []
@@ -231,6 +244,7 @@ final class TaskCoordinator: ObservableObject {
     private let checkoutGate = CheckoutMutationGate()
     private var branchRevision = UUID()
     private var branchListRevision = UUID()
+    private var branchListTask: Task<Void, Never>?
     let ciSettings: CISettingsModel
     let jenkinsSettings: JenkinsSettings
     let ciLaunchPreferences: CILaunchPreferences
@@ -246,7 +260,7 @@ final class TaskCoordinator: ObservableObject {
         })
     let remoteTests: RemoteTestCoordinator
     @Published var integration: MimicIntegration?
-    private let ciFallback: CIState
+    let ciFallback: CIState
     let ciMonitor: CIActivityMonitor
     var ci: CIState { self.ciMonitor.desktopState ?? self.ciFallback }
     @Published private(set) var ciInspection: CICompactSummary?
@@ -277,16 +291,21 @@ final class TaskCoordinator: ObservableObject {
     var releasePanelFocus: (() -> Void)?
     var showPanel: (() -> Void)?
     var showQuickActivity: (() -> Void)?
+    var showMacroActivity: ((MacroPreviewModel, String, ProjectContext?) -> Void)?
     var stateChanged: (() -> Void)?
     var afterStopped: (() -> Void)?
     private var stoppingForExit = false
     /// Reserved only after the shared lifecycle checks pass; it never cancels existing work.
     @Published private(set) var updateOwner: UUID?
+    /// Process lifetime only: panels discard lifecycle notices after a restart.
+    let instanceID = UUID()
+    var lifecycleMetadata: BridgeValue { .object(["instanceID": .string(instanceID.uuidString), "updateReserved": .bool(updateReserved)]) }
     var updateReserved: Bool { self.updateOwner != nil }
     var admissionsClosed: Bool { self.stoppingForExit || self.updateReserved }
     @Published var updater: MimicUpdater?
     var setupBusy = false
     let supportDirectory: URL
+    private let macroPilotRunsDirectory: URL?
 
     func reserveUpdate(owner: UUID) -> Bool {
         guard !self.updateReserved, self.developmentUpdateBlockers.isEmpty else { return false }
@@ -298,13 +317,14 @@ final class TaskCoordinator: ObservableObject {
     private var stateChangeQueued = false
     private(set) var presentationRevision: UInt64 = 0
 
-    init(directory: URL? = nil, simulatorServices: SimulatorPanelServices = SimulatorPanelServices(), helperURL: URL? = nil, buildCoordinator: BuildCoordinator? = nil, simulatorCoordinator: SimulatorCoordinator? = nil, xcodeApplications: any XcodeApplicationService = SystemXcodeApplications(), branchService: any GitBranchService = LocalGitBranchService(), usageStore: (any SimulatorUsageStore)? = nil, defaults: UserDefaults = .standard, ciClient: (any GitLabService)? = nil, ciSettings: CISettingsModel? = nil, jenkinsSettings: JenkinsSettings? = nil, analysis: AnalysisCoordinator? = nil, usageCoordinator: AIUsageCoordinator? = nil, inspectBootstrapAdmission: @escaping @Sendable (ProjectContext, BootstrapOptions) async -> BootstrapAdmissionResult = { await BootstrapAdmissionResult.inspect(project: $0, options: $1) }, inspectProject: @escaping @Sendable (ProjectContext) async -> (ProjectContext?, [String], GitSummary?) = { current in
+    init(directory: URL? = nil, simulatorServices: SimulatorPanelServices = SimulatorPanelServices(), helperURL: URL? = nil, buildCoordinator: BuildCoordinator? = nil, simulatorCoordinator: SimulatorCoordinator? = nil, xcodeApplications: any XcodeApplicationService = SystemXcodeApplications(), branchService: any GitBranchService = LocalGitBranchService(), usageStore: (any SimulatorUsageStore)? = nil, defaults: UserDefaults = .standard, ciClient: (any GitLabService)? = nil, ciSettings: CISettingsModel? = nil, jenkinsSettings: JenkinsSettings? = nil, analysis: AnalysisCoordinator? = nil, usageCoordinator: AIUsageCoordinator? = nil, inspectBootstrapAdmission: @escaping @Sendable (ProjectContext, BootstrapOptions) async -> BootstrapAdmissionResult = { await BootstrapAdmissionResult.inspect(project: $0, options: $1) }, macroPilotRunsDirectory: URL? = nil, inspectProject: @escaping @Sendable (ProjectContext) async -> (ProjectContext?, [String], GitSummary?) = { current in
         await Task.detached { () -> (ProjectContext?, [String], GitSummary?) in
             guard let updated = try? EnvironmentInspector.project(path: current.path, developerDirectory: current.developerDirectory, appleTarget: current.appleTarget) else { return (nil, [], nil) }
             let status = EnvironmentInspector.capture("/usr/bin/git", ["-C", updated.path, "status", "--porcelain=v1", "-z"], trim: false)
             return (updated, EnvironmentInspector.diagnostic(project: updated), status.0 == 0 ? GitSummary(porcelain: status.1) : nil)
         }.value
     }) {
+        self.macroPilotRunsDirectory = macroPilotRunsDirectory ?? (directory == nil ? MacroPreviewModel.localRunsDirectory() : nil)
         let directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Mimic")
         let profileStore = ProfileStore(directory: directory.appendingPathComponent("Profiles"))
         let importedProfile = try? profileStore.active()
@@ -337,7 +357,8 @@ final class TaskCoordinator: ObservableObject {
             CodexUsageAdapter(executable: {
                 AIProviderAdapters.resolve(provider: .codex, configuredPath: aiSettings.settings.codexPath)
             }, home: locations.codex),
-            ClaudeUsageAdapter(credentials: NativeClaudeUsageCredentials(locations: locations))
+            ClaudeUsageAdapter(credentials: NativeClaudeUsageCredentials(locations: locations)),
+            OpenCodeUsageAdapter()
         ], scanUsage: { await scanner.scanUsage() })
         self.analysis = analysis ?? AnalysisCoordinator(makeRunner: { AIProcessRunner(helper: helper) }, makeProbeRunner: { AIProcessRunner(helper: helper, timeLimit: 8) })
         self.serviceTools = ServiceToolCoordinator(defaults: defaults, directory: directory.appendingPathComponent("ServiceTools"))
@@ -407,13 +428,20 @@ final class TaskCoordinator: ObservableObject {
             self.profileRemote.stop(); self.profileRemote.resume()
         }
         self.profileRemote.$runs.sink { [weak self] _ in
-            DispatchQueue.main.async { [weak self] in self?.updateProfileCIFeed() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updateProfileCIFeed()
+                self.macroPilot?.refreshHistoryLinks()
+                self.macroPreview?.refreshHistoryLinks()
+            }
         }.store(in: &self.subscriptions)
         self.profileRemote.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         self.applyProfileServices()
         self.profileRemote.resume()
         self.remoteTests.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         self.jenkinsSettings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
+        settings.credentialSession.$failures.sink { [weak self] _ in self?.scheduleStateChange() }.store(in: &self.subscriptions)
+        jenkinsSettings.credentialSession.$failures.sink { [weak self] _ in self?.scheduleStateChange() }.store(in: &self.subscriptions)
         self.analysis.mayAdmit = { [weak self] in self?.admissionsClosed == false }
         self.aiSettings.mayAdmit = { [weak self] in self?.admissionsClosed == false }
         self.builds.currentProject = { [weak self] in self?.project }
@@ -434,16 +462,22 @@ final class TaskCoordinator: ObservableObject {
         }
         self.builds.schedule = { [weak self] in self?.startNext(); self?.finishExitIfReady() }
         self.builds.showResult = { [weak self] in self?.showBuildResult($0) }
-        self.builds.showSimulator = { [weak self] record in
-            guard let self, self.project == record.project else { return }
-            self.revealSection(.simulators); self.showPanel?()
-            Task { await self.pollSimulators(); if let device = self.simulators.first(where: { $0.id.uuidString == record.parameters.destinationID }) { self.selectSimulator(device) } }
+        self.panelLayout.onExpansionChanged = { [weak self] block in
+            guard let self else { return }
+            if block == .simulators, self.panelPage == .home { self.refreshSimulators() }
+            else { self.simulatorBuildDestination = nil }
         }
+        self.builds.showSimulator = { [weak self] record in self?.showSimulatorAfterBuild(record) }
         self.builds.confirmsXcodeIdle = { [weak self] record in
             guard let self, let developer = record.selectedDeveloperDirectory else { return false }
             return await self.builds.xcode.confirmsIdle(developer: developer, workspace: record.project.workspace)
         }
+        self.builds.inspectXcodeState = { [weak self] record in
+            guard let self, let developer = record.selectedDeveloperDirectory else { return .init(.unavailable, message: "The activity has no pinned Xcode") }
+            return await self.builds.xcode.inspectIdle(developer: developer, workspace: record.project.workspace)
+        }
         self.builds.resolveUnknownWhenIdle()
+        self.ciRepair.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         self.builds.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         self.builds.xcode.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         self.simulatorScreen.currentProject = { [weak self] in self?.project }
@@ -466,6 +500,7 @@ final class TaskCoordinator: ObservableObject {
         self.$projects.combineLatest(self.$selectedProjectPath).map { projects, path in projects.first { $0.path == path } }.removeDuplicates().dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { [weak self] in self?.preloadBuildCatalogue() }
         }.store(in: &self.subscriptions)
+        self.observePanelNotices()
         self.persist()
         self.preloadBuildCatalogue()
     }
@@ -548,6 +583,175 @@ final class TaskCoordinator: ObservableObject {
         self.simulatorPresentation.ordered
     }
 
+    /// Explicit preview entry point, also used at startup to surface an interrupted run without starting it.
+    func openMacroPreview(restoringOnly: Bool = false, defaults: UserDefaults? = UserDefaults(suiteName: "local.vmaslov.Mimic.MacroPreview")) {
+        let directory = supportDirectory.appendingPathComponent(MacroPreviewModel.directoryName, isDirectory: true)
+        guard !admissionsClosed, macroPreview == nil,
+              !restoringOnly || MacroPreviewModel.hasCheckpoint(in: directory),
+              let preview = try? MacroPreviewModel(directory: directory, defaults: defaults, bootstrapDriver: self.macroBootstrapDriver()) else { return }
+        observeMacroPreview(preview)
+        macroPreview = preview
+    }
+
+    var macroPilotEnabled: Bool {
+        guard hasCompatibleProfile, let profile = activeProfile else { return false }
+        return macroPilot != nil && macroPilotOwnerID == profile.id
+            && defaults.string(forKey: Self.macroPilotPreference) == profile.id
+    }
+
+    func macroPilotPreview(for checkout: ProjectContext?) -> MacroPreviewModel? {
+        guard macroPilotEnabled, let checkout, let profile = activeProfile?.profile,
+              projects.contains(where: { $0.path == checkout.path }),
+              profile.requiredFiles.allSatisfy({ file in
+                  (try? ProfileValidation.checkoutPath(file, root: checkout.path))
+                      .map(FileManager.default.fileExists(atPath:)) == true
+              }) else { return nil }
+        let job = profile.interface?.binding(.uiTests).flatMap { binding in
+            profile.actions.first { $0.id == binding.actionID }?.remote?.job
+        }
+        macroPilot?.updateJenkinsJob(job)
+        return macroPilot
+    }
+
+    /// The local opt-in follows one verified profile ID, including after a profile revision is reimported.
+    func restoreMacroPilot() {
+        guard !admissionsClosed, hasCompatibleProfile, let profile = activeProfile,
+              defaults.string(forKey: Self.macroPilotPreference) == profile.id, macroPilotOwnerID != profile.id,
+              let preview = makeMacroPilot(profile) else { return }
+        macroPilotOwnerID = profile.id
+        macroPilot = preview
+    }
+
+    @discardableResult func setMacroPilotEnabled(_ enabled: Bool) -> Bool {
+        guard !admissionsClosed, macroPilot?.state.run?.phase.active != true, hasCompatibleProfile,
+              let profile = activeProfile else { return false }
+        if enabled {
+            if macroPilotEnabled { return true }
+            guard let preview = makeMacroPilot(profile) else { return false }
+            defaults.set(profile.id, forKey: Self.macroPilotPreference)
+            macroPilotOwnerID = profile.id
+            macroPilot = preview
+        } else {
+            guard macroPilotEnabled else { return false }
+            defaults.removeObject(forKey: Self.macroPilotPreference)
+            macroPilotOwnerID = nil
+            macroPilot = nil
+        }
+        return true
+    }
+
+    private func makeMacroPilot(_ profile: ProfileSnapshot) -> MacroPreviewModel? {
+        guard (try? profileStore.verify(profile)) != nil else { return nil }
+        let directory = supportDirectory.appendingPathComponent("MacroPilot", isDirectory: true)
+            .appendingPathComponent(profile.id, isDirectory: true)
+        let runsDirectory = macroPilotRunsDirectory?.appendingPathComponent(profile.id, isDirectory: true)
+        guard let preview = try? MacroPreviewModel(directory: directory, runsDirectory: runsDirectory, defaults: defaults, pilotProfileID: profile.id,
+                                                   bootstrapDriver: macroBootstrapDriver(profileID: profile.id)) else { return nil }
+        preview.allowsLaunch = { [weak self, weak preview] source in
+            guard let self, let preview else { return false }
+            return self.macroPilotPreview(for: source ?? self.project) === preview
+        }
+        observeMacroPreview(preview)
+        return preview
+    }
+
+    private func observeMacroPreview(_ preview: MacroPreviewModel) {
+        preview.showAlwaysOn = { [weak self, weak preview] id, source in
+            guard let self, let preview else { return }
+            self.showMacroActivity?(preview, id, source ?? self.project)
+        }
+        preview.objectWillChange.sink { [weak self] in self?.scheduleStateChange() }.store(in: &subscriptions)
+    }
+
+    private func macroBootstrapDriver(profileID: String? = nil) -> MacroPreviewModel.BootstrapDriver {
+        .init(capture: { [weak self] requested, entry, answers in
+            guard let self, !self.admissionsClosed else { throw MacroBootstrapFailure.admission }
+            guard let source = requested ?? self.project, self.projects.contains(source) else { throw MacroBootstrapFailure.checkout }
+            if let profileID {
+                guard self.activeProfile?.id == profileID, self.macroPilotPreview(for: source) != nil else { throw MacroBootstrapFailure.checkout }
+            }
+            guard let snapshot = self.activeProfile else { throw MacroBootstrapFailure.unavailable }
+            try self.profileStore.verify(snapshot)
+            let execution: ProfileExecution?
+            if entry.nodes.contains(where: { $0.step == .bootstrap }) {
+                guard let bootstrap = try? snapshot.execution(role: .bootstrap, values: BootstrapOptions.standard(platform: .ios).profileValues),
+                      bootstrap.action?.remote == nil, bootstrap.action?.presentation == .preparation else { throw MacroBootstrapFailure.unavailable }
+                execution = bootstrap
+            } else { execution = nil }
+            var plan = MacroPreviewModel.BootstrapPlan(source: source, execution: execution)
+            guard profileID != nil else { return plan }
+            let jenkins = entry.nodes.filter { $0.step == .jenkins }
+            if !jenkins.isEmpty || entry.nodes.contains(where: { $0.step == .push }) {
+                plan.remote = try MacroPreviewFixture.profileRemote(source: source, services: snapshot.profile.services)
+            }
+            if !jenkins.isEmpty {
+                guard let connection = self.jenkinsSettings.connection,
+                      snapshot.profile.services?.jenkinsURL == connection.baseURL.absoluteString else { throw CIError.invalidConfiguration }
+                var launches: [String: ProfileExecution] = [:]
+                for node in jenkins {
+                    let value = answers[node.id.uuidString] ?? node.value
+                    let execution = try snapshot.execution(role: .uiTests, values: [.branch: source.branch, .plan: value])
+                    guard execution.action?.remote != nil else { throw CIError.invalidConfiguration }
+                    launches[node.id.uuidString] = execution
+                }
+                plan.jenkins = launches
+            }
+            return plan
+        }, wait: { [weak self] attempt, runID, admit in
+            guard let self else { throw MacroBootstrapFailure.admission }
+            try await self.waitForMacroBootstrap(attempt, runID: runID, admit: admit)
+        }, cancel: { [weak self] taskID in
+            self?.cancel(id: taskID)
+        }, ownsActiveCheckout: { [weak self] checkout in
+            let path = checkout.resolvingSymlinksInPath().path
+            return self?.records.contains { $0.project.path == path && [.queued, .running].contains($0.status) } == true
+        }, submitJenkins: { [weak self] source, execution, request, fixture in
+            guard let self, let action = execution.action else { throw CIError.invalidConfiguration }
+            let result = try await self.submitRemoteProfile(snapshot: execution.snapshot, action: action, parameters: execution.parameters,
+                                                            requestID: request, expected: source) {
+                try await fixture.verifyRemoteForJenkins()
+                try Task.checkCancellation()
+            }
+            return try Self.macroJenkinsURL(result)
+        }, reconcileJenkins: { [weak self] request in
+            try Self.macroJenkinsURL(self?.profileRemote.runs.first { $0.requestID == request })
+        })
+    }
+
+    private static func macroJenkinsURL(_ run: ProfileRemoteRun?) throws -> URL {
+        guard let run else { throw MacroBootstrapFailure.unknownJenkins }
+        if let url = run.buildURL ?? run.queueURL { return url }
+        if run.status == "submissionFailed" { throw MacroBootstrapFailure.rejectedJenkins }
+        throw MacroBootstrapFailure.unknownJenkins
+    }
+
+    private func waitForMacroBootstrap(_ attempt: MacroPreviewModel.BootstrapAttempt, runID: UUID, admit: Bool) async throws {
+        try Task.checkCancellation()
+        if admit {
+            let admitted = await withCheckedContinuation { continuation in
+                self.requestProfile(execution: attempt.execution, expected: attempt.project, recordID: attempt.taskID,
+                                    navigate: false, macroRunID: runID) { continuation.resume(returning: $0) }
+            }
+            guard admitted != nil else { throw MacroBootstrapFailure.admission }
+        }
+        while true {
+            try Task.checkCancellation()
+            guard let record = self.records.first(where: { $0.id == attempt.taskID }),
+                  record.action == .bootstrap, record.project == attempt.project, record.profileExecution == attempt.execution else {
+                throw MacroBootstrapFailure.unknownResult
+            }
+            switch record.status {
+            case .queued, .running:
+                try await Task.sleep(for: .milliseconds(150))
+            case .succeeded:
+                try await self.historyPersistence.flush()
+                return
+            default:
+                throw MacroBootstrapFailure.failed(record.status)
+            }
+        }
+    }
+
     /// Menu-bar and auxiliary windows still refresh, without invalidating the retained panel documents.
     private func scheduleStateChange() {
         presentationRevision &+= 1
@@ -568,12 +772,14 @@ final class TaskCoordinator: ObservableObject {
     /// Selecting a device changes presentation only; it never starts or shuts down a device.
     func selectSimulator(_ device: SimulatorDevice) {
         guard !self.simulatorDeveloper.isEmpty, self.simulators.contains(where: { $0.id == device.id && $0.isBooted }) else { return }
+        self.simulatorBuildDestination = nil
         self.rememberSimulator(device.id, developer: self.simulatorDeveloper)
     }
 
     private func rememberSimulator(_ id: UUID, developer: String) {
-        guard !developer.isEmpty else { return }
-        self.selectedSimulatorIDs[developer] = id.uuidString
+        let selected = id.uuidString
+        guard !developer.isEmpty, self.selectedSimulatorIDs[developer] != selected else { return }
+        self.selectedSimulatorIDs[developer] = selected
         self.defaults.set(self.selectedSimulatorIDs, forKey: "selectedSimulatorIDs")
     }
     var bootstrapStage: String? { self.bootstrapProgress.stage.map { text("stage." + $0.rawValue) } }
@@ -631,6 +837,7 @@ final class TaskCoordinator: ObservableObject {
     /// Retains the home document and its disclosure state; navigation never owns running work.
     func openSettings(group: SettingsGroup? = nil, source: MimicMotionSource = .current) {
         self.navigationSource = source
+        self.simulatorBuildDestination = nil
         self.releasePanelFocus?()
         self.terminalFocusTaskID = nil; self.analysisEditorFocusTaskID = nil
         self.cancelPanelScroll(); self.settingsScroll.cancel()
@@ -745,9 +952,9 @@ final class TaskCoordinator: ObservableObject {
         }
         self.selectedTaskID = selected
         if let selected {
-            if focusTerminal, let record = self.selectedRecord,
-               record.status != .failed, record.status != .interrupted, record.status != .queued,
-               !record.metadataOnly || record.status == .running {
+            if focusTerminal, let record = self.selectedRecord, record.status != .queued,
+               record.action == .bootstrap ? self.terminalAvailable(for: record)
+                   : (record.status != .failed && record.status != .interrupted && (!record.metadataOnly || record.status == .running)) {
                 self.terminalFocusTaskID = selected; self.terminalFocusRequest = UUID()
                 self.scrollPanel(to: "terminal." + selected.uuidString, source: source)
             } else { self.scrollPanel(to: "task." + selected.uuidString, source: source) }
@@ -834,6 +1041,8 @@ final class TaskCoordinator: ObservableObject {
 
     func selectProject(_ project: ProjectContext) {
         guard self.canSelectProject else { return }
+        self.branchListTask?.cancel()
+        self.loadingOriginBranches = false; self.originBranchesUnavailable = false
         self.selectedProjectPath = project.path; self.branchRevision = UUID(); self.branchListRevision = UUID(); self.loadingBranches = false; self.branchError = ""; self.localBranches = []
         self.saveProjects(); self.updateCIContext(); self.refresh()
     }
@@ -844,7 +1053,10 @@ final class TaskCoordinator: ObservableObject {
         self.panelVisible = visible
         self.ciPresentedState.setVisible(visible)
         if visible { self.refreshGit() }
-        else { self.cancelPanelScroll(); self.settingsScroll.cancel(); self.terminalFocusTaskID = nil; self.analysisEditorFocusTaskID = nil }
+        else {
+            self.simulatorBuildDestination = nil
+            self.cancelPanelScroll(); self.settingsScroll.cancel(); self.terminalFocusTaskID = nil; self.analysisEditorFocusTaskID = nil
+        }
     }
 
     func refreshGit() {
@@ -864,29 +1076,62 @@ final class TaskCoordinator: ObservableObject {
 
     func loadBranches() {
         guard let current = self.project, !self.loadingBranches, !self.switchingBranch else { return }
+        self.branchListTask?.cancel()
         self.loadingBranches = true; self.branchError = ""
+        self.loadingOriginBranches = false; self.originBranchesUnavailable = false
         let revision = UUID(); self.branchListRevision = revision
-        Task {
-            defer { if self.branchListRevision == revision { self.loadingBranches = false } }
+        self.branchListTask = Task { [weak self, branchService] in
+            defer {
+                if let self, self.branchListRevision == revision {
+                    self.loadingBranches = false; self.loadingOriginBranches = false; self.branchListTask = nil
+                }
+            }
+            let cached: [LocalBranch]
             do {
-                let snapshot = try await self.branchService.inspect(current)
-                let branches = try await self.branchService.branches(current)
-                guard self.branchListRevision == revision, self.selectedProjectPath == current.path, !self.switchingBranch else { return }
-                self.applyGit(snapshot); self.localBranches = branches
-            } catch { if self.branchListRevision == revision, self.selectedProjectPath == current.path { self.branchError = self.branchErrorText(error) } }
+                async let inspection = branchService.inspect(current)
+                cached = try await branchService.branches(current)
+                let snapshot = try await inspection
+                guard let self, self.branchListRevision == revision, self.selectedProjectPath == current.path, !self.switchingBranch else { return }
+                self.applyGit(snapshot); self.localBranches = cached.filter { !$0.isRemote }
+                self.loadingOriginBranches = true; self.loadingBranches = false
+            } catch {
+                if let self, self.branchListRevision == revision, self.selectedProjectPath == current.path {
+                    self.branchError = self.branchErrorText(error)
+                }
+                return
+            }
+
+            // Origin may be slow or offline. Local choices remain actionable during this read.
+            do {
+                let advertised = try await branchService.originBranches(current)
+                guard let self, self.branchListRevision == revision, self.selectedProjectPath == current.path else { return }
+                self.localBranches = LocalBranch.merging(cached, with: advertised)
+            } catch {
+                guard let self, self.branchListRevision == revision, self.selectedProjectPath == current.path, !Task.isCancelled else { return }
+                self.localBranches = LocalBranch.merging(cached, with: cached.filter(\.isRemote))
+                self.originBranchesUnavailable = true
+            }
         }
     }
 
-    /// Keep the picker and its search intact when admission fails, including a last-moment blocker.
+    /// Close the picker at admission; the header owns progress, completion and recovery.
     @discardableResult
     func switchBranch(_ name: String) -> Bool {
         guard let current = self.project else { self.branchError = BranchSwitchBlocker.unavailable.message; return false }
         do {
             if current.branch != name { _ = try self.startBranchSwitch(name, project: current, requestID: UUID()) }
             self.branchError = ""
-            if self.expandedSection == .branches { self.toggleSection(.branches) }
+            if self.expandedSection == .branches { self.expandedSection = nil }
             return true
         } catch { self.branchError = self.branchErrorText(error); return false }
+    }
+
+    func openBranchConflictChat(_ id: UUID) async throws {
+        let op = try self.branchSwitch.operation(id)
+        if op.phase == .rebaseConflict, let blocker = self.branchSwitchBlocker(for: op.source, requiresSnapshot: false) {
+            throw blocker
+        }
+        try await self.branchSwitch.openChat(id)
     }
 
     /// Native and panel entrypoints reserve the existing checkout gate before starting any Git step.
@@ -902,6 +1147,30 @@ final class TaskCoordinator: ObservableObject {
         catch { self.checkoutGate.finishSwitch(); throw error }
     }
 
+    /// Release has its own human confirmation but uses the same admission gate and queue as ordinary switching.
+    @discardableResult func releaseBranchWorktree(_ id: UUID, token: UUID, confirmed: Bool) throws -> BranchSwitchOperation {
+        let op = try self.branchSwitch.operation(id)
+        guard confirmed, op.worktreeRelease?.token == token else { throw BranchSwitchError.releaseConfirmation }
+        if op.worktreeRelease?.released == true || self.branchSwitch.releasingOperationID == id { return op }
+        if let blocker = self.branchSwitchBlocker(for: op.source, requiresSnapshot: false) { throw blocker }
+        if let path = op.worktreeRelease?.path, self.ciRepair.sessions.contains(where: {
+            $0.worktree == path && (!["pushed", "noChanges", "analyzed", "cancelled"].contains($0.stage) || self.ciRepair.busy.contains($0.id))
+        }) { throw BranchSwitchBlocker.tasks }
+        guard self.checkoutGate.beginSwitch(records: self.records, preparing: self.preparing) else { throw BranchSwitchBlocker.tasks }
+        do { return try self.branchSwitch.releaseWorktree(id, token: token, confirmed: confirmed) }
+        catch { self.checkoutGate.finishSwitch(); throw error }
+    }
+
+    func archiveBranchWorktree(_ id: UUID) async throws {
+        let op = try self.branchSwitch.operation(id)
+        if op.worktreeRelease?.archived == true { return }
+        if let blocker = self.branchSwitchBlocker(for: op.source, requiresSnapshot: false) { throw blocker }
+        guard self.checkoutGate.beginSwitch(records: self.records, preparing: self.preparing) else { throw BranchSwitchBlocker.tasks }
+        do { try await self.branchSwitch.archiveWorktree(id) }
+        catch { self.checkoutGate.finishSwitch(); throw error }
+        self.checkoutGate.finishSwitch()
+    }
+
     private func branchSwitchChanged() {
         let pending = self.branchSwitch.hasPending || self.branchSwitch.isExecuting
         if pending, !self.switchingBranch {
@@ -910,7 +1179,8 @@ final class TaskCoordinator: ObservableObject {
             self.branchRevision = UUID(); self.projectRevision = UUID(); self.readinessRevision = UUID()
             self.invalidateGeneration()
         }
-        if let op = self.branchSwitch.operations.last, op.didSwitch, op.phase != .needsReview, (pending || self.switchingBranch), let sha = op.resultSHA,
+        if !self.branchSwitch.isArchiving, !self.branchSwitch.isManagingPausedRebase,
+           let op = self.branchSwitch.operations.last, op.didSwitch, op.phase != .needsReview, (pending || self.switchingBranch), let sha = op.resultSHA,
            let index = self.projects.firstIndex(where: { $0.path == op.source.path }) {
             self.projects[index].branch = op.target; self.projects[index].commit = sha; self.saveProjects()
         }
@@ -1078,21 +1348,34 @@ final class TaskCoordinator: ObservableObject {
     }
     var simulatorStale: Bool { !self.simulatorError.isEmpty }
 
-    /// Hidden retained documents must not keep a catalogue polling task alive.
-    func shouldPollSimulators(blockVisible: Bool) -> Bool {
-        self.panelVisible && self.panelPage == .home && blockVisible && !self.admissionsClosed
-    }
-    func pollSimulators() async {
-        while !Task.isCancelled {
-            self.refreshSimulators()
-            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+    /// The reveal and any refresh already in progress share one catalogue result.
+    private func showSimulatorAfterBuild(_ record: BuildActivity) {
+        guard self.project == record.project else { return }
+        self.synchronizeSimulatorContext()
+        self.simulatorBuildDestination = UUID(uuidString: record.parameters.destinationID).map {
+            (record.project, record.selectedDeveloperDirectory ?? record.project.developerDirectory, $0)
         }
+        self.revealSection(.simulators)
+        self.showPanel?()
+        if self.panelLayout.expanded == .simulators { self.refreshSimulators() }
+        else { self.panelLayout.expanded = .simulators }
+    }
+
+    private func finishSimulatorBuildReveal() {
+        guard let destination = self.simulatorBuildDestination else { return }
+        self.simulatorBuildDestination = nil
+        guard self.project == destination.project, self.panelVisible, self.panelPage == .home,
+              self.expandedSection == .simulators, self.panelLayout.expanded == .simulators,
+              destination.developer == nil || destination.developer == self.simulatorDeveloper,
+              let device = self.simulators.first(where: { $0.id == destination.deviceID && $0.isBooted }) else { return }
+        self.selectSimulator(device)
     }
 
     /// Context changes invalidate data and automatic opens, without starting a parallel system query.
     private func synchronizeSimulatorContext() {
         let next = self.project
         guard self.simulatorContextProject?.path != next?.path || self.simulatorContextProject?.developerDirectory != next?.developerDirectory else { return }
+        self.simulatorBuildDestination = nil
         self.simulatorContextProject = next; self.simulatorRevision = UUID()
         self.simulators = []; self.simulatorDeveloper = ""; self.simulatorError = ""
         self.simulatorPanel.physicalError = ""
@@ -1127,8 +1410,12 @@ final class TaskCoordinator: ObservableObject {
                     let retained = snapshot.physicalError.isEmpty || self.simulatorDeveloper != snapshot.developer ? [] : self.simulators.filter { $0.physical != nil }
                     self.simulatorPanel.apply(devices: snapshot.devices + retained, usage: self.simulatorUsage, developer: snapshot.developer)
                     self.simulatorPanel.physicalError = snapshot.physicalError
+                    self.panelCondition("devices.catalogue", "panel.notice.devices", snapshot.physicalError, project: self.project)
                     self.simulatorError = ""
-                case .failure: self.simulatorError = text("simulators.error")
+                    self.finishSimulatorBuildReveal()
+                case .failure:
+                    self.simulatorBuildDestination = nil
+                    self.simulatorError = text("simulators.error")
                 }
             }
             self.loadingSimulators = false; self.simulatorRefreshTask = nil
@@ -1161,7 +1448,7 @@ final class TaskCoordinator: ObservableObject {
         }), record.status == .failed, !self.simulatorDismissedFailures.contains(record.id) else { return nil }
         // A fresh catalogue can confirm recovery outside Mimic, without replaying the failed task.
         if record.action == .simulatorBoot && device.isBooted || record.action == .simulatorShutdown && device.state == "Shutdown" { return nil }
-        return SimulatorPanelFailure(message: record.error ?? text("simulators.operation.error"), taskID: record.id)
+        return SimulatorPanelFailure(message: record.error ?? text("simulators.operation.error"), taskID: record.id, action: record.action)
     }
     func canActivateSimulator(_ device: SimulatorDevice) -> Bool {
         guard !self.admissionsClosed, !self.switchingBranch, !self.simulatorStale, !self.simulatorDeveloper.isEmpty,
@@ -1175,6 +1462,13 @@ final class TaskCoordinator: ObservableObject {
         guard self.canActivateSimulator(device) else { return }
         if device.physical != nil || device.isBooted { self.openSimulator(device) }
         else { self.requestSimulator(.simulatorBoot, device: device) }
+    }
+
+    /// Repeat the failed intent from its device card, including a failed shutdown.
+    func retrySimulatorFailure(_ device: SimulatorDevice) {
+        guard let failure = self.simulatorFailure(device) else { return }
+        if let action = failure.action { self.requestSimulator(action, device: device) }
+        else { self.activateSimulator(device) }
     }
 
     /// Reserve before admission suspends so double clicks cannot enqueue the same device twice.
@@ -1196,7 +1490,7 @@ final class TaskCoordinator: ObservableObject {
             if record == nil {
                 self.simulatorOpenRequests[operation.id] = nil
                 if self.simulatorRevision == operation.revision {
-                    self.simulatorFailures[device.id] = SimulatorPanelFailure(message: self.message.isEmpty ? text("simulators.operation.error") : self.message, taskID: nil)
+                    self.simulatorFailures[device.id] = SimulatorPanelFailure(message: self.message.isEmpty ? text("simulators.operation.error") : self.message, taskID: nil, action: action)
                 }
             }
         }
@@ -1217,7 +1511,8 @@ final class TaskCoordinator: ObservableObject {
                 self.recordSimulatorUsage(device.id, developer: developer)
             } catch {
                 if self.project == current, self.simulatorRevision == revision {
-                    self.simulatorFailures[device.id] = SimulatorPanelFailure(message: text(device.physical == nil ? "simulators.open.error" : "devices.open.error") + " " + error.localizedDescription, taskID: nil)
+                    self.simulatorFailures[device.id] = SimulatorPanelFailure(message: text(device.physical == nil ? "simulators.open.error" : "devices.open.error") + " " + error.localizedDescription, taskID: nil, action: nil)
+                    self.panelNotices.insert(.init("simulator.open", project: current, messageKey: "panel.notice.simulatorOpen"))
                 }
             }
         }
@@ -1758,6 +2053,17 @@ final class TaskCoordinator: ObservableObject {
         self.bootstrapTerminals[id]?.snapshot ?? self.replay(id: id)
     }
 
+    /// History only offers a terminal for an active task or a retained nonempty replay.
+    func terminalAvailable(for record: TaskRecord) -> Bool {
+        if record.status == .running || record.status == .queued { return true }
+        if let session = self.bootstrapTerminals[record.id] { return !session.snapshot.isEmpty }
+        if let buffered = self.buffers[record.id] { return !buffered.isEmpty }
+        guard let path = record.logPath,
+              let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = attributes[.size] as? NSNumber else { return false }
+        return size.intValue > 0
+    }
+
     /// Echoed input must not become a durable log or a diagnostic fragment.
     /// False reports an atomic admission refusal, so private transports must not acknowledge success.
     @discardableResult
@@ -1908,7 +2214,7 @@ extension TaskCoordinator {
             defer { self.importingProfile = false }
             do {
                 let snapshot = try await Task.detached { try store.importArchive(url, requireInterface: true) }.value
-                self.activeProfile = snapshot; self.invalidateGeneration(); self.applyProfileServices(); self.ciLaunch.contextChanged(); self.checkReadiness()
+                self.activeProfile = snapshot; self.restoreMacroPilot(); self.invalidateGeneration(); self.applyProfileServices(); self.ciLaunch.contextChanged(); self.checkReadiness()
                 if let index = self.projects.firstIndex(where: { $0.path == (checkout ?? self.selectedProjectPath) }), let target = snapshot.profile.appleTarget {
                     self.projects[index].appleTarget = target; self.saveProjects(); self.refresh()
                 }
@@ -1934,7 +2240,14 @@ extension TaskCoordinator {
         self.saveProjects(); self.refresh()
     }
 
-    func requestProfile(execution: ProfileExecution, expected: ProjectContext? = nil, recordID: UUID = UUID(), quick: Bool = false, reveal: Bool = true, navigate: Bool = true, installingMint: Bool = false, completion: ((TaskRecord?) -> Void)? = nil) {
+    func requestProfile(execution: ProfileExecution, expected: ProjectContext? = nil, recordID: UUID = UUID(), quick: Bool = false, reveal: Bool = true, navigate: Bool = true, installingMint: Bool = false, macroRunID: UUID? = nil, completion: ((TaskRecord?) -> Void)? = nil) {
+        func allowsCheckout(_ current: ProjectContext) -> Bool {
+            guard let macroRunID else { return expected == nil || self.projects.contains(current) }
+            return expected == current && execution.binding?.role == .bootstrap && !execution.preview && !installingMint
+                && (self.macroPreview?.awaitsBootstrap(recordID, runID: macroRunID, project: current, execution: execution) == true
+                    || self.macroPilot?.awaitsBootstrap(recordID, runID: macroRunID, project: current, execution: execution) == true)
+                && !self.records.contains(where: { $0.id == recordID })
+        }
         guard expected != nil || execution.binding?.role != .bootstrap || !self.bootstrapLocked else { completion?(nil); return }
         let cleanup = execution.cleanupTool != nil
         if cleanup, self.activeCleanup != nil {
@@ -1943,7 +2256,7 @@ extension TaskCoordinator {
             return
         }
         guard let current = expected ?? self.project, let action = execution.action, action.remote == nil,
-              expected == nil || self.projects.contains(current), !self.admissionsClosed, !self.switchingBranch,
+              allowsCheckout(current), !self.admissionsClosed, !self.switchingBranch,
               self.pendingCount < 100, self.checkoutGate.admitTask() else { completion?(nil); return }
         self.objectWillChange.send()
         if action.presentation == .generator, !execution.preview {
@@ -2001,7 +2314,7 @@ extension TaskCoordinator {
                 guard !self.admissionsClosed, self.pendingCount < 100,
                       !cleanup || self.cleanupAdmission?.status != .cancelled else { return }
                 guard checked.path == current.path, checked.developerDirectory == current.developerDirectory,
-                      expected == nil || (checked == current && self.projects.contains(current)) else { throw MimicError.changedCheckout }
+                      expected == nil || (checked == current && allowsCheckout(current)) else { throw MimicError.changedCheckout }
                 request.project = checked
                 let environment = bootstrap ? self.bootstrapEnvironment(checked) : EnvironmentInspector.environment(project: checked)
                 if installingMint {
@@ -2104,7 +2417,7 @@ extension TaskCoordinator {
             catch { self.message = text("profile.action.error") + ": " + String(describing: error) }
         }
     }
-    func submitRemoteProfile(snapshot: ProfileSnapshot, action: ActionDefinition, parameters: [String: String], requestID: UUID = UUID(), reviewed: ProfileRemoteContract? = nil, expected: ProjectContext? = nil) async throws -> ProfileRemoteRun {
+    func submitRemoteProfile(snapshot: ProfileSnapshot, action: ActionDefinition, parameters: [String: String], requestID: UUID = UUID(), reviewed: ProfileRemoteContract? = nil, expected: ProjectContext? = nil, beforeSubmit: (() async throws -> Void)? = nil) async throws -> ProfileRemoteRun {
         guard let current = expected ?? self.project, expected == nil || self.projects.contains(current), let jenkins = self.jenkinsSettings.connection,
               snapshot.profile.services?.jenkinsURL == jenkins.baseURL.absoluteString,
               !self.switchingBranch, !self.admissionsClosed else { throw CIError.invalidConfiguration }
@@ -2120,6 +2433,9 @@ extension TaskCoordinator {
             guard checked == current, self.projects.contains(current), self.activeProfile == snapshot,
                   self.jenkinsSettings.connection == jenkins, self.ciSettings.connection(forCheckout: current.path, services: snapshot.profile.services) == gitlab,
                   !self.switchingBranch, !self.admissionsClosed else { throw ProfileError.revision }
+            try await beforeSubmit?()
+            guard self.activeProfile == snapshot, self.jenkinsSettings.connection == jenkins,
+                  self.projects.contains(current), !self.switchingBranch, !self.admissionsClosed else { throw ProfileError.revision }
         }
     }
 }
@@ -2180,5 +2496,8 @@ extension TaskCoordinator {
 }
 
 extension TaskCoordinator {
-    func panelBranches(_ project: ProjectContext) async throws -> [LocalBranch] { try await branchService.branches(project) }
+    func panelBranches(_ project: ProjectContext, origin: Bool) async throws -> [LocalBranch] {
+        if origin { return try await branchService.originBranches(project) }
+        return try await branchService.branches(project)
+    }
 }

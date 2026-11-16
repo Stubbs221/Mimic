@@ -58,7 +58,7 @@ struct TaskTechnicalData: View {
                 Text(text("task.command")).foregroundStyle(.secondary)
                 Text(command).font(.system(size: 11, design: .monospaced)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Button { self.model.copyCommand(record: self.record) } label: { Label(text("copy.command"), systemImage: "doc.on.doc") }
-                    .buttonStyle(BootstrapControlStyle()).accessibilityIdentifier("task.command.copy")
+                    .buttonStyle(BootstrapControlStyle()).accessibilityIdentifier("task.command.copy").mimicIconHelp(text("copy.command"))
             }
         }.padding(.top, 8).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             .mimicFont(.caption)
@@ -103,7 +103,7 @@ struct DiagnosticOutputView: View {
                 if !self.snapshot.error.isEmpty { Text(self.snapshot.error).textSelection(.enabled) }
             } else {
                 if self.groups.count > 12 {
-                    Button(text(self.showAll ? "task.output.less" : "task.output.more")) { self.source = .current; self.showAll.toggle() }.buttonStyle(.plain).foregroundStyle(.indigo)
+                    Button(text(self.showAll ? "task.output.less" : "task.output.more")) { self.source = .current; self.showAll.toggle() }.buttonStyle(.plain).mimicForeground(.accent)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     MimicCollapse(expanded: self.showAll, source: self.source) {
@@ -122,7 +122,7 @@ struct DiagnosticOutputView: View {
         if group.canFold {
             MimicDisclosure(isExpanded: Binding(get: { self.unfolded.contains(group.id) }, set: { value in
                 if value { self.unfolded.insert(group.id) } else { self.unfolded.remove(group.id) }
-            })) {
+            }), help: String(format: text("task.output.repeats.format"), group.count)) {
                 self.line(Array(repeating: group.text, count: group.count).joined(separator: "\n"))
             } label: {
                 VStack(alignment: .leading, spacing: 2) {

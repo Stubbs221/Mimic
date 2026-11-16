@@ -87,7 +87,7 @@ struct PanelDragGesture {
     var ownsPress: Bool { phase != .idle }
     mutating func press(at point: CGPoint, time: TimeInterval, eligible: Bool) {
         guard eligible, phase == .idle else { return }
-        origin = point; self.point = point; deadline = time + PanelDesignTokens.shared.metrics["dragHoldMS"]! / 1000; phase = .waiting
+        origin = point; self.point = point; deadline = time + PanelDesignTokens.shared.metric(.dragHoldMS) / 1000; phase = .waiting
     }
     @discardableResult mutating func move(to point: CGPoint) -> Bool {
         self.point = point
@@ -117,7 +117,7 @@ struct PanelDragResize {
         var slot: Int { self == .right ? 1 : 0 }
         static func resolve(x: CGFloat, width: CGFloat) -> Self? {
             guard width > 0, x >= 0, x <= width else { return nil }
-            let edge = width * PanelDesignTokens.shared.metrics["dragMiniZonePercent"]! / 100
+            let edge = width * PanelDesignTokens.shared.metric(.dragMiniZonePercent) / 100
             return x <= edge ? .left : x >= width - edge ? .right : .center
         }
     }
@@ -135,7 +135,7 @@ struct PanelDragResize {
         if pending != zone || hypot(pointer.x - anchor.x, pointer.y - anchor.y) > 8 {
             pending = zone; anchor = pointer; started = time; progress = 0; return false
         }
-        progress = min(1, max(0, (time - started) / (PanelDesignTokens.shared.metrics["dragResizeMS"]! / 1000)))
+        progress = min(1, max(0, (time - started) / (PanelDesignTokens.shared.metric(.dragResizeMS) / 1000)))
         guard progress >= 1 else { return false }
         size = zone.size; pending = nil; progress = 0; return true
     }
@@ -370,6 +370,7 @@ struct PanelCardPalette {
 struct PanelCardBackground: ViewModifier {
     private var theme = MimicTheme()
     let block: PanelBlockKind
+    var cornerScale: CGFloat = 1
     @Environment(\.colorScheme) private var scheme
     private var accessibility = MimicAccessibility()
     private var resolvedFill: NSColor {
@@ -380,12 +381,12 @@ struct PanelCardBackground: ViewModifier {
         return fill
     }
     func body(content: Content) -> some View {
-        let fill = theme.tiled ? MimicTheme.native("surface", dark: scheme == .dark) : resolvedFill
+        let fill = MimicTheme.native("surface", dark: scheme == .dark)
         content.background {
             if theme.retro { NativeRetroArtwork(appearance: theme.appearance) }
-            else { RoundedRectangle(cornerRadius: theme.cardRadius).fill(Color(nsColor: fill)) }
+            else { RoundedRectangle(cornerRadius: theme.cardRadius * cornerScale, style: .circular).fill(Color(nsColor: fill)) }
         }
-            .shadow(color: .black.opacity(theme.tiled && !theme.retro ? 0.035 : 0), radius: 10, y: 5)
-            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(.primary.opacity(accessibility.increasedContrast ? 0.45 : theme.tiled ? 0 : 0.12), lineWidth: 1))
+            .shadow(color: .black.opacity(!theme.retro ? 0.035 : 0), radius: 10, y: 5)
+            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius * cornerScale, style: .circular).strokeBorder(.primary.opacity(accessibility.increasedContrast ? 0.45 : 0), lineWidth: 1))
     }
 }

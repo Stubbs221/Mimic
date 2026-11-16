@@ -169,7 +169,8 @@ export function installTooltips() {
   hovered = null;
   anchor = next;
   source = 'focus';
-  show(next, false);
+  // Native popovers can move focus before their show operation finishes.
+  queueMicrotask(() => show(next, false));
  }, true);
  document.addEventListener('focusout', () => { if (source === 'focus') cancel(); }, true);
  document.addEventListener('pointerdown', () => { keyboard = false; cancel(); }, true);

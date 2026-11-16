@@ -3,8 +3,16 @@ import Foundation
 
 /// Per-chat navigation and ordinary form drafts. Secrets and terminal input never belong in this value.
 public struct PanelWorkspace: Codable, Equatable, Sendable {
+    /// A successfully opened viewer may be recreated when the chat's panel is mounted again.
+    public struct SimulatorView: Codable, Equatable, Sendable {
+        public var deviceID: UUID?
+        public var compact: Bool
+    }
     public var checkout: String?
+    /// Last directory reported by OpenCode, separate from explicit workflow bindings.
+    public var openCodeDirectory: String?
     public var expanded: PanelBlockKind?
+    public var simulatorView: SimulatorView?
     public var selection: String?
     public var toolSelection: ProjectTool?
     public var toolGenerator: GeneratorKind?
@@ -29,14 +37,23 @@ public struct PanelWorkspace: Codable, Equatable, Sendable {
     }
     public func load(_ threadID: String) -> PanelWorkspace {
         var workspace = workspaces[threadID] ?? PanelWorkspace()
-        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.isMiniOnly == true { workspace.expanded = nil }
+        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.supportsExpansion == false { workspace.expanded = nil }
         return workspace
+    }
+    /// A unique saved binding can open a related chat; it does not establish that the chat is idle or owns the tree.
+    public func relatedThread(checkout: String) -> String? {
+        let path = URL(fileURLWithPath: checkout).resolvingSymlinksInPath().standardizedFileURL.path
+        let matches = workspaces.filter { entry in
+            guard !entry.key.hasPrefix("mcp-session:"), let saved = entry.value.checkout else { return false }
+            return URL(fileURLWithPath: saved).resolvingSymlinksInPath().standardizedFileURL.path == path
+        }.map(\.key)
+        return matches.count == 1 ? matches.first : nil
     }
     public func save(_ workspace: PanelWorkspace, for threadID: String) throws {
         guard !threadID.isEmpty, threadID.utf8.count <= 256, workspaces.count < 10000 || workspaces[threadID] != nil else { throw PanelLayoutError.invalid }
         try workspace.validate()
         var workspace = workspace
-        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.isMiniOnly == true { workspace.expanded = nil }
+        if workspace.expanded?.isLegacyCleanup == true || workspace.expanded?.supportsExpansion == false { workspace.expanded = nil }
         var next = workspaces; next[threadID] = workspace
         let data = try JSONEncoder().encode(next)
         defaults.set(data, forKey: "panelWorkspaces"); workspaces = next

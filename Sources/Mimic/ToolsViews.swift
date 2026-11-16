@@ -2,124 +2,185 @@
 import SwiftUI
 import MimicCore
 
-// MARK: - Favorites and catalog
+// MARK: - Approved compact tools A
 
+/// The compact surface presents existing forms without changing navigation or execution ownership.
 struct ToolsCompactView: View {
     @ObservedObject var model: TaskCoordinator
     @ObservedObject var preferences: ToolsPreferencesModel
     let full: Bool
     private var theme = MimicTheme()
-    @FocusState private var focusedTool: ProjectTool?
+    @Environment(\.mimicTextScale) private var scale
+    @State private var catalog = false
 
     var body: some View {
-        ToolsCompactLayout {
-            ForEach(self.preferences.value.favorites, id: \.self) { tool in
-                Button { self.model.openProjectTool(tool) } label: {
-                    HStack(spacing: 8) {
-                        ToolCompactIcon(tool: tool)
-                        Text(model.toolTitle(tool)).mimicFont(.body).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                        Spacer(minLength: 2)
-                        if self.full {
-                            if let record = self.model.toolRecord(tool) {
-                                ToolStatusText(record: record, compact: true).fixedSize(horizontal: true, vertical: false)
-                            } else {
-                                Text(model.toolDescription(tool)).foregroundStyle(theme.color("muted"))
-                                    .lineLimit(1).truncationMode(.tail).layoutPriority(-1)
-                            }
-                        }
-                        Group {
-                            if let record = self.model.toolRecord(tool) { ToolStatusIcon(status: record.status, compact: true) }
-                            else { Color.clear.accessibilityHidden(true) }
-                        }.frame(width: 14, height: 14).fixedSize()
-                    }.mimicFont(.caption)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .contentShape(RoundedRectangle(cornerRadius: 10))
-                }.buttonStyle(ToolsFavoriteButtonStyle(focused: self.focusedTool == tool))
-                    .focusable().focusEffectDisabled().focused($focusedTool, equals: tool)
-                    .onKeyPress(.space) { self.model.openProjectTool(tool, source: .keyboard); return .handled }
-                    .onKeyPress(.return) { self.model.openProjectTool(tool, source: .keyboard); return .handled }
-                    .background(PanelControlRegion())
-                    .mimicHelp(self.toolHelp(tool)).accessibilityIdentifier("tools.favorite." + tool.rawValue)
-                    .accessibilityLabel(model.toolTitle(tool)).accessibilityValue(self.toolHelp(tool))
+        VStack(alignment: .leading, spacing: metric(.toolHeaderGap)) {
+            if !theme.retro {
+                HStack {
+                    Text(text("panel.block.utils")).mimicFont(.heading)
+                        .background(PanelDragHeaderRegion())
+                    Spacer(minLength: 0)
+                    Button { catalog = true } label: { Image(systemName: "ellipsis").frame(width: metric(.compactControlHeight)) }
+                        .buttonStyle(.plain).accessibilityLabel(text("tools.compact.catalog"))
+                        .accessibilityIdentifier("tools.compact.catalog").background(PanelControlRegion())
+                        .popover(isPresented: $catalog) { ToolsCompactPopover(model: model, tool: nil) }
+                }.frame(height: metric(.toolHeaderHeight))
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            // Isolate favorite labels, hints and identifiers from the enclosing draggable grid.
-            .accessibilityElement(children: .contain)
-            .transaction { $0.animation = nil }
+            if model.project == nil {
+                VStack(alignment: .leading, spacing: metric(.spaceMedium)) {
+                    Text(text("tools.compact.noContext")).mimicFont(.body).fixedSize(horizontal: false, vertical: true)
+                    Button(text("project.choose")) { model.chooseProject() }.buttonStyle(MimicButtonStyle())
+                }.background(PanelControlRegion())
+            } else if !ProjectTool.allCases.contains(where: { tool in
+                model.activeProfile?.profile.interface?.bindings.contains(where: { tool.roles.contains($0.role) }) == true
+            }) {
+                VStack(alignment: .leading, spacing: metric(.spaceMedium)) {
+                    Text(text("tools.unavailable")).mimicFont(.body).fixedSize(horizontal: false, vertical: true)
+                    Button(text("tools.settings")) { model.openSettings(group: .environment) }.buttonStyle(MimicButtonStyle())
+                }.background(PanelControlRegion())
+            } else {
+                VStack(spacing: metric(.toolRowGap)) {
+                    ForEach(preferences.value.favorites, id: \.self) { tool in
+                        ToolsCompactRow(model: model, tool: tool, full: full)
+                    }
+                }
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .foregroundStyle(theme.color(.ink)).accessibilityElement(children: .contain).transaction { $0.animation = nil }
     }
+    private func metric(_ role: PanelMetric) -> CGFloat { MimicTheme.metric(role) * scale }
+}
 
-    private func toolHelp(_ tool: ProjectTool) -> String {
-        var parts = [model.toolTitle(tool), model.toolDescription(tool)]
-        if let record = self.model.toolRecord(tool) {
-            parts.append(text("status." + record.status.rawValue))
-            if let duration = record.duration { parts.append(ciElapsed(duration)) }
+private struct ToolsCompactRow: View {
+    @ObservedObject var model: TaskCoordinator
+    let tool: ProjectTool
+    let full: Bool
+    private var theme = MimicTheme()
+    @Environment(\.mimicTextScale) private var scale
+    @State private var parameters = false
+    private var record: TaskRecord? { model.compactToolRecord(tool) }
+    private var active: Bool { model.toolActive(tool) }
+    private var failed: Bool { record?.status == .failed || record?.status == .interrupted }
+    private var label: String {
+        text(active ? "stop" : failed ? "tools.compact.retry" : tool == .generation ? "tools.compact.preview" : tool == .localization ? "tools.compact.update" : tool.isCleanup ? "tools.compact.review" : "run")
+    }
+    private func metric(_ role: PanelMetric) -> CGFloat { MimicTheme.metric(role) * scale }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let iconOnly = geometry.size.width < metric(.toolActionWidth) + metric(.toolTitleWidth)
+            let detailed = full && geometry.size.width >= metric(.toolTitleWidth) + 2 * metric(.toolActionWidth) + metric(.toolBadgeSize) + 3 * metric(.spaceMedium)
+            HStack(spacing: metric(.spaceMedium)) {
+                Button { parameters = true } label: {
+                    HStack(spacing: metric(.spaceMedium)) {
+                        ToolCompactIcon(tool: tool)
+                        Text(model.toolTitle(tool)).mimicFont(.body).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).frame(width: detailed ? metric(.toolTitleWidth) + metric(.toolBadgeSize) + metric(.spaceMedium) : nil)
+                    .accessibilityIdentifier("tools.favorite." + tool.rawValue)
+                    .mimicActionHelp(model.toolTitle(tool) + "\n" + model.toolDescription(tool), describing: true)
+                if detailed {
+                    Group {
+                        if let record { ToolStatusText(record: record, compact: true) }
+                        else { Text(model.toolDescription(tool)).mimicFont(.caption).foregroundStyle(theme.color(.muted)) }
+                    }.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button { activate() } label: {
+                    HStack(spacing: metric(.spaceSmall)) {
+                        if active || failed { ToolStatusIcon(status: record?.status ?? .queued, compact: true) }
+                        if iconOnly { Image(systemName: active ? "stop.fill" : tool == .generation || tool.isCleanup ? "arrow.right" : "play.fill") }
+                        else { Text(label) }
+                    }.mimicFont(.body, weight: .semibold)
+                        .frame(width: iconOnly ? metric(.compactControlHeight) : metric(tool == .localization ? .toolQuietActionWidth : .toolActionWidth), height: metric(.compactControlHeight))
+                }.buttonStyle(ToolsCompactActionStyle(primary: tool == .generation && !active, radius: metric(.rowRadius) - metric(.toolActionInset)))
+                    .disabled(model.project == nil || model.switchingBranch || model.admissionsClosed || active && record == nil)
+                    .accessibilityLabel(label + " · " + model.toolTitle(tool))
+                    .accessibilityValue(record.map { text("status." + $0.status.rawValue) } ?? "")
+                    .accessibilityIdentifier("tools.compact.action." + tool.rawValue)
+            }.padding(.leading, (metric(.toolRowHeight) - metric(.toolBadgeSize)) / 2)
+                .padding(.trailing, metric(.toolActionInset))
+                .frame(height: metric(.toolRowHeight))
+                .background(theme.color(.paper), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : metric(.rowRadius), style: .circular))
+        }.frame(height: metric(.toolRowHeight)).background(PanelControlRegion())
+            .popover(isPresented: $parameters, arrowEdge: .bottom) { ToolsCompactPopover(model: model, tool: tool) }
+            .onChange(of: model.selectedProjectPath) { _, _ in parameters = false }
+    }
+    private func activate() {
+        switch model.compactToolIntent(tool) {
+        case .parameters: parameters = true
+        case .launch: model.launchTool(tool)
+        case let .cancel(id): model.cancel(id: id)
         }
-        return parts.joined(separator: "\n")
     }
 }
 
-/// Explicit row proposals keep task annotations from influencing how the available height is shared.
-struct ToolsCompactLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 214, height: 112))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
-        let spacing: CGFloat = 8
-        let height = max(0, (bounds.height - CGFloat(subviews.count - 1) * spacing) / CGFloat(subviews.count))
-        for (index, subview) in subviews.enumerated() {
-            subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + CGFloat(index) * (height + spacing)),
-                          anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: height))
-        }
-    }
-}
-
-/// T4 keeps a neutral row and puts the accent behind its tool symbol.
+/// Shared geometry keeps icon artwork and its viewport in proportion.
 private struct ToolCompactIcon: View {
     let tool: ProjectTool
     private var theme = MimicTheme()
-    // Preserve the approved Figma vectors; other tools retain their existing system symbols.
+    @Environment(\.mimicTextScale) private var scale
     private static let images: [ProjectTool: NSImage] = Dictionary(uniqueKeysWithValues:
         [ProjectTool.generation, .localization, .format].map { tool in
             (tool, NSImage(contentsOf: MimicResources.bundle.url(forResource: "tool-" + tool.rawValue, withExtension: "svg")!)!)
         })
     var body: some View {
         Group {
-            if let image = Self.images[tool] { Image(nsImage: image).renderingMode(.template).resizable().frame(width: 16, height: 16) }
-            else { Image(systemName: ActionPresentation.symbol(tool.action)) }
-        }.foregroundStyle(theme.color("muted"))
-            .frame(width: 24, height: 20)
-            .background(theme.color("accentSoft"), in: RoundedRectangle(cornerRadius: 6))
+            if let image = Self.images[tool] { Image(nsImage: image).renderingMode(.template).resizable().aspectRatio(contentMode: .fit) }
+            else { Image(systemName: ActionPresentation.symbol(tool.action)).resizable().aspectRatio(contentMode: .fit) }
+        }.frame(width: MimicTheme.metric(.toolGlyphSize) * scale, height: MimicTheme.metric(.toolGlyphSize) * scale)
+            .foregroundStyle(theme.color(.muted))
+            .frame(width: MimicTheme.metric(.toolBadgeSize) * scale, height: MimicTheme.metric(.toolBadgeSize) * scale)
+            .background(theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : (MimicTheme.metric(.rowRadius) - (MimicTheme.metric(.toolRowHeight) - MimicTheme.metric(.toolBadgeSize)) / 2) * scale, style: .circular))
             .fixedSize().accessibilityHidden(true)
     }
 }
 
-/// Hover, press and keyboard focus respond immediately without changing row geometry.
-private struct ToolsFavoriteButtonStyle: PrimitiveButtonStyle {
-    let focused: Bool
+private struct ToolsCompactActionStyle: PrimitiveButtonStyle {
+    let primary: Bool
+    let radius: CGFloat
     private var theme = MimicTheme()
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if theme.retro { Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: 23, selected: focused)) }
-        else { Button(configuration).buttonStyle(ToolsFavoriteArtworkStyle(focused: focused)) }
+        if theme.retro { Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: MimicTheme.metric(.compactControlHeight))) }
+        else { Button(configuration).buttonStyle(ToolsCompactActionArtwork(primary: primary, radius: radius)) }
     }
 }
 
-private struct ToolsFavoriteArtworkStyle: ButtonStyle {
+private struct ToolsCompactActionArtwork: ButtonStyle {
+    let primary: Bool
+    let radius: CGFloat
     private var theme = MimicTheme()
-    private var accessibility = MimicAccessibility()
     @Environment(\.isEnabled) private var enabled
-    let focused: Bool
-    @State private var hovered = false
-
+    @Environment(\.isFocused) private var focused
+    @State private var hover = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(self.theme.color(self.enabled && (self.hovered || configuration.isPressed) ? "accentSoft" : "paper"), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(self.theme.color(self.focused ? "accent" : "ink").opacity(self.focused ? 1 : self.accessibility.increasedContrast ? 0.5 : 0), lineWidth: self.focused ? 2 : 1))
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-            .onHover { self.hovered = $0 }
+        configuration.label.foregroundStyle(theme.color(primary ? .paper : .ink))
+            .background(theme.color(primary ? .ink : hover ? .accentSoft : .paper).opacity(primary || hover ? 1 : 0), in: RoundedRectangle(cornerRadius: radius, style: .circular))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .circular).strokeBorder(theme.color(.accent), lineWidth: focused ? MimicTheme.metric(.focusWidth) : 0))
+            .opacity(!enabled ? PanelDesignTokens.shared.states["disabledOpacity"] ?? 0.45 : configuration.isPressed ? 0.8 : 1)
+            .onHover { hover = $0 }
+    }
+}
+
+/// Forms retain their coordinator-owned drafts and generation digest when this surface closes.
+struct ToolsCompactPopover: View {
+    @ObservedObject var model: TaskCoordinator
+    let tool: ProjectTool?
+    @State private var selection: ProjectTool?
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(alignment: .leading, spacing: MimicMetrics.large) {
+            HStack {
+                if tool == nil && selection != nil { Button(text("tools.back")) { selection = nil }.buttonStyle(.plain) }
+                Text((tool ?? selection).map { model.toolTitle($0) } ?? text("tools.compact.catalog")).mimicFont(.heading)
+                Spacer()
+                Button(text("tools.compact.close")) { dismiss() }.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityIdentifier("tools.compact.close")
+            }
+            ScrollView {
+                if let selected = tool ?? selection { ToolContent(model: model, action: selected.action) }
+                else { ToolsCatalogView(model: model, preferences: model.toolsPreferences, select: { selection = $0 }) }
+            }.frame(maxHeight: 560)
+        }.padding(MimicMetrics.documentInset).frame(width: 420).accessibilityIdentifier("tools.compact.popover")
     }
 }
 
@@ -140,6 +201,7 @@ struct ToolsDetailView: View {
 struct ToolsCatalogView: View {
     @ObservedObject var model: TaskCoordinator
     @ObservedObject var preferences: ToolsPreferencesModel
+    var select: ((ProjectTool) -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(ProjectTool.allCases.filter { !$0.isCleanup }, id: \.self) { row($0) }
@@ -150,7 +212,7 @@ struct ToolsCatalogView: View {
     }
     private func row(_ tool: ProjectTool) -> some View {
         HStack(alignment: .center, spacing: 6) {
-            Button { model.openProjectTool(tool) } label: {
+            Button { if let select { select(tool) } else { model.openProjectTool(tool) } } label: {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: ActionPresentation.symbol(tool.action)).foregroundStyle(.secondary).frame(width: 20)
                     VStack(alignment: .leading, spacing: 3) {
@@ -170,7 +232,7 @@ struct ToolsCatalogView: View {
     }
     private func control(_ symbol: String, _ label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).frame(width: 22, height: 26) }
-            .buttonStyle(.plain).mimicHelp(label).accessibilityLabel(label).disabled(disabled)
+            .buttonStyle(.plain).mimicIconHelp(label).accessibilityLabel(label).disabled(disabled)
     }
 }
 
@@ -180,8 +242,9 @@ struct ToolStatusIcon: View {
     let status: TaskStatus
     var compact = false
     private var theme = MimicTheme()
+    @Environment(\.mimicTextScale) private var scale
     var body: some View {
-        Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
+        Image(systemName: symbol).font(.system(size: MimicTheme.metric(.caption) * (compact ? scale : 1))).foregroundStyle(color)
             .mimicHelp(text("status." + status.rawValue)).accessibilityLabel(text("status." + status.rawValue))
     }
     private var symbol: String {
@@ -196,7 +259,7 @@ struct ToolStatusIcon: View {
     }
     private var color: Color {
         if compact {
-            return theme.color(status == .failed || status == .interrupted ? "warning" : status == .succeeded ? "success" : status == .running ? "accent" : "muted")
+            return theme.color(status == .failed || status == .interrupted ? .warning : status == .succeeded ? .success : status == .running ? .accent : .muted)
         }
         return status == .failed || status == .interrupted ? .orange : status == .succeeded ? .green : .secondary
     }
@@ -214,7 +277,7 @@ struct ToolStatusText: View {
                     if compact { Text("·").accessibilityHidden(true) }
                     Text(ciElapsed((record.finishedAt ?? now).timeIntervalSince(start))).monospacedDigit().fixedSize()
                 }
-            }.mimicFont(.caption).foregroundStyle(compact ? theme.color("muted") : .secondary)
+            }.mimicFont(.caption).foregroundStyle(compact ? theme.color(.muted) : .secondary)
         }.mimicImmediate()
     }
 }

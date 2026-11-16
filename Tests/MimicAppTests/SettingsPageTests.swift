@@ -372,7 +372,7 @@ struct SettingsPageTests {
             for width in [CGFloat(440), 520, 560] {
                 for dark in [false, true] {
                     for scale in [CGFloat(1), 1.4] {
-                        let appearance: PanelAppearance = width == 520 ? .legacy : .tileGrid
+                        let appearance: PanelAppearance = width == 520 ? .windows95 : .tileGrid
                         let view = SettingsDocument(model: m).frame(width: width, height: 720)
                             .environment(\.mimicPanelAppearance, appearance)
                             .environment(\.mimicTextScale, scale)

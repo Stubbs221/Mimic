@@ -92,12 +92,13 @@ public enum JenkinsConnectionError: Error, Equatable, Sendable {
         case .transport(let error):
             switch error {
             case .invalidConfiguration: "jenkins.error.configuration"
+            case .invalidRequest: "jenkins.error.request"
             case .authentication: "jenkins.error.authentication"
             case .forbidden: "jenkins.error.forbidden"
             case .notFound: "jenkins.error.notFound"
             case .rateLimited: "jenkins.error.rateLimited"
             case .network: "jenkins.error.network"
-            case .invalidResponse: "jenkins.error.response"
+            case .invalidResponse, .boundedRetrievalUnavailable: "jenkins.error.response"
             case .server: "jenkins.error.server"
             case .credential: "jenkins.error.credential"
             }

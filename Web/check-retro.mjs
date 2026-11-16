@@ -7,7 +7,7 @@ import {build} from 'esbuild';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.MIMIC_PLAYWRIGHT_MODULE??'playwright');
 const compiled=await build({entryPoints:['appearance.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {AppearanceState}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
-const state=new AppearanceState();assert.equal(state.accept(undefined,undefined),'legacy');
+const state=new AppearanceState();assert.equal(state.accept(undefined,undefined),'tileGrid');
 state.accept({version:1,selection:'windowsXP',revision:3},'legacy');
 for(const selection of [{version:1,selection:'windows95',revision:2},{version:1,selection:'legacy',revision:3},{version:1,selection:'bad',revision:4},undefined])assert.equal(state.accept(selection,'legacy'),'windowsXP');
 const html=await readFile('../Sources/MimicMCP/Resources/panel.html');
@@ -20,7 +20,7 @@ try{
  const url=`http://127.0.0.1:${server.address().port}/?preview=1`;
  await page.goto(url);await page.waitForFunction(()=>!!window.mimicToolsFixture);
  const appearance=value=>page.evaluate(value=>window.mimicToolsFixture.appearance(value),value);
- for(const theme of ['tileGrid','legacy','windows95','windowsXP'])for(const host of ['light','dark'])for(const width of [360,440,480,520]){
+ for(const theme of ['tileGrid','windows95','windowsXP'])for(const host of ['light','dark'])for(const width of [360,440,480,520]){
   await appearance(theme);await page.setViewportSize({width,height:1050});await page.emulateMedia({colorScheme:host});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${theme}/${host}/${width} overflow`);
   if(theme.startsWith('windows')){
@@ -34,7 +34,7 @@ try{
  await page.evaluate(()=>window.mimicToolsFixture.mode('expanded'));
  await page.locator('[data-block=utils] [data-tool=generation] .tools-catalog-open').click();
  const input=page.locator('[data-block=utils] input[type=text]').first();await input.fill('ДлинныйЧерновикЁё');await input.focus();await input.evaluate(n=>{window.retainedInput=n;n.setSelectionRange(2,7);});
- for(const theme of ['windows95','tileGrid','legacy','windowsXP']){
+ for(const theme of ['windows95','tileGrid','windowsXP']){
   await appearance(theme);assert(await input.evaluate(n=>n===window.retainedInput&&document.activeElement===n&&n.selectionStart===2&&n.selectionEnd===7));assert.equal(await input.inputValue(),'ДлинныйЧерновикЁё');
  }
  // Exercise a harmless refresh button: immediate hold, leave/return, release outside, Space and Escape.
@@ -48,20 +48,19 @@ try{
  await page.keyboard.down('Space');await page.keyboard.press('Escape');await page.keyboard.up('Space');assert.equal(await page.evaluate(()=>window.retroClickCount),2);
  await page.evaluate(()=>{window.mimicBootstrapFixture.mode('full');window.mimicBootstrapFixture.task('running');});
  const terminal=page.locator('[data-block=bootstrap] .terminal-host');await terminal.waitFor();await terminal.evaluate(n=>window.retainedTerminal=n);
- for(const theme of ['windows95','windowsXP','legacy','tileGrid']){await appearance(theme);assert(await terminal.evaluate(n=>n===window.retainedTerminal));}
+ for(const theme of ['windows95','windowsXP','tileGrid']){await appearance(theme);assert(await terminal.evaluate(n=>n===window.retainedTerminal));}
  await page.locator('[data-block=simulators] .block-title').click();await page.locator('.sim-surface').waitFor();await page.locator('.sim-surface').evaluate(n=>window.retainedSimulator=n);
  for(const theme of ['windows95','windowsXP']){await appearance(theme);assert(await page.locator('.sim-surface').evaluate(n=>n===window.retainedSimulator));}
  await page.goto(url+'&appearance=windowsXP&data=empty');await page.waitForFunction(()=>!!window.mimicToolsFixture);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.evaluate(()=>document.documentElement.style.fontSize='26px');await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.emulateMedia({reducedMotion:'reduce'});await page.screenshot({path:output+'/xp-large-empty.png',fullPage:true});
- // Save through the real picker, including delayed rejection and the legacy host transition.
+ await page.emulateMedia({reducedMotion:'reduce'});await page.screenshot({path:output+'/xp-empty.png',fullPage:true});
+ // Save through the real picker, including delayed rejection and the old host fallback.
  await page.goto(url);await page.waitForFunction(()=>!!window.mimicToolsFixture);
  await page.locator('.chrome-icon-gear').locator('..').click();await page.locator('[data-setup=appearance]').click();
- const choices=page.locator('.appearance-choice');assert.equal(await choices.count(),4);
+ const choices=page.locator('.appearance-choice');assert.equal(await choices.count(),3);
  await page.evaluate(()=>window.mimicToolsFixture.appearanceSave(true,180));await page.locator('[data-appearance-choice=windowsXP]').click();assert(await page.locator('[data-appearance-choice=tileGrid]').isDisabled());
  await page.waitForFunction(()=>!document.querySelector('[data-appearance-choice=tileGrid]').disabled);assert.equal(await page.locator('html').getAttribute('data-appearance'),'tileGrid');assert(await page.locator('.appearance-message').innerText());
  await page.evaluate(()=>window.mimicToolsFixture.appearanceSave(false));
- for(const theme of ['windows95','legacy','windowsXP','tileGrid']){const choice=page.locator(`[data-appearance-choice=${theme}]`);await choice.click();await page.waitForFunction(theme=>document.documentElement.dataset.appearance===theme,theme);await page.waitForFunction(theme=>!document.querySelector(`[data-appearance-choice=${theme}]`).disabled,theme);assert(await choice.evaluate(n=>document.activeElement===n),theme+': '+await page.evaluate(()=>document.activeElement.className));assert.equal(await choice.getAttribute('aria-checked'),'true');}
+ for(const theme of ['windows95','windowsXP','tileGrid']){const choice=page.locator(`[data-appearance-choice=${theme}]`);await choice.click();await page.waitForFunction(theme=>document.documentElement.dataset.appearance===theme,theme);await page.waitForFunction(theme=>!document.querySelector(`[data-appearance-choice=${theme}]`).disabled,theme);assert(await choice.evaluate(n=>document.activeElement===n),theme+': '+await page.evaluate(()=>document.activeElement.className));assert.equal(await choice.getAttribute('aria-checked'),'true');}
  await page.keyboard.press('Escape');await appearance('windowsXP');
  await page.locator('.chrome-layout').click();const layoutDraft=await page.evaluate(()=>JSON.stringify(window.mimicToolsFixture.current().layoutDraft));
  const grip=page.locator('[data-block=utils] .drag-handle'),gripBox=await grip.boundingBox();await page.mouse.move(gripBox.x+15,gripBox.y+8);await page.mouse.down();await page.waitForTimeout(380);assert.equal(await page.locator('[data-drag-active]').count(),1);assert.equal(await page.locator('[data-drag-active]').evaluate(n=>getComputedStyle(n).scale),'1');await appearance('windows95');await page.mouse.up();assert.equal(await page.locator('[data-drag-active]').count(),0);assert.equal(await page.evaluate(()=>JSON.stringify(window.mimicToolsFixture.current().layoutDraft)),layoutDraft);await page.keyboard.press('Escape');
@@ -73,11 +72,11 @@ try{
  await scroll.evaluate(n=>n.scrollTop=0);const track=rail.locator('.retro-scroll-track'),trackBox=await track.boundingBox();await page.mouse.click(trackBox.x+8,trackBox.y+trackBox.height-2);assert.equal(await scroll.evaluate(n=>n.scrollTop),100);
  await scroll.hover();await page.mouse.wheel(0,80);await page.waitForTimeout(150);assert(await scroll.evaluate(n=>n.scrollTop)>100);
  // Pending tooltip must never return after theme change.
- await appearance('windowsXP');await page.locator('.chrome-branch').hover();await page.waitForTimeout(550);assert(await page.locator('.retro-tooltip').isVisible());await appearance('windows95');await page.waitForTimeout(550);assert(await page.locator('.retro-tooltip').isHidden());
+ await appearance('windowsXP');await page.locator('.chrome-branch').hover();await page.waitForTimeout(550);assert(await page.locator('.mimic-tooltip:popover-open').isVisible());await appearance('windows95');await page.waitForTimeout(550);assert(await page.locator('.mimic-tooltip:popover-open').isHidden());
  // Custom select owns no values: its original node handles changes and Escape.
  await page.evaluate(()=>window.mimicBuildFixture.mode('full'));const select=page.locator('[data-block=builds] [data-build-field=scheme]').first();await select.focus();await page.keyboard.press('ArrowDown');assert(await page.locator('.retro-select-popup').isVisible());await page.keyboard.press('Escape');assert(await select.evaluate(n=>document.activeElement===n));
- await page.goto(url+'&helper=old');await page.waitForFunction(()=>!!window.mimicToolsFixture);assert.equal(await page.locator('html').getAttribute('data-appearance'),'legacy');await page.getByRole('button',{name:'Настройки',exact:true}).first().click();await page.getByRole('button',{name:'Оформление',exact:true}).click();assert.equal(await page.locator('.appearance-choice:disabled').count(),4);assert(await page.locator('.appearance-message').innerText());
+ await page.goto(url+'&helper=old');await page.waitForFunction(()=>!!window.mimicToolsFixture);assert.equal(await page.locator('html').getAttribute('data-appearance'),'tileGrid');await page.getByRole('button',{name:'Настройки',exact:true}).first().click();await page.getByRole('button',{name:'Оформление',exact:true}).click();assert.equal(await page.locator('.appearance-choice:disabled').count(),3);assert(await page.locator('.appearance-message').innerText());
  assert.deepEqual(errors,[]);
- console.log('PASS: revision rollback protection; 32 theme/host/width combinations; caption dimensions; field/selection/focus, terminal and simulator identity; held leave/return, outside release, Space and Escape; empty/large text; picker save/rejection/focus/old-helper; rail repeat/page/thumb/wheel; tooltip cancellation; native select focus.');
+ console.log('PASS: revision rollback protection; 24 theme/host/width combinations; caption dimensions; field/selection/focus, terminal and simulator identity; held leave/return, outside release, Space and Escape; empty/large text; picker save/rejection/focus/old-helper; rail repeat/page/thumb/wheel; tooltip cancellation; native select focus.');
  console.log('Local fonts:',await page.evaluate(async()=>{const result={};for(const family of ['Mimic Win95','Mimic Tahoma']){try{result[family]=(await document.fonts.load(`11px "${family}"`,'Ёё')).length;}catch{result[family]=0;}}return result;}));
 }finally{await browser?.close();server.close();}

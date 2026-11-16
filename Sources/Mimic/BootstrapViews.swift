@@ -30,7 +30,7 @@ struct BootstrapCard: View {
         return self.model.bootstrapRecord
     }
     private var live: Bool { self.record.map { [.queued, .running].contains($0.status) } ?? false }
-    private var collapsedHeight: CGFloat { MimicMetrics.collapsedCardHeight * (self.theme.tiled ? max(1, self.textScale) : 1) - 24 - (theme.retro ? NativeRetro.titleHeight(theme.appearance) * textScale + 6 : 0) }
+    private var collapsedHeight: CGFloat { MimicMetrics.collapsedCardHeight * (max(1, self.textScale)) - 24 - (theme.retro ? NativeRetro.titleHeight(theme.appearance) * textScale + 6 : 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -41,6 +41,7 @@ struct BootstrapCard: View {
                     .accessibilityHidden(self.mode == .mini)
             }
             if self.mode == .expanded, self.model.mintRecoveryRecord == nil {
+                if !self.live { self.launchNotice }
                 if let record {
                     BootstrapDetailsFooter(model: self.model, record: record) {
                         ViewThatFits(in: .horizontal) {
@@ -49,10 +50,6 @@ struct BootstrapCard: View {
                         }
                     }
                 } else { self.launchers }
-                MimicDisclosure(text("bootstrap.preparation.title")) {
-                    Text(text("bootstrap.preparation.description")).mimicFont(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }.mimicFont(.caption).foregroundStyle(.secondary)
                 if self.analysisVisible, let record, self.model.analysis.sessions[record.id] != nil {
                     HStack { Text(text("ai.analysis")).mimicFont(.body, weight: .semibold); Spacer(); Button(text("close")) { self.analysisVisible = false } }
                     AnalysisView(model: self.model, id: record.id)
@@ -76,7 +73,7 @@ struct BootstrapCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if self.mode == .expanded, record.status == .running {
                         Label(text("status.running"), systemImage: ActionPresentation.statusSymbol(record.status))
-                            .mimicFont(.caption).foregroundStyle(ActionPresentation.statusColor(record.status))
+                            .mimicFont(.caption).mimicForeground(ActionPresentation.statusRole(record.status))
                     } else {
                         BootstrapStateText(model: self.model, record: record, compact: self.mode != .expanded)
                             .lineLimit(self.live ? 2 : 1)
@@ -95,37 +92,39 @@ struct BootstrapCard: View {
                 }
             }
             if !self.live, self.mode != .expanded, self.model.mintRecoveryRecord == nil {
-                // Preserve the terminal's insets when Full leaves a narrow controls column.
-                Label(text(self.mode == .full && self.controlsWidth < 160 ? "bootstrap.xcode.launch.narrow" : "bootstrap.xcode.launch.notice"), systemImage: "exclamationmark.circle")
-                    .mimicFont(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).mimicHelp(text("bootstrap.xcode.notice"))
-                    .accessibilityElement(children: .ignore).accessibilityLabel(text("bootstrap.xcode.launch.notice"))
-                    .accessibilityIdentifier("bootstrap.notice")
+                self.launchNotice.mimicHelp(text("bootstrap.xcode.notice"))
             }
             if self.mode == .expanded, let record, self.model.mintRecoveryRecord == nil {
                 if record.status == .running { BootstrapExecutionProgress(model: self.model, record: record, showClock: false) }
                 else if record.status == .queued { BootstrapPreparationView(model: self.model, record: record, showCancel: false, showState: false, showRetryActions: false) }
                 if let error = record.error {
-                    Text(DiagnosticText.clean(error)).mimicFont(.caption).foregroundStyle(.orange).lineLimit(2).mimicHelp(error).textSelection(.enabled)
+                    Text(DiagnosticText.clean(error)).mimicFont(.caption).mimicForeground(.warning).lineLimit(2).mimicHelp(error).textSelection(.enabled)
                 }
             }
         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { self.controlsWidth = $0 }
     }
 
+    private var launchNotice: some View {
+        Label(text(self.mode == .full && self.controlsWidth < 160 ? "bootstrap.xcode.launch.narrow" : "bootstrap.xcode.launch.notice"), systemImage: "exclamationmark.circle")
+            .mimicFont(.caption).mimicForeground(.muted).fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore).accessibilityLabel(text("bootstrap.xcode.launch.notice"))
+            .accessibilityIdentifier("bootstrap.notice")
+    }
+
     private var launchers: some View {
-        (self.theme.tiled && !self.theme.retro && self.textScale <= 1.2 && self.controlsWidth >= 160 ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))) {
+        (!self.theme.retro && self.textScale <= 1.2 && self.controlsWidth >= 160 ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 6))) {
             ForEach(BootstrapPlatform.allCases, id: \.self) { platform in
                 Button { self.model.requestQuickBootstrap(platform: platform) } label: {
                     Label(text("bootstrap.platform.short." + platform.rawValue), systemImage: platform == .ios ? "iphone" : "tv")
                         .frame(maxWidth: .infinity)
                 }.buttonStyle(BootstrapControlStyle(primary: true, fillsWidth: true))
                     .disabled(!self.model.canRequestQuickBootstrap || self.model.checking)
-                    .mimicActionHelp(text("quick.bootstrap." + platform.rawValue))
+                    .mimicActionHelp(text("quick.bootstrap." + platform.rawValue), describing: true)
                     .accessibilityIdentifier("bootstrap.launch." + platform.rawValue)
                     .background(PanelControlRegion())
             }
-        }.frame(maxWidth: self.theme.tiled ? .infinity : 104, alignment: .leading)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func liveControls(_ record: TaskRecord) -> some View {
@@ -168,13 +167,16 @@ struct BootstrapCard: View {
             if let record {
                 BootstrapTaskTerminal(model: self.model, record: record, visible: self.mode != .mini,
                                       fontSize: self.mode == .expanded ? 12 : 10,
+                                      balancesHorizontalMargins: self.mode == .full,
+                                      contentInset: self.mode == .expanded ? 16 : 0,
+                                      showsExampleWhenUnavailable: true,
                                       session: self.model.bootstrapTerminal(for: record)).id(record.id)
             } else {
                 BootstrapTerminalPlaceholder(state: .idle, platform: self.model.bootstrapOptions.platform)
                     .modifier(BootstrapTerminalSelection(visible: self.mode != .mini))
             }
         }.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-            .background(self.theme.tiled ? self.theme.color("terminal") : Color(nsColor: BootstrapTerminalTheme.background))
+            .background(self.theme.color(.terminal))
             .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10)).accessibilityIdentifier("bootstrap.terminal")
     }
 }
@@ -220,7 +222,7 @@ struct BootstrapQuitNotice: View {
             Button { self.source = .current; self.showingDetails.toggle() } label: {
                 Label(text(self.compact ? "bootstrap.xcode.compact" : "bootstrap.xcode.short"), systemImage: "info.circle")
                     .mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.buttonStyle(.plain).mimicActionHelp(text("bootstrap.xcode.notice")).accessibilityLabel(text("bootstrap.xcode.details"))
+            }.buttonStyle(.plain).mimicActionHelp(text("bootstrap.xcode.notice"), describing: true).accessibilityLabel(text("bootstrap.xcode.details"))
                 .accessibilityValue(disclosureValue(self.showingDetails))
             MimicCollapse(expanded: self.showingDetails, source: self.source) {
                 Text(text("bootstrap.xcode.notice")).mimicFont(.caption).foregroundStyle(.secondary)
@@ -270,16 +272,21 @@ struct BootstrapExecutionProgress: View {
     var compact = false
     var showState = true
     var showClock = true
+    var showCount = false
     private var progress: BootstrapProgress { self.model.bootstrapProgressID == self.record.id ? self.model.bootstrapProgress : BootstrapProgress(options: self.record.options) }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if self.showState { HStack {
                 Text(self.progress.currentStep.map { text("bootstrap.step." + $0.rawValue) } ?? text("bootstrap.process.starting")).mimicFont(.body, weight: .medium).mimicStatus(self.progress.currentStep)
                 Spacer()
-                if self.showClock { MimicActivityClock(running: record.status == .running && record.startedAt != nil) { _ in Text(duration(self.record)).font(MimicMetrics.secondary.monospacedDigit()).foregroundStyle(.secondary) }.mimicImmediate() }
+                if self.showClock { MimicActivityClock(running: record.status == .running && record.startedAt != nil) { _ in Text(duration(self.record)).mimicFont(.caption).monospacedDigit().foregroundStyle(.secondary) }.mimicImmediate() }
             }
             }
-            BootstrapFillBar(value: self.progress.fraction)
+            BootstrapFillBar(value: self.showCount && self.progress.resolvedStepCount == 0 ? nil : self.progress.fraction)
+            if self.showCount, self.progress.resolvedStepCount > 0 {
+                Text(String(format: text("bootstrap.progress.steps"), self.progress.resolvedStepCount, self.progress.steps.count))
+                    .mimicFont(.caption).mimicForeground(.muted)
+            }
             if !self.compact { HStack(alignment: .top, spacing: MimicMetrics.medium) {
                 ForEach(self.progress.stages, id: \.self) { stage in
                     Label(text("stage.short." + stage.rawValue), systemImage: self.progress.completed.contains(stage) ? "checkmark.circle.fill" : self.progress.stage == stage ? "circle.dotted" : "circle")

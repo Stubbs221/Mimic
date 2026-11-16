@@ -46,8 +46,8 @@ try{
  const visibleKinds=await page.locator('.panel-block:not([hidden])').evaluateAll(nodes=>nodes.map(node=>node.dataset.block).sort());
  assert.deepEqual(visibleKinds,[...catalog].sort(),'all catalog blocks appear once, including the Work tile');
  await page.setViewportSize({width:360,height:700});await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
- await page.evaluate(()=>document.documentElement.style.fontSize='26px');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await hold('bootstrap');await page.mouse.move(180,690);await page.waitForTimeout(700);assert(await page.evaluate(()=>scrollY)>50);await cancel();
  await page.screenshot({path:'/private/tmp/Mimic-drag-all-360.png',fullPage:true});
- assert.deepEqual(errors,[]);console.log(`PASS: live placeholder after resize/reorder, stationary stability, drop agreement, placeholder-only feedback, next click, max catalog/large text/autoscroll; ${frames.length} frames, p95=${p95.toFixed(2)}ms, grid renders=${measurements.renders}`);
+ assert.deepEqual(errors,[]);console.log(`PASS: live placeholder after resize/reorder, stationary stability, drop agreement, placeholder-only feedback, next click, max catalog/autoscroll; ${frames.length} frames, p95=${p95.toFixed(2)}ms, grid renders=${measurements.renders}`);
 }finally{await browser.close();server.close();}

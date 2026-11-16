@@ -157,23 +157,21 @@ struct MimicFooter: View {
     @Environment(\.mimicPanelAppearance) private var appearance
     private var theme = MimicTheme()
     private var chromeRowHeight: CGFloat { max(32, 24 * textScale) }
-    private var activityRowHeight: CGFloat { appearance.usesTileGrid ? chromeRowHeight : MimicMetrics.footerRow }
+    private var activityRowHeight: CGFloat { chromeRowHeight }
     var hasActivity: Bool { displayedBuild != nil || model.footerActivity != nil }
     var body: some View {
         MimicChrome {
-            VStack(spacing: appearance.usesTileGrid ? 8 : MimicMetrics.small) {
-                if !appearance.usesTileGrid || hasActivity {
+            VStack(spacing: 8) {
+                if hasActivity {
                     self.activityRow.frame(minHeight: activityRowHeight)
-                        .background(appearance.usesTileGrid ? theme.color("accentSoft") : .clear, in: RoundedRectangle(cornerRadius: 10))
+                        .background(theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
                 }
-                if appearance.usesTileGrid {
-                    if appearance.isRetro { theme.color("line").frame(height: 1).accessibilityHidden(true) }
+                if appearance.isRetro { theme.color(.line).frame(height: 1).accessibilityHidden(true) }
                     tiledBottomRow
-                }
-                else if model.frameDiagnostics.enabled { diagnosticsRow }
-                else { standardRow }
-            }.padding(.horizontal, MimicMetrics.documentInset).padding(.vertical, MimicMetrics.medium)
-        }.frame(height: appearance.usesTileGrid ? nil : MimicMetrics.footerHeight).accessibilityIdentifier("mimic.footer")
+            }.padding(.horizontal, MimicMetrics.documentInset)
+                .padding(.top, appearance == .tileGrid && model.panelPage == .home ? 0 : MimicMetrics.medium)
+                .padding(.bottom, MimicMetrics.medium)
+        }.frame(height: nil).accessibilityIdentifier("mimic.footer")
     }
 
     /// History remains reachable while the independent activity row presents a running or queued operation.
@@ -184,7 +182,7 @@ struct MimicFooter: View {
                 Text(text("footer.history")).mimicFont(.body).fixedSize()
             }
         }.buttonStyle(MimicChromeButtonStyle())
-            .mimicActionHelp(text("footer.history") + " · ⌘1").accessibilityLabel(text("footer.history"))
+            .mimicActionHelp(text("footer.history") + " · ⌘1", describing: true).accessibilityLabel(text("footer.history"))
             .accessibilityValue(disclosureValue(model.panelPage == .home && model.expandedSection == .tasks))
             .accessibilityIdentifier("tasks.toggle")
     }
@@ -231,7 +229,7 @@ struct MimicFooter: View {
 
     private var diagnosticsRow: some View {
         GeometryReader { geometry in
-            let scale = appearance.usesTileGrid ? textScale : 1
+            let scale = textScale
             let layout = FooterPerformanceLayout.resolve(width: geometry.size.width, scale: scale)
             HStack(spacing: MimicMetrics.medium) {
                 FooterCIButton(state: model.ci, settings: model.ciSettings, expanded: model.panelPage == .home && model.expandedSection == .ci, action: model.toggleFooterCI)
@@ -281,7 +279,7 @@ struct MimicFooter: View {
                     Image(systemName: activity.symbol).mimicStatus(activity.phase).foregroundStyle(activity.phase == .blocked ? Color.orange : .secondary).accessibilityHidden(true)
                     Text(activity.title).mimicFont(.body, weight: .medium).lineLimit(1).truncationMode(.middle).mimicStatus(activity.record.id)
                     if activity.otherCheckout {
-                        Image(systemName: "folder.badge.questionmark").foregroundStyle(.orange).mimicHelp(text("footer.task.other.checkout"))
+                        Image(systemName: "folder.badge.questionmark").mimicForeground(.warning).mimicHelp(text("footer.task.other.checkout"))
                             .accessibilityLabel(text("footer.task.other.checkout"))
                     }
                     Spacer(minLength: MimicMetrics.small)
@@ -299,9 +297,9 @@ struct MimicFooter: View {
                     Text("⌘1").mimicFont(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
                 }
             }.mimicStatus(self.model.footerActivity.map { $0.record.id.uuidString + $0.phase.rawValue } ?? "idle").padding(.horizontal, MimicMetrics.medium).frame(maxWidth: .infinity).frame(minHeight: activityRowHeight).contentShape(Rectangle())
-        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).mimicHelp(self.model.footerActivity?.help ?? text("tasks"))
+        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).mimicActionHelp(self.model.footerActivity?.help ?? text("tasks"), describing: true)
             .accessibilityLabel(self.model.footerActivity.map { $0.help } ?? text("tasks"))
-            .accessibilityValue(disclosureValue(self.model.panelPage == .home && self.model.expandedSection == .tasks)).accessibilityIdentifier(appearance.usesTileGrid ? "footer.activity" : "tasks.toggle")
+            .accessibilityValue(disclosureValue(self.model.panelPage == .home && self.model.expandedSection == .tasks)).accessibilityIdentifier("footer.activity")
     }
 }
 
@@ -327,16 +325,16 @@ struct FooterCIButton: View {
             HStack(spacing: MimicMetrics.small) {
                 if showsSymbol { Image(systemName: status.symbol).mimicStatus(status.symbol).foregroundStyle(status.color).accessibilityHidden(true) }
                 if !compact {
-                    Text(status.title).lineLimit(1).mimicStatus(status.title).mimicFont(appearance.usesTileGrid ? .body : .caption)
+                    Text(status.title).lineLimit(1).mimicStatus(status.title).mimicFont(.body)
                         .foregroundStyle(status.error != nil || status.otherCommit ? status.color : .secondary)
                 }
                 if status.otherCommit {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).mimicHelp(text("footer.ci.other.commit"))
+                    Image(systemName: "exclamationmark.triangle").mimicForeground(.warning).mimicHelp(text("footer.ci.other.commit"))
                         .accessibilityLabel(text("footer.ci.other.commit"))
                 }
                 if status.loading, status.pipeline != nil { ProgressView().controlSize(.mini) }
-            }.padding(.horizontal, MimicMetrics.medium).frame(minHeight: appearance.usesTileGrid ? max(32, 24 * textScale) : MimicMetrics.footerRow).contentShape(Rectangle())
-        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).mimicHelp(status.help).accessibilityLabel(status.help)
+            }.padding(.horizontal, MimicMetrics.medium).frame(minHeight: max(32, 24 * textScale)).contentShape(Rectangle())
+        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).accessibilityLabel(status.help)
             .accessibilityValue(disclosureValue(self.expanded)).accessibilityIdentifier("ci.expand")
     }
 }

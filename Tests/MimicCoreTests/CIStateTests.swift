@@ -228,6 +228,7 @@ struct CIStateTests {
         let credentials = MemoryCredentials(), store = MemoryConfiguration()
         let settings = CISettingsModel(credentials: credentials, store: store, client: MonitorFixture())
         settings.selectCheckout("/fixture"); settings.enteredToken = "fixture-token"
+        settings.address = self.connection.baseURL.absoluteString; settings.projectPath = self.connection.projectPath
         settings.save(); #expect(store.value.connections.isEmpty)
         settings.check(); try await waitFor { settings.verified }
         settings.save()

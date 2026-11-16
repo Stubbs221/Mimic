@@ -6,18 +6,36 @@ import MimicCore
 
 /// One native account/cache owner; observer identity determines selection and report ownership.
 @MainActor final class WorkCoordinator: ObservableObject {
+    typealias ClientLoader = @Sendable (AtlassianPreset, AtlassianKeychain) -> (any AtlassianReading)?
+
+    private struct ClientLoad {
+        let id: UUID
+        let preset: AtlassianPreset
+        let task: Task<Void, Never>
+    }
+
     let contexts: WorkContextStore
     @Published private(set) var connecting = false
     @Published var message = ""
     private let defaults: UserDefaults
     private var clients: [String: any AtlassianReading] = [:]
     private var clientPresets: [String: AtlassianPreset] = [:]
+    private var clientLoads: [String: ClientLoad] = [:]
+    private let loadClient: ClientLoader
     private var keychains: [String: AtlassianKeychain] = [:]
     private var configuration: [String: String]
     private var subscription: AnyCancellable?
     private var login: AtlassianWebLogin?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, loadClient: @escaping ClientLoader = { preset, keychain in
+        if preset.deployment == .cloud {
+            guard keychain.storedOAuthToken() != nil else { return nil }
+            return AtlassianCloud(preset: preset, keychain: keychain)
+        }
+        guard let headers = try? keychain.restHeaders(preset) else { return nil }
+        return AtlassianREST(preset: preset, headers: headers)
+    }) {
+        self.loadClient = loadClient
         self.defaults = defaults; contexts = WorkContextStore(defaults: defaults); configuration = defaults.dictionary(forKey: "workConnections") as? [String: String] ?? [:]
         subscription = contexts.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
@@ -34,25 +52,58 @@ import MimicCore
         if let keychain = keychains[namespace] { return keychain }
         let keychain = AtlassianKeychain(namespace: namespace); keychains[namespace] = keychain; return keychain
     }
+    /// Polling binds presentation and reuses established clients without accessing Keychain.
     func bind(owner: String, project: ProjectContext?, profile: ProfileSnapshot?) {
         let preset = preset(project: project, profile: profile)
         var client: (any AtlassianReading)?
         if let preset, let profile {
-            let namespace = preset.credentialNamespace(profileID: profile.id), keychain = keychain(preset, profile: profile)
-            if clientPresets[namespace] != preset { clients[namespace] = nil }
-            clientPresets[namespace] = preset
-            client = clients[namespace]
-            if client == nil {
-                if preset.deployment == .cloud {
-                    if keychain.load() != nil { client = AtlassianCloud(preset: preset, keychain: keychain) }
-                } else if let headers = try? keychain.restHeaders(preset) { client = AtlassianREST(preset: preset, headers: headers) }
-                if let client { clients[namespace] = client }
-            }
+            let namespace = preset.credentialNamespace(profileID: profile.id)
+            if clientPresets[namespace] == preset { client = clients[namespace] }
         }
         contexts.bind(owner: owner, project: project, profileID: profile?.id, preset: preset, client: client)
     }
+
+    /// Waits for credentials only on an actual work read. Rebinding and sign-out
+    /// invalidate pending results before they can restore a client.
+    func prepareRead(owner: String, project: ProjectContext?, profile: ProfileSnapshot?) async -> Bool {
+        bind(owner: owner, project: project, profile: profile)
+        guard let profile, let preset = preset(project: project, profile: profile),
+              let identity = contexts.currentIdentity(owner), (try? contexts.client(owner)) == nil else {
+            return !Task.isCancelled
+        }
+        let namespace = preset.credentialNamespace(profileID: profile.id)
+        await pendingClient(preset: preset, profile: profile, namespace: namespace).value
+        guard !Task.isCancelled, contexts.currentIdentity(owner) == identity,
+              self.preset(project: project, profile: profile) == preset else { return false }
+        bind(owner: owner, project: project, profile: profile)
+        return true
+    }
+
+    private func pendingClient(preset: AtlassianPreset, profile: ProfileSnapshot, namespace: String) -> Task<Void, Never> {
+        if let pending = clientLoads[namespace], pending.preset == preset { return pending.task }
+        invalidateClientLoad(namespace)
+        let id = UUID(), loader = loadClient, credentials = keychain(preset, profile: profile)
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let client = await Task.detached(priority: .utility) { loader(preset, credentials) }.value
+            guard let self, self.clientLoads[namespace]?.id == id else { return }
+            self.clientLoads[namespace] = nil
+            if let client {
+                self.clients[namespace] = client
+                self.clientPresets[namespace] = preset
+            }
+        }
+        clientLoads[namespace] = .init(id: id, preset: preset, task: task)
+        return task
+    }
+
+    private func invalidateClientLoad(_ namespace: String) {
+        clientLoads.removeValue(forKey: namespace)?.task.cancel()
+    }
+
     func refresh(owner: String, project: ProjectContext?, profile: ProfileSnapshot?, force: Bool = false) async {
-        bind(owner: owner, project: project, profile: profile); await contexts.refresh(owner, force: force)
+        guard await prepareRead(owner: owner, project: project, profile: profile) else { return }
+        await contexts.refresh(owner, force: force)
     }
     func connect(project: ProjectContext?, profile: ProfileSnapshot?, appearance: PanelAppearanceStore? = nil) async {
         guard !connecting, let profile, let preset = preset(project: project, profile: profile) else { message = text("work.unconfigured"); return }
@@ -82,6 +133,7 @@ import MimicCore
                 for field in fields.values { field.stringValue = "" }
                 clients[namespace] = rest
             }
+            invalidateClientLoad(namespace)
             clientPresets[namespace] = preset
             contexts.invalidateConnection(namespace)
             message = text("work.connected")
@@ -89,9 +141,11 @@ import MimicCore
     }
     func disconnect(project: ProjectContext?, profile: ProfileSnapshot?) {
         guard let profile, let preset = preset(project: project, profile: profile) else { return }
+        let namespace = preset.credentialNamespace(profileID: profile.id)
+        invalidateClientLoad(namespace)
         let keychain = keychain(preset, profile: profile); keychain.clear(); keychain.remove("restSessions"); keychain.remove("jira"); keychain.remove("confluence")
-        clients[preset.credentialNamespace(profileID: profile.id)] = nil; message = text("work.disconnected")
-        contexts.invalidateConnection(preset.credentialNamespace(profileID: profile.id))
+        clients[namespace] = nil; clientPresets[namespace] = nil; message = text("work.disconnected")
+        contexts.invalidateConnection(namespace)
     }
 }
 

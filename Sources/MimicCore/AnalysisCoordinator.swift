@@ -51,7 +51,7 @@ public struct AnalysisSession: Sendable {
 public enum AICLIInspector {
     public static func check(provider: AIProvider, settings: AISettings, runner: any AIProcessRunning, isCancelled: () -> Bool = { false }) async throws -> AICapability {
         guard let executable = AIProviderAdapters.resolve(provider: provider, configuredPath: settings.path(for: provider)) else { throw AIError.missingCLI }
-        let adapter = AIProviderAdapters.make(provider)
+        guard let adapter = AIProviderAdapters.make(provider) else { throw AIError.unsupportedCLI }
         var outputs: [String] = []
         for arguments in adapter.probes {
             guard !isCancelled() else { throw AIError.cancelled }
@@ -131,6 +131,19 @@ public final class AnalysisCoordinator: ObservableObject {
         value.state = .preparing; value.requestID = requestID; value.startedAt = Date(); value.finishedAt = nil; value.error = nil; value.result = ""
         self.sessions[id] = value; self.activeTaskID = id; self.cancelRequested = false; self.stopError = nil
         let prompt = value.prompt, provider = value.provider
+        if provider == .glm {
+            self.sessions[id]?.state = .running
+            self.onInferenceStarted?(provider, Date())
+            self.operation = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let result = try await OpenCodeAI().analyze(prompt: prompt, model: settings.model(for: provider))
+                    if self.cancelRequested { throw AIError.cancelled }
+                    self.finish(id: id, requestID: requestID, result: .success(result))
+                } catch { self.finish(id: id, requestID: requestID, result: .failure(self.stopError ?? (error as? AIError) ?? .processFailed)) }
+            }
+            return
+        }
         let probe = self.makeProbeRunner(); self.runner = probe
         self.deadline = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -145,7 +158,7 @@ public final class AnalysisCoordinator: ObservableObject {
                 guard self.sessions[id]?.requestID == requestID else { return }
                 self.sessions[id]?.state = .running
                 let runner = self.makeRunner(); self.runner = runner
-                let adapter = AIProviderAdapters.make(provider)
+                guard let adapter = AIProviderAdapters.make(provider) else { throw AIError.unsupportedCLI }
                 let output = try await AICLIInspector.invoke(runner: runner, executable: capability.executable, arguments: adapter.arguments(model: settings.model(for: provider)), input: Data(prompt.utf8), onStarted: { self.onInferenceStarted?(provider, Date()) })
                 guard !self.cancelRequested else { throw AIError.cancelled }
                 guard output.exitCode == 0 else { throw AIError.classify(String(decoding: output.stderr + output.stdout, as: UTF8.self)) }
@@ -158,6 +171,7 @@ public final class AnalysisCoordinator: ObservableObject {
         guard self.isActive else { return }
         if self.stopError == nil { self.stopError = .cancelled }
         self.cancelRequested = true; self.runner?.cancel()
+        if let id = self.activeTaskID, self.sessions[id]?.provider == .glm { self.operation?.cancel() }
     }
 
     public func retain(ids: Set<UUID>) {

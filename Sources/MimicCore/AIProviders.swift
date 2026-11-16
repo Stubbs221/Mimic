@@ -5,7 +5,13 @@
 //  Created by Василий Маслов on 02.10.2026.
 import Foundation
 
-public enum AIProvider: String, Codable, CaseIterable, Sendable { case codex, claude }
+public enum AIProvider: String, Codable, CaseIterable, Sendable {
+    case codex, claude, glm
+    public static let cliProviders: [Self] = [.codex, .claude]
+    public var displayName: String {
+        switch self { case .codex: "Codex"; case .claude: "Claude Code"; case .glm: "GLM" }
+    }
+}
 
 /// Only user preferences are persisted; credentials and diagnostic contents are not part of settings.
 public struct AISettings: Codable, Equatable, Sendable {
@@ -14,13 +20,18 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var claudePath: String
     public var codexModel: String
     public var claudeModel: String
+    public var openCodeModel: String?
     public init(provider: AIProvider = .codex, codexPath: String = "", claudePath: String = "", codexModel: String = "", claudeModel: String = "") {
         self.provider = provider; self.codexPath = codexPath; self.claudePath = claudePath
         self.codexModel = codexModel; self.claudeModel = claudeModel
     }
 
-    public func path(for provider: AIProvider) -> String { provider == .codex ? self.codexPath : self.claudePath }
-    public func model(for provider: AIProvider) -> String { provider == .codex ? self.codexModel : self.claudeModel }
+    public func path(for provider: AIProvider) -> String {
+        switch provider { case .codex: self.codexPath; case .claude: self.claudePath; case .glm: "" }
+    }
+    public func model(for provider: AIProvider) -> String {
+        switch provider { case .codex: self.codexModel; case .claude: self.claudeModel; case .glm: self.openCodeModel ?? OpenCodeAI.defaultModel }
+    }
 }
 
 /// Safe error categories intentionally exclude raw stderr and provider responses.
@@ -146,8 +157,8 @@ public struct ClaudeAIAdapter: AIProviderAdapter {
 }
 
 public enum AIProviderAdapters {
-    public static func make(_ provider: AIProvider) -> any AIProviderAdapter {
-        switch provider { case .codex: CodexAIAdapter(); case .claude: ClaudeAIAdapter() }
+    public static func make(_ provider: AIProvider) -> (any AIProviderAdapter)? {
+        switch provider { case .codex: CodexAIAdapter(); case .claude: ClaudeAIAdapter(); case .glm: nil }
     }
 
     /// Empty preferences discover installed CLIs on every use, so application updates do not persist stale paths.
@@ -174,6 +185,7 @@ public enum AIProviderAdapters {
                     ["Contents/Resources/codex-cli/bin/codex", "Contents/Resources/codex", "Contents/Resources/codex-cli"].map { directory + "/" + app + "/" + $0 }
                 }
             }
+        case .glm: return nil
         case .claude:
             // Claude Desktop's GUI executable does not implement the Claude Code CLI protocol.
             bundled = []

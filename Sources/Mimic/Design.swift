@@ -61,15 +61,17 @@ enum ActionPresentation {
         }
     }
 
-    static func statusColor(_ status: TaskStatus) -> Color {
+    static func statusRole(_ status: TaskStatus) -> PanelColorRole {
         switch status {
-        case .succeeded: .green
-        case .failed: .red
-        case .running,
-             .queued: .indigo
-        case .cancelled,
-             .interrupted: .secondary
+        case .succeeded: .success
+        case .failed: .error
+        case .running, .queued: .accent
+        case .cancelled, .interrupted: .muted
         }
+    }
+
+    static func statusColor(_ status: TaskStatus) -> Color {
+        Color(nsColor: MimicTheme.adaptive(statusRole(status).rawValue))
     }
 
     static func statusSymbol(_ status: TaskStatus) -> String {
@@ -86,21 +88,21 @@ enum ActionPresentation {
 
 /// Shared geometry keeps the two panel widths and readable content in one visual system.
 enum MimicMetrics {
-    static let small: CGFloat = 4
-    static let medium: CGFloat = 8
-    static let large: CGFloat = PanelDesignTokens.shared.metrics["gap"]!
-    static let documentInset: CGFloat = PanelDesignTokens.shared.metrics["inset"]!
-    static let panelWidth: CGFloat = PanelAppearance.legacy.panelWidth
-    static let cardWidth: CGFloat = 320
+    static let small: CGFloat = PanelDesignTokens.shared.metric(.spaceSmall)
+    static let medium: CGFloat = PanelDesignTokens.shared.metric(.spaceMedium)
+    static let large: CGFloat = PanelDesignTokens.shared.metric(.gap)
+    static let documentInset: CGFloat = PanelDesignTokens.shared.metric(.inset)
+    static let panelWidth: CGFloat = PanelDesignTokens.shared.metric(.compactPanelWidth)
+    static let cardWidth: CGFloat = PanelDesignTokens.shared.metric(.cardWidth)
     /// Width is configurable; every collapsed grid card shares one vertical rhythm.
-    static let collapsedCardHeight: CGFloat = PanelDesignTokens.shared.metrics["collapsedHeight"]!
-    static let cardInsets = EdgeInsets(top: 10, leading: 12, bottom: 12, trailing: 12)
-    static let surfaceRadius: CGFloat = 10
-    static let footerRow: CGFloat = 28
-    static let footerHeight: CGFloat = 76
-    static let body = Font.system(size: 12)
-    static let secondary = Font.system(size: 11)
-    static let heading = Font.system(size: 13, weight: .semibold)
+    static let collapsedCardHeight: CGFloat = PanelDesignTokens.shared.metric(.collapsedHeight)
+    static let cardInsets = EdgeInsets(top: PanelDesignTokens.shared.metric(.cardInsetTop), leading: PanelDesignTokens.shared.metric(.cardInsetLeading), bottom: PanelDesignTokens.shared.metric(.cardInsetBottom), trailing: PanelDesignTokens.shared.metric(.cardInsetTrailing))
+    static let surfaceRadius: CGFloat = PanelDesignTokens.shared.metric(.controlRadius)
+    static let footerRow: CGFloat = PanelDesignTokens.shared.metric(.compactControlHeight)
+    static let footerHeight: CGFloat = PanelDesignTokens.shared.metric(.footerHeight)
+    static let body = Font.system(size: PanelDesignTokens.shared.metric(.body))
+    static let secondary = Font.system(size: PanelDesignTokens.shared.metric(.caption))
+    static let heading = Font.system(size: PanelDesignTokens.shared.metric(.heading), weight: .semibold)
 }
 
 /// Content remains opaque; the same visible boundary is shared by document cards and the pinned card.
@@ -110,11 +112,11 @@ struct MimicCardBackground: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if theme.retro { NativeRetroArtwork(appearance: theme.appearance) }
-            else { RoundedRectangle(cornerRadius: theme.tiled ? theme.cardRadius : MimicMetrics.surfaceRadius)
-                .fill(theme.tiled ? theme.color("surface") : Color(nsColor: .controlBackgroundColor)) }
+            else { RoundedRectangle(cornerRadius: theme.cardRadius)
+                .fill(theme.color(.surface)) }
         }
-            .overlay(RoundedRectangle(cornerRadius: theme.tiled ? theme.cardRadius : MimicMetrics.surfaceRadius)
-                .strokeBorder(.primary.opacity(self.accessibility.increasedContrast ? 0.45 : theme.tiled ? 0 : 0.12), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius)
+                .strokeBorder(.primary.opacity(self.accessibility.increasedContrast ? 0.45 : 0), lineWidth: 1))
     }
 }
 
@@ -155,6 +157,8 @@ struct RowButtonStyle: ButtonStyle {
     private var theme = MimicTheme()
     private let contentInsets: EdgeInsets
     private let showsHoverBackground: Bool
+    private let foreground: Color
+    private let focusBackground: Color?
     private var accessibility = MimicAccessibility()
     private var motion = MimicMotion()
     @Environment(\.isEnabled) private var enabled
@@ -163,18 +167,30 @@ struct RowButtonStyle: ButtonStyle {
     private var hovered = false
 
     /// Pre-sized labels pass empty insets; other labels share padding in every interaction state.
-    init(contentInsets: EdgeInsets = EdgeInsets(top: MimicMetrics.small, leading: MimicMetrics.medium, bottom: MimicMetrics.small, trailing: MimicMetrics.medium), showsHoverBackground: Bool = true) {
+    init(
+        contentInsets: EdgeInsets = EdgeInsets(top: MimicMetrics.small, leading: MimicMetrics.medium, bottom: MimicMetrics.small, trailing: MimicMetrics.medium),
+        showsHoverBackground: Bool = true,
+        foreground: Color = .primary,
+        focusBackground: Color? = nil
+    ) {
         self.contentInsets = contentInsets
         self.showsHoverBackground = showsHoverBackground
+        self.foreground = foreground
+        self.focusBackground = focusBackground
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.padding(self.contentInsets).foregroundStyle(Color.primary)
+        let outline = RoundedRectangle(cornerRadius: MimicTheme.metric(.rowRadius))
+        let hoverOpacity = self.showsHoverBackground && self.enabled && self.hovered
+            ? (self.accessibility.increasedContrast ? 0.12 : 0.06)
+            : 0
+        let background = (self.focused ? self.focusBackground : nil) ?? .primary.opacity(hoverOpacity)
+        return configuration.label.padding(self.contentInsets).foregroundStyle(self.foreground)
             .opacity(!self.enabled ? 0.45 : configuration.isPressed && !theme.retro ? 0.75 : 1)
             .scaleEffect(configuration.isPressed && !theme.retro && !self.accessibility.reduceMotion ? 0.99 : 1)
-            .background(.primary.opacity(self.showsHoverBackground && self.enabled && self.hovered ? self.accessibility.increasedContrast ? 0.12 : 0.06 : 0), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(self.focused ? 0.8 : 0), lineWidth: 2))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .background(background, in: outline)
+            .overlay(outline.strokeBorder(self.foreground.opacity(self.focused ? 0.8 : 0), lineWidth: MimicTheme.metric(.focusWidth)))
+            .contentShape(outline)
             .animation(self.motion.policy(.current).animation(.feedback), value: configuration.isPressed)
             .animation(self.motion.policy(.pointer).animation(.feedback), value: self.hovered)
             .onHover { self.hovered = $0 }
@@ -196,7 +212,7 @@ struct StatusBadge: View {
     let status: TaskStatus
     var body: some View {
         Label(text("status." + self.status.rawValue), systemImage: ActionPresentation.statusSymbol(self.status))
-            .mimicFont(.caption, weight: .medium).foregroundStyle(ActionPresentation.statusColor(self.status)).mimicStatus(self.status)
+            .mimicFont(.caption, weight: .medium).mimicForeground(ActionPresentation.statusRole(self.status)).mimicStatus(self.status)
     }
 }
 
@@ -217,7 +233,7 @@ struct EmptyState: View {
     let message: String
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: self.symbol).font(.system(size: 30)).foregroundStyle(.indigo).padding(16)
+            Image(systemName: self.symbol).font(.system(size: 30)).mimicForeground(.accent).padding(16)
                 .background(.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
             Text(self.title).font(.headline)
             Text(self.message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 340)
@@ -247,21 +263,9 @@ struct MimicButtonStyle: PrimitiveButtonStyle {
         Group {
             if theme.retro {
                 Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: min(height, 28), selected: selected))
-            } else if theme.tiled {
+            } else {
                 Button(role: configuration.role, action: configuration.trigger) { configuration.label }
                     .buttonStyle(TileGridButtonStyle(primary: primary, selected: selected, height: height))
-            } else if self.primary || self.selected {
-                Button(role: configuration.role, action: configuration.trigger) {
-                    configuration.label.mimicFont(.body, weight: .semibold)
-                        .fixedSize(horizontal: true, vertical: true).frame(minHeight: max(20, self.height - 8))
-                }.buttonStyle(.borderedProminent).tint(.indigo)
-            } else {
-                Button(role: configuration.role, action: configuration.trigger) {
-                    configuration.label.mimicFont(.body, weight: .medium)
-                        .fixedSize(horizontal: true, vertical: true)
-                        .padding(.horizontal, self.icon ? 0 : MimicMetrics.medium)
-                        .frame(width: self.icon ? 32 : nil, height: self.icon ? 32 : self.height)
-                }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
             }
         }.buttonBorderShape(self.icon ? .circle : .roundedRectangle(radius: 8))
             .controlSize(.regular)
@@ -277,19 +281,29 @@ struct MimicChrome<Content: View>: View {
     var body: some View {
         Group {
             if theme.retro { self.content.foregroundStyle(.white).frame(minHeight: NativeRetro.titleHeight(theme.appearance)).background(NativeRetroArtwork(appearance: theme.appearance, kind: .title)) }
-            else if theme.tiled { self.content.background(theme.color("paper")) }
-            else if #available(macOS 26.0, *), !self.accessibility.reduceTransparency, !self.accessibility.increasedContrast {
-                self.content.glassEffect(.regular, in: Rectangle())
-            } else {
-                self.content.background(Color(nsColor: .controlBackgroundColor))
-            }
+            else { self.content.background(theme.color(.paper)) }
         }
     }
 }
 
-/// Tile Grid uses the approved permanent B edge; other styles retain system behavior.
+/// Derive the two fades from content crossing the viewport, excluding the resting insets.
+struct MimicHomeScrollEdges: Equatable, Sendable {
+    var top = 0.0
+    var bottom = 0.0
+
+    init() {}
+
+    nonisolated init(document: CGRect, viewportHeight: CGFloat, inset: CGFloat, fadeDistance: CGFloat) {
+        guard viewportHeight > 0, document.height + 2 * inset > viewportHeight else { return }
+        self.top = Double(min(1, max(0, -document.minY / fadeDistance)))
+        self.bottom = Double(min(1, max(0, (document.maxY - viewportHeight) / fadeDistance)))
+    }
+}
+
+/// Tile Grid supplies its own scroll edges. The home document drives both fades.
 struct MimicScrollEdges: ViewModifier {
     var gradient: Bool
+    var scrollEdges: MimicScrollEdgeController?
     private var theme = MimicTheme()
     private var accessibility = MimicAccessibility()
     func body(content: Content) -> some View {
@@ -308,9 +322,9 @@ struct MimicScrollEdges: ViewModifier {
     @ViewBuilder private func edge(_ direction: MimicScrollEdge.Direction) -> some View {
         if gradient {
             if accessibility.reduceTransparency || accessibility.increasedContrast {
-                theme.color("line").frame(height: 1).allowsHitTesting(false).accessibilityHidden(true)
+                theme.color(.line).frame(height: 1).allowsHitTesting(false).accessibilityHidden(true)
             } else {
-                MimicScrollEdge(direction: direction, color: theme.color("paper"))
+                MimicScrollEdge(direction: direction, color: theme.color(.paper), scrollEdges: scrollEdges)
                     .frame(height: MimicScrollEdge.depth).allowsHitTesting(false).accessibilityHidden(true)
             }
         }

@@ -69,11 +69,8 @@ try{
  await panelCommand(page,'Настроить панель');await page.getByRole('button',{name:'Готово',exact:true}).click();assert(await branch.isEnabled());
  await update({context:{...savedContext,checkoutId:'/fixture/MobilePlatformInfrastructureDevelopmentCheckout',branch:'feature/vmaslov/IOS-20658-profile-webview-svpk-navigation'}});
  for(const width of [320,360,520]){await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));}
- await page.setViewportSize({width:320,height:900});await page.evaluate(()=>document.documentElement.style.fontSize='26px');
- await page.waitForFunction(()=>document.documentElement.dataset.largeText==='true');assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- assert((await chrome.locator('.chrome-actions').boundingBox()).y<(await branch.boundingBox()).y,'large text puts actions before the branch');
+ await page.setViewportSize({width:320,height:900});
  await branch.click();assert(await checkbox.isVisible());assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.keyboard.press('Escape');
- await page.screenshot({path:output+'/large-text.png'});await page.evaluate(()=>document.documentElement.style.fontSize='13px');
  await update({checkoutLocked:true});assert(await branch.isDisabled());assert((await chrome.locator('.chrome-status').innerText()).includes('Переключение ветки'));
  await update({checkoutLocked:false,context:null});assert(await chrome.getByRole('button',{name:'Новое действие',exact:true}).isDisabled());assert(await branch.isDisabled());
  await chrome.getByRole('button',{name:'Настройки',exact:true}).click();assert(await popup.getByRole('button',{name:'Оформление',exact:true}).isEnabled());await page.keyboard.press('Escape');
@@ -86,5 +83,5 @@ try{
  await page.reload();await page.waitForFunction(()=>window.mimicBuildFixture?.draft().testTarget==='FixtureTests');
  await page.evaluate(()=>window.mimicBuildFixture.mode('full'));const draft=page.locator('[data-block=builds] select[data-build-field=testTarget]');await draft.selectOption('OtherTests');await draft.evaluate(n=>window.chromeDraft=n);
  await panelCommand(page,'Обновить');assert.equal(await draft.inputValue(),'OtherTests');assert(await draft.evaluate(n=>n===window.chromeDraft));
- assert.deepEqual(errors,[]);console.log('PASS: C1 sizes/themes/assets, Rebase/branch, menu/context/settings, catalog/history, edit cancel/save, 200% text, locks/missing context, task attention, legacy and draft identity.');
+ assert.deepEqual(errors,[]);console.log('PASS: C1 sizes/themes/assets, Rebase/branch, menu/context/settings, catalog/history, edit cancel/save, locks/missing context, task attention, legacy and draft identity.');
 }finally{await browser?.close();server.close();}

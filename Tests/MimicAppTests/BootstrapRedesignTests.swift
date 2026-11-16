@@ -10,7 +10,7 @@ import MimicCore
 
 @Suite(.serialized) @MainActor struct BootstrapRedesignTests {
     /// Click activation gates PTY input, survives metadata updates and clears outside the screen.
-    @Test func terminalRequiresClickAndRetainsSelectionAcrossUpdates() throws {
+    @Test func terminalRequiresClickAndRetainsSelectionAcrossUpdates() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("BootstrapFocus-" + UUID().uuidString)
         let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
         let model = TaskCoordinator(directory: root, defaults: defaults)
@@ -44,6 +44,14 @@ import MimicCore
         let outside = try down(CGPoint(x: 300, y: 250))
         #expect(activation.receive(outside) === outside)
         #expect(!activation.selected); #expect(window.firstResponder !== terminal)
+        let request = UUID()
+        activation.requestFocus(request)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(activation.selected && window.firstResponder === terminal)
+        _ = activation.receive(outside)
+        activation.requestFocus(request)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(!activation.selected)
     }
 
     @Test(arguments: BootstrapPlatform.allCases)
@@ -215,7 +223,24 @@ import MimicCore
     }
 
     @Test(arguments: [false, true]) func fixtureInputAndCancellationKeepTheMountedScreen(_ cancel: Bool) async throws {
-        let command = "printf 'READY\\n'; IFS= read -r value; printf 'RECEIVED:%s\\n' \"$value\"; " + (cancel ? "sleep 10" : "printf 'FINAL\\n'")
+        let english = "Dependencies were resolved for the Bootstrap run."
+        let russian = "Установка используемых репозиториев завершена"
+        let path = "/tmp/fixture/artifacts/dependencies/registry/PlatformDependencyConfiguration.json"
+        let command = """
+            printf 'READY\\n'
+            while IFS= read -r value; do
+                case "$value" in
+                    size-*) printf 'GRID:%s:%s\\n' "$value" "$(/bin/stty size)" ;;
+                    print-fixture)
+                        printf '\\033[32m%s\\033[0m\\n%s\\n%s\\n' '\(english)' '\(russian)' '\(path)'
+                        printf 'SCROLL ANCHOR\\n'
+                        for index in $(/usr/bin/jot 24); do printf 'Fixture line %s\\n' "$index"; done
+                        printf 'OUTPUT END\\n' ;;
+                    *) printf 'RECEIVED:%s\\n' "$value"; break ;;
+                esac
+            done
+            \(cancel ? "sleep 10" : "printf 'FINAL\\n'")
+            """
         let (root, storage) = try self.makePTYFixture(executable: "/bin/sh", arguments: [], script: command)
         let suite = root.lastPathComponent, defaults = try #require(UserDefaults(suiteName: suite))
         let helper = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/TaskHost")
@@ -225,15 +250,94 @@ import MimicCore
         let id = UUID(), owner = UUID(); var streamed = Data()
         model.attachTerminal(owner: owner) { task, bytes in if task == id { streamed.append(bytes) } }
         defer { model.detachTerminal(owner: owner) }
+        func waitForOutput(_ expected: String) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !String(decoding: streamed, as: UTF8.self).contains(expected), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(String(decoding: streamed, as: UTF8.self).contains(expected), "Expected fixture output: \(expected)")
+        }
         model.request(.bootstrap, options: .standard(), recordID: id, navigate: false)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while !String(decoding: streamed, as: UTF8.self).contains("READY") && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try await waitForOutput("READY")
         let running = try #require(model.records.first { $0.id == id }); #expect(running.status == .running)
         let presentation = model.bootstrapTerminal(for: running), screen = presentation.view()
-        model.input(id: id, data: Data("disposable-fixture\n".utf8))
-        while !String(decoding: streamed, as: UTF8.self).contains("RECEIVED:disposable-fixture") && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(String(decoding: streamed, as: UTF8.self).contains("RECEIVED:disposable-fixture"))
+        let grid = screen.getTerminal()
+        func card(_ mode: BootstrapCardMode) -> some View {
+            BootstrapCard(model: model, mode: mode).padding(12)
+                .frame(width: 440, height: 500, alignment: .top)
+                .environment(\.mimicPanelAppearance, .tileGrid)
+        }
+        let host = NSHostingView(rootView: card(.full))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+        defer { window.close() }
+        func settleLayout() async throws {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+            host.layoutSubtreeIfNeeded()
+            #expect(presentation.view() === screen)
+            #expect(screen.window === window)
+        }
+        func activation(in view: NSView) -> BootstrapTerminalActivation.EventView? {
+            (view as? BootstrapTerminalActivation.EventView) ?? view.subviews.lazy.compactMap { activation(in: $0) }.first
+        }
+        func row(startingWith prefix: String) throws -> Int {
+            let first = grid.buffer.totalLinesTrimmed
+            var row = first
+            while let line = grid.getScrollInvariantLine(row: row) {
+                if !line.isWrapped, line.translateToString(trimRight: true).hasPrefix(prefix) { return row - first }
+                row += 1
+            }
+            return try #require(Optional<Int>.none, "Expected terminal line: \(prefix)")
+        }
+        func lineHasContinuation(at row: Int) -> Bool {
+            grid.getScrollInvariantLine(row: grid.buffer.totalLinesTrimmed + row + 1)?.isWrapped == true
+        }
+        func assertPTYSize(_ label: String) async throws {
+            let expected = "GRID:\(label):\(grid.rows) \(grid.cols)"
+            screen.send(txt: label + "\n")
+            try await waitForOutput(expected)
+        }
+        try await settleLayout()
+        #expect(screen.terminalDelegate == nil)
+        let clickTarget = try #require(activation(in: host))
+        let marginPoint = clickTarget.convert(NSPoint(x: clickTarget.bounds.minX + 2, y: clickTarget.bounds.midY), to: nil)
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: marginPoint, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        #expect(clickTarget.receive(click) === click)
+        #expect(window.firstResponder === screen)
+        let fullColumns = grid.cols
+        try await assertPTYSize("size-full")
+        screen.send(txt: "print-fixture\n")
+        try await waitForOutput("OUTPUT END")
+        #expect(lineHasContinuation(at: try row(startingWith: "Dependencies")))
+        #expect(lineHasContinuation(at: try row(startingWith: "Установка")))
+        #expect(lineHasContinuation(at: try row(startingWith: "/tmp/fixture")))
+        screen.scrollTo(row: try row(startingWith: "SCROLL ANCHOR"))
+        #expect(screen.scrollPosition < 1)
+
+        host.rootView = card(.expanded)
+        try await settleLayout()
+        #expect(grid.cols > fullColumns)
+        #expect(grid.buffer.yDisp == (try row(startingWith: "SCROLL ANCHOR")))
+        let expandedEnglishRow = try row(startingWith: "Dependencies")
+        let expandedEnglishLine = try #require(grid.getScrollInvariantLine(row: grid.buffer.totalLinesTrimmed + expandedEnglishRow))
+        #expect(expandedEnglishLine.translateToString(trimRight: true) == english)
+        #expect(expandedEnglishLine[0].attribute.fg == .ansi256(code: 2))
+        #expect(window.firstResponder === screen)
+        try await assertPTYSize("size-expanded")
+
+        screen.scrollTo(row: try row(startingWith: "SCROLL ANCHOR"))
+        host.rootView = card(.full)
+        try await settleLayout()
+        #expect(grid.cols == fullColumns)
+        #expect(grid.buffer.yDisp == (try row(startingWith: "SCROLL ANCHOR")))
+        #expect(lineHasContinuation(at: try row(startingWith: "Dependencies")))
+        #expect(window.firstResponder === screen)
+        try await assertPTYSize("size-return")
+        screen.send(txt: "disposable-fixture\n")
+        try await waitForOutput("RECEIVED:disposable-fixture")
         if cancel { model.cancel(id: id) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while model.records.first(where: { $0.id == id })?.status == .running && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let completed = try #require(model.records.first { $0.id == id })
         #expect(completed.status == (cancel ? .cancelled : .succeeded)); #expect(completed.hasPrivateInput == true)
@@ -304,6 +408,96 @@ import MimicCore
                 }
             }
         }
+    }
+
+    @Test func historyAndFloatingPanelRenderInFourThemes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("BootstrapSurfaces-" + UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: root.lastPathComponent); try? FileManager.default.removeItem(at: root) }
+        model.installBootstrapPreview()
+        let index = try #require(model.records.indices.last)
+        var failed = model.records[index]
+        failed.status = .failed; failed.error = "Не удалось загрузить InfrastructureDependencyRegistryConfiguration из registry.example.invalid."
+        var withOutput = TaskRecord(action: .bootstrap, project: failed.project, options: failed.options)
+        withOutput.status = .failed; withOutput.error = failed.error
+
+        let evidence = ProcessInfo.processInfo.environment["MIMIC_BOOTSTRAP_NATIVE_EVIDENCE"].map { URL(fileURLWithPath: $0) }
+        if let evidence { try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("light", .tileGrid, .light), ("dark", .tileGrid, .dark), ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        for (name, appearance, scheme) in themes {
+            func render(_ view: some View, width: CGFloat = 320, scene: String) throws -> CGSize {
+                let host = NSHostingView(rootView: view.frame(width: width)
+                    .environment(\.mimicPanelAppearance, appearance).environment(\.colorScheme, scheme))
+                let size = host.fittingSize
+                host.frame = CGRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()
+                if let evidence {
+                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: evidence.appendingPathComponent("\(name)-\(scene).png"))
+                }
+                return size
+            }
+            let savedRecords = model.records
+            model.records = []
+            _ = try render(BootstrapCard(model: model, mode: .expanded).padding(12).modifier(MimicCardBackground()), scene: "card-first-run")
+            var finished = TaskRecord(action: .bootstrap, project: failed.project, options: failed.options)
+            finished.status = .succeeded
+            model.records = [finished]
+            _ = try render(BootstrapCard(model: model, mode: .expanded).padding(12).modifier(MimicCardBackground()), scene: "card-missing-output")
+            model.records = savedRecords
+            let session = model.bootstrapTerminal(for: withOutput)
+            model.terminalOutput?(withOutput.id, Data("Fixture dependency error\r\n".utf8))
+            #expect(session.hasOutput)
+            let missing = try render(BootstrapHistoryDetails(model: model, record: failed).modifier(MimicCardBackground()), scene: "history-missing")
+            let saved = try render(BootstrapHistoryDetails(model: model, record: withOutput).modifier(MimicCardBackground()), scene: "history-with-output")
+            #expect(saved.height - missing.height >= 170)
+            let blockedIndex = try #require(model.records.firstIndex(where: { $0.id == failed.id }))
+            model.records[blockedIndex].status = .queued
+            model.launchState = .blockedByXcode(failed.id)
+            let blocked = try render(QuickBootstrapView(model: model, showMimic: {}), scene: "overlay-blocked")
+            model.launchState = .idle
+            model.installMotionPreview("status")
+            let runningIndex = try #require(model.records.firstIndex(where: { $0.id == failed.id }))
+            model.records[runningIndex].startedAt = Date().addingTimeInterval(-69)
+            #expect(model.bootstrapProgressID == failed.id && model.bootstrapProgress.resolvedStepCount == 1)
+            let running = try render(QuickBootstrapView(model: model, showMimic: {}), scene: "overlay-running")
+            #expect(blocked.width == running.width && blocked.height > running.height)
+            #expect(running.height < 140)
+            _ = try render(BootstrapHistoryDetails(model: model, record: model.records[runningIndex]).modifier(MimicCardBackground()), scene: "history-running")
+        }
+    }
+
+    @Test func historyRepeatRetainsParametersAndRejectsOtherCheckout() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("BootstrapHistoryRepeat-" + UUID().uuidString)
+        let defaults = try #require(UserDefaults(suiteName: root.lastPathComponent))
+        _ = try Profile11Fixture.install(directory: root)
+        let project = ProjectContext(path: root.path, branch: "fixture", commit: "fixture-sha")
+        let model = TaskCoordinator(directory: root, defaults: defaults, inspectBootstrapAdmission: { project, _ in .ready(project) })
+        let integration = MimicIntegration(model: model, defaults: defaults)
+        defer { integration.stop(); model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: root.lastPathComponent); try? FileManager.default.removeItem(at: root) }
+        model.projects = [project]; model.selectedProjectPath = project.path
+        var workspace = PanelWorkspace(); workspace.checkout = project.path
+        try integration.workspaceStore.save(workspace, for: "bootstrap-fixture")
+        let options = BootstrapOptions.standard(platform: .ios)
+        let execution = try model.profileExecution(.bootstrap, options: options)
+        var source = execution.record(id: UUID(), project: project); source.status = .failed
+        var barrier = TaskRecord(action: .format, project: project); barrier.status = .running
+        model.records = [barrier, source]
+        let requestID = UUID()
+        let request = MimicBridgeRequest(method: "panel_repeat_bootstrap", parameters: ["taskID": .string(source.id.uuidString),
+            "context": MimicIntegration.context(project, profile: model.activeProfile), "requestID": .string(requestID.uuidString)], threadID: "bootstrap-fixture")
+        _ = try await integration.panelRequest(request)
+        _ = try await integration.panelRequest(request)
+        let repeats = model.records.filter { $0.id == requestID }
+        #expect(repeats.count == 1 && repeats[0].options == options && repeats[0].profileExecution == execution)
+
+        let other = ProjectContext(path: root.appendingPathComponent("other").path)
+        model.projects.append(other); workspace.checkout = other.path
+        try integration.workspaceStore.save(workspace, for: "bootstrap-fixture")
+        await #expect(throws: (any Error).self) { _ = try await integration.panelRequest(request) }
     }
 
     @Test func encryptedFinalPacketSurvivesCompletionAndContextChangesOnlyAllowClose() async throws {

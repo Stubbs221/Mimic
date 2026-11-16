@@ -11,7 +11,10 @@ import MimicCore
 @MainActor final class PanelLayoutController: ObservableObject {
     @Published private(set) var saved: PanelLayout
     @Published private(set) var draft: PanelLayout?
-    @Published var expanded: PanelBlockKind?
+    @Published var expanded: PanelBlockKind? {
+        didSet { if oldValue != expanded { onExpansionChanged?(expanded) } }
+    }
+    var onExpansionChanged: ((PanelBlockKind?) -> Void)?
     @Published var catalogVisible = false
     @Published private(set) var removing = false
     @Published private(set) var dragging: PanelBlockKind?
@@ -27,8 +30,10 @@ import MimicCore
     @Published var customPanels: [PanelBlockKind: ProfilePanel] = [:]
     @Published var servicePanels: [PanelBlockKind: ServiceTool] = [:]
     @Published private(set) var profileTitles: [PanelBlockKind: String] = [:]
+    @Published private(set) var macrosAvailable = false
     func title(_ block: PanelBlockKind) -> String { customPanels[block]?.title ?? servicePanels[block]?.title ?? profileTitles[block] ?? text(block.titleKey) }
-    func configure(profile: ProfileSnapshot?, checkout: String?) {
+    func configure(profile: ProfileSnapshot?, checkout: String?, macrosAvailable: Bool = false) {
+        self.macrosAvailable = macrosAvailable
         guard !editing, dragging == nil else { return }
         store.compatibility = profile?.profile.compatibility
         profileTitles = Dictionary(uniqueKeysWithValues: PanelBlockKind.allCases.compactMap { block in
@@ -45,7 +50,7 @@ import MimicCore
         servicePanels = Dictionary(uniqueKeysWithValues: services.map { ($0.block(profileID: profile!.id), $0) })
         if let profile, let checkout { saved = store.introduceServiceTools(services, profileID: profile.id, checkout: checkout, surface: .desktop) }
     }
-    var catalog: [PanelBlockKind] { PanelBlockKind.catalog(for: .desktop) + servicePanels.keys.sorted { $0.rawValue < $1.rawValue } + customPanels.keys.sorted { $0.rawValue < $1.rawValue } }
+    var catalog: [PanelBlockKind] { PanelBlockKind.catalog(for: .desktop).filter { $0 != .macros || macrosAvailable } + servicePanels.keys.sorted { $0.rawValue < $1.rawValue } + customPanels.keys.sorted { $0.rawValue < $1.rawValue } }
     var availableBlocks: [PanelBlockKind] { catalog.filter { !saved.blocks.contains($0) } }
     init(defaults: UserDefaults, compatibility: ProfileCompatibility? = nil) { store = PanelLayoutStore(defaults: defaults, compatibility: compatibility); saved = store.prepareForPresentation(.desktop) }
     func begin() { cancelPresentation(); saved = store.load(.desktop); draft = saved; expanded = nil; message = "" }
@@ -137,7 +142,7 @@ import MimicCore
         return active
     }
     func open(_ block: PanelBlockKind) {
-        guard !block.isMiniOnly else { return }
+        guard block.supportsExpansion else { return }
         expanded = expanded == block ? nil : block; catalogVisible = false
     }
     func reset() { edit { $0.rows = PanelLayout.standard(for: .desktop).rows } }
@@ -252,15 +257,22 @@ struct PanelGrid: View {
         self.model = model; self.layout = layout; _frameStore = State(initialValue: frameStore)
     }
     private var visibleExpansion: PanelBlockKind? {
-        layout.editing || layout.removing || layout.dragging != nil || layout.expanded?.isMiniOnly == true ? nil : layout.expanded
+        layout.editing || layout.removing || layout.dragging != nil || layout.expanded?.supportsExpansion == false ? nil : layout.expanded
     }
     private var policy: MimicMotionPolicy { MimicMotionPolicy(source: .pointer, reduceMotion: model.motionSettings.nativeReduceMotion, multiplier: model.motionSettings.multiplier, retro: theme.retro) }
     private var accessibility = MimicAccessibility()
+    private var macrosAvailable: Bool { model.macroPilotPreview(for: model.project) != nil }
+    private func configureLayout() {
+        layout.configure(profile: model.activeProfile, checkout: model.project?.path, macrosAvailable: macrosAvailable)
+    }
     private var rows: [PanelLayoutRow] {
         var rows = layout.layout.rows.map { row in
-            var row = row; row.slots = row.slots.map { block in block.flatMap { $0.isCustom && layout.customPanels[$0] == nil && layout.servicePanels[$0] == nil ? nil : $0 } }; return row
+            var row = row; row.slots = row.slots.map { block in block.flatMap {
+                if $0 == .macros, !layout.macrosAvailable { return nil }
+                return $0.isCustom && layout.customPanels[$0] == nil && layout.servicePanels[$0] == nil ? nil : $0
+            } }; return row
         }.filter { !$0.blocks.isEmpty }
-        if let block = layout.expanded, !block.isMiniOnly, !layout.layout.blocks.contains(block) {
+        if let block = layout.expanded, block.supportsExpansion, !layout.layout.blocks.contains(block) {
             rows.insert(PanelLayoutRow(id: transientID, slots: [block]), at: 0)
         }
         return rows
@@ -277,20 +289,19 @@ struct PanelGrid: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: MimicMetrics.large) {
-            // A legacy layout draft can survive an appearance switch; retain its save/cancel controls.
-            if !theme.tiled || layout.editing { toolbar.disabled(layout.dragging != nil) }
-            if !layout.message.isEmpty { Text(layout.message).foregroundStyle(.orange) }
-            if !theme.tiled, layout.catalogVisible { catalog }
+            // An in-flight layout draft retains its save/cancel controls across skin changes.
+            if layout.editing { toolbar.disabled(layout.dragging != nil) }
+            if !layout.message.isEmpty { Text(layout.message).mimicForeground(.warning) }
             if layout.removing {
                 HStack {
                     Text(text("panel.tiles.remove.hint")).mimicFont(.body)
                     Spacer(minLength: 0)
                     Button { layout.cancelPresentation() } label: { Text("Esc").mimicFont(.caption) }
-                        .buttonStyle(.plain).mimicHelp(text("panel.layout.cancel")).accessibilityLabel(text("panel.layout.cancel"))
-                }.padding(12).background(theme.color("accentSoft"), in: RoundedRectangle(cornerRadius: 10))
+                        .buttonStyle(.plain).mimicIconHelp(text("panel.layout.cancel")).accessibilityLabel(text("panel.layout.cancel"))
+                }.padding(12).background(theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityIdentifier("panel.tiles.removing")
             }
-            if theme.tiled, layout.layout.blocks.isEmpty {
+            if layout.layout.blocks.isEmpty {
                 Surface {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(text("panel.tiles.empty")).mimicFont(.heading)
@@ -298,21 +309,22 @@ struct PanelGrid: View {
                     }
                 }.accessibilityIdentifier("panel.tiles.empty")
             }
-            PanelGridLayout(rows: rows, cells: cells, expanded: visibleExpansion, singleColumn: theme.tiled && textScale > 1.2, dragging: layout.dragging, dragPosition: dragPosition, dragAnchor: grabAnchor, initialGrabOffset: initialGrabOffset, transientRow: transientID, frameStore: frameStore) {
+            PanelGridLayout(rows: rows, cells: cells, expanded: visibleExpansion, singleColumn: textScale > 1.2, dragging: layout.dragging, dragPosition: dragPosition, dragAnchor: grabAnchor, initialGrabOffset: initialGrabOffset, transientRow: transientID, frameStore: frameStore) {
                 ForEach(cells) { cell in
                     let hidden = (layout.dragging != nil && cell.row == transientID) || (rows.first(where: { $0.id == cell.row })?.blocks.contains(visibleExpansion ?? .bootstrap) == true && visibleExpansion != nil && cell.block != visibleExpansion)
                     Group {
                         if let block = cell.block { card(block, row: cell.row) }
                         else { emptySlot(cell) }
                     }.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).disabled(hidden).accessibilityHidden(hidden)
-                        .modifier(PanelCardFeedback(enabled: cell.block != nil && cell.block != .cleanup && !hidden, lifted: layout.dragging == cell.block && cell.block != nil,
+                        .modifier(PanelCardFeedback(enabled: cell.block != nil && !hidden, lifted: layout.dragging == cell.block && cell.block != nil,
                                                     morphScale: dragMorphScale, grabAnchor: grabAnchor, policy: policy))
                         .transaction { if layout.dragging == cell.block && cell.block != nil { $0.animation = nil } }
                 }
             }
             .overlay(alignment: .topLeading) { dragFeedback }
             .background(PanelDragBridge(
-                cancellationID: layout.dragCancellationID, enabled: model.panelPage == .home && !layout.removing, candidate: dragCandidate, click: { block in open(block) },
+                cancellationID: layout.dragCancellationID, enabled: model.panelPage == .home && !layout.removing && model.expandedSection != .branches,
+                candidate: dragCandidate, click: { block in open(block) },
                 lift: lift, move: { point, pointer, time, visible in dragMoved(point, pointer, time, visible) }, end: { point, pointer, time in
                     dragMoved(point, pointer, time, true, advanceDwell: false)
                     withAnimation(policy.animation(.dragGeometry)) { layout.finishDrag() }
@@ -326,13 +338,10 @@ struct PanelGrid: View {
                 }.id(PanelSection.tasks.scrollID)
             }
         }.accessibilityIdentifier("panel.grid")
-            .onChange(of: layout.expanded) { _, block in
-                if block == .simulators { model.refreshSimulators() }
-            }
             .onExitCommand { if !layout.cancelPresentation() { if layout.editing { layout.cancel() } else { layout.expanded = nil } } }
             .onDisappear { layout.cancelPresentation() }
-            .task(id: (model.project?.path ?? "") + (model.activeProfile?.revision ?? "")) { layout.configure(profile: model.activeProfile, checkout: model.project?.path) }
-            .onChange(of: layout.editing) { _, editing in if !editing { layout.configure(profile: model.activeProfile, checkout: model.project?.path) } }
+            .task(id: (model.project?.path ?? "") + (model.activeProfile?.revision ?? "") + String(macrosAvailable)) { configureLayout() }
+            .onChange(of: layout.editing) { _, editing in if !editing { configureLayout() } }
             .onChange(of: theme.appearance) { _, _ in layout.cancelPresentation() }
             .onChange(of: textScale) { _, _ in layout.cancelDrag() }
             .onChange(of: layout.dragging) { _, block in
@@ -362,12 +371,6 @@ struct PanelGrid: View {
             }
     }
 
-    private var pollsSimulators: Bool {
-        let visible = layout.layout.blocks.contains(.simulators) && !layout.editing && layout.dragging == nil &&
-            !layout.layout.rows.contains { $0.blocks.contains(.simulators) && visibleExpansion != nil && visibleExpansion != .simulators && $0.blocks.contains(visibleExpansion!) }
-        return model.shouldPollSimulators(blockVisible: visible)
-    }
-
     private var toolbar: some View {
         HStack(spacing: 8) {
             if layout.editing {
@@ -382,8 +385,8 @@ struct PanelGrid: View {
             } else {
                 Button(text("panel.new.action")) { layout.catalogVisible.toggle() }
                 Spacer(minLength: 0)
-                Button { model.toggleHistory() } label: { Label { Text(text("tasks")).frame(width: theme.tiled ? nil : 0).clipped() } icon: { Image(systemName: "clock.arrow.circlepath") } }.mimicHelp(text("tasks"))
-                Button { layout.begin() } label: { Label { Text(text("panel.layout.short")).frame(width: theme.tiled ? nil : 0).clipped() } icon: { Image(systemName: "slider.horizontal.3") } }.mimicHelp(text("panel.layout.edit"))
+                Button { model.toggleHistory() } label: { Label { Text(text("tasks")).frame(width: nil).clipped() } icon: { Image(systemName: "clock.arrow.circlepath") } }
+                Button { layout.begin() } label: { Label { Text(text("panel.layout.short")).frame(width: nil).clipped() } icon: { Image(systemName: "slider.horizontal.3") } }.mimicActionHelp(text("panel.layout.edit"), describing: true)
             }
         }.mimicFont(.caption)
     }
@@ -399,14 +402,20 @@ struct PanelGrid: View {
     func card(_ block: PanelBlockKind, row: UUID) -> some View {
         let expanded = visibleExpansion == block
         let compactTools = block == .utils && !expanded && !layout.editing
-        let compactSimulators = block == .simulators && !expanded && theme.tiled
+        let compactSimulators = block == .simulators && !expanded
         let compactCleanup = block == .cleanup && !layout.editing
+        let compactMacros = block == .macros && !layout.editing
+        let compactRetroCI = block == .ci && theme.retro && !expanded && !layout.editing
         return VStack(alignment: .leading, spacing: 0) {
             // The retained zero-height catalog must not reserve a trailing gap below favorites.
             VStack(alignment: .leading, spacing: compactTools ? 0 : compactSimulators ? 8 : block == .ci ? 4 : 6) {
-                if let tool = layout.servicePanels[block], let project = model.project, let snapshot = model.activeProfile, !layout.editing {
-                    if !theme.retro { blockHeader(block, expanded: expanded) }
-                    ServiceToolView(model: model, tool: tool, project: project, snapshot: snapshot)
+                if compactMacros, let preview = model.macroPilotPreview(for: model.project) {
+                    MacroLauncherPreview(model: preview, layoutSize: layout.layout.size(of: block) == .full ? .wide : .mini, source: model.project)
+                        .id([model.project?.path, model.project?.branch, model.project?.commit])
+                } else if let tool = layout.servicePanels[block], let project = model.project, let snapshot = model.activeProfile, !layout.editing {
+                    ServiceToolView(model: model, tool: tool, project: project, snapshot: snapshot,
+                                    titleVisible: !theme.retro, full: expanded || layout.layout.size(of: block) == .full,
+                                    environment: serviceEnvironment(for: tool), toggle: { open(block) })
                         .id(project.path + project.branch + project.commit + snapshot.revision + block.rawValue)
                 } else if let panel = layout.customPanels[block], let project = model.project, let snapshot = model.activeProfile, !layout.editing {
                     if !theme.retro { blockHeader(block, expanded: expanded) }
@@ -422,8 +431,8 @@ struct PanelGrid: View {
                 } else {
                     if layout.editing { editHeader(block) }
                     else {
-                        blockHeader(block, expanded: expanded).frame(height: theme.retro ? 0 : nil).opacity(theme.retro ? 0 : 1)
-                            .allowsHitTesting(!theme.retro).accessibilityHidden(theme.retro).padding(.bottom, compactTools && !theme.retro ? 6 : 0)
+                        if !compactTools && !compactRetroCI { blockHeader(block, expanded: expanded).frame(height: theme.retro ? 0 : nil).opacity(theme.retro ? 0 : 1)
+                            .allowsHitTesting(!theme.retro).accessibilityHidden(theme.retro).padding(.bottom, 0) }
                         if !expanded, block == .builds {
                             BuildCardView(model: model, builds: model.builds, full: layout.layout.size(of: block) == .full)
                         } else if !expanded, block == .ci {
@@ -439,7 +448,7 @@ struct PanelGrid: View {
                     }
                 }
                 // Bootstrap owns its retained subtree; another hidden card would reserve spacing and reparent its screen.
-                if block != .bootstrap && block != .workItem && !block.isCustom && !block.isMiniOnly {
+                if block != .bootstrap && block != .workItem && !block.isCustom && block.supportsExpansion {
                     // A single container prevents retained ForEach children from reserving collapsed row gaps.
                     MimicCollapse(expanded: expanded, source: layout.dragging == nil ? model.navigationSource : .keyboard, retainsContent: true) {
                         VStack(alignment: .leading, spacing: 8) { content(block) }
@@ -453,18 +462,19 @@ struct PanelGrid: View {
                 // Bootstrap marks only its controls and terminal so its text and free surface can disclose.
                 // Other hosted forms retain their whole-surface control exclusion.
                 .background { if block != .bootstrap && !compactCleanup || layout.editing { PanelControlRegion() } }
-        }.padding(block == .bootstrap || block == .ci || compactCleanup ? EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12) : block == .workItem && !expanded ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : compactSimulators ? SimulatorCompactLayout.tileInsets : MimicMetrics.cardInsets)
-            .padding(.top, theme.retro ? NativeRetro.titleHeight(theme.appearance) * textScale + (theme.appearance == .windows95 ? 3 : 0) : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+        }.padding(compactMacros ? EdgeInsets() : compactTools && !theme.retro ? EdgeInsets(top: MimicTheme.metric(.toolCardInset) * textScale, leading: MimicTheme.metric(.toolCardInset) * textScale, bottom: MimicTheme.metric(.toolCardInset) * textScale, trailing: MimicTheme.metric(.toolCardInset) * textScale) : block == .bootstrap || block == .ci || compactCleanup ? EdgeInsets(top: compactRetroCI ? 2 : 12, leading: 12, bottom: 12, trailing: 12) : block == .workItem && !expanded ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16) : compactSimulators ? SimulatorCompactLayout.tileInsets : MimicMetrics.cardInsets)
+            .padding(.top, theme.retro && !compactMacros ? NativeRetro.titleHeight(theme.appearance) * textScale + (theme.appearance == .windows95 ? 3 : 0) : 0).frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             // Content changes never give one collapsed tile a different height from its neighbours.
-            .frame(height: expanded ? nil : MimicMetrics.collapsedCardHeight * (theme.tiled ? max(1, textScale) : 1), alignment: .topLeading)
-            .modifier(PanelCardBackground(block: block))
+            .frame(height: expanded ? nil : MimicMetrics.collapsedCardHeight * (max(1, textScale)), alignment: .topLeading)
+            .modifier(PanelCardBackground(block: block, cornerScale: compactTools ? textScale : 1))
             .overlay(alignment: .top) {
-                if theme.retro {
-                    NativeRetroTitle(block: block, title: model.panelLayout.title(block), expanded: expanded) { open(block) }
+                if theme.retro && !compactMacros {
+                    let account = block == .ci ? (expanded ? model.ciPresentedState : model.ci).user.map { "@" + $0.username } : nil
+                    NativeRetroTitle(block: block, title: model.panelLayout.title(block), expanded: expanded, detail: account) { open(block) }
                         .padding(theme.appearance == .windows95 ? EdgeInsets(top: 3, leading: 3, bottom: 0, trailing: 3) : EdgeInsets())
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
+            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius * (compactTools ? textScale : 1), style: .circular))
             .disabled(layout.removing).accessibilityHidden(layout.removing)
             .overlay {
                 if layout.removing {
@@ -472,23 +482,33 @@ struct PanelGrid: View {
                         if layout.remove(block), model.expandedSection == block.section { model.expandedSection = nil }
                     } label: {
                         RoundedRectangle(cornerRadius: theme.cardRadius)
-                            .fill(theme.color("accent").opacity(0.001))
-                            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.color("accent"), lineWidth: 1.5))
+                            .fill(theme.color(.accent).opacity(0.001))
+                            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.color(.accent), lineWidth: 1.5))
                             .contentShape(RoundedRectangle(cornerRadius: theme.cardRadius))
                     }.buttonStyle(.plain).accessibilityLabel(text("panel.layout.remove") + ": " + layout.title(block))
                         .accessibilityIdentifier("panel.remove." + block.rawValue).mimicIconHelp(text("panel.layout.remove") + ": " + layout.title(block))
                 }
             }
             .environment(\.mimicInsideSurface, true)
-
             .id(block.scrollID).accessibilityIdentifier("panel.block." + block.rawValue)
     }
+
+    /// Reveal the profile's environment card and only add it after an explicit click.
+    private func serviceEnvironment(for tool: ServiceTool) -> (present: Bool, open: () -> Void)? {
+        guard let target = layout.customPanels.first(where: { $0.value.id == tool.source.panelID })?.key else { return nil }
+        return (layout.layout.blocks.contains(target), {
+            guard layout.layout.blocks.contains(target) || layout.add(target) else { return }
+            if layout.expanded != target { open(target) }
+            model.scrollPanel(to: target.scrollID)
+        })
+    }
+
     private func blockHeader(_ block: PanelBlockKind, expanded: Bool) -> some View {
         Button { open(block) } label: {
             HStack(alignment: .top, spacing: 6) {
-                Image(systemName: block.symbol).foregroundStyle(theme.tiled || accessibility.increasedContrast ? Color.primary : PanelCardPalette.color(block))
+                Image(systemName: block.symbol).foregroundStyle(Color.primary)
                 Text(layout.title(block))
-                    .font(.system(size: (block == .simulators && !expanded && theme.tiled ? 14 : MimicTheme.metric("heading")) * (theme.tiled ? textScale : 1), weight: .semibold))
+                    .font(.system(size: (block == .simulators && !expanded ? 14 : MimicTheme.metric(.heading)) * (textScale), weight: .semibold))
                     .lineLimit(2)
                 if block == .ci, let username = (expanded ? model.ciPresentedState : model.ci).user?.username {
                     Text("@" + username).mimicFont(.caption).foregroundStyle(.secondary)
@@ -528,21 +548,22 @@ struct PanelGrid: View {
                         }
                     }
                     Button(text("panel.layout.remove")) { layout.edit { $0.remove(block) } }
-                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+                } label: { Image(systemName: "ellipsis").accessibilityLabel(text("panel.layout.edit")) }.menuStyle(.borderlessButton).fixedSize()
                     .mimicMenu("…", items: retroLayoutMenu(block))
+                    .mimicIconHelp(text("panel.layout.edit"))
                     .background(PanelControlRegion())
             }
         }
     }
     private func emptySlot(_ cell: PanelGridCell) -> some View {
-        Color.clear.frame(height: MimicMetrics.collapsedCardHeight * (theme.tiled ? max(1, textScale) : 1)).overlay {
+        Color.clear.frame(height: MimicMetrics.collapsedCardHeight * (max(1, textScale))).overlay {
             if layout.editing {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [4]))
                 Menu {
                     ForEach(layout.catalog.filter { !layout.layout.blocks.contains($0) }, id: \.self) { block in
                         Button(layout.title(block)) { layout.edit(preserving: block) { try $0.add(block, size: .mini); try $0.move(block, to: cell.row, slot: cell.slot) } }
                     }
-                } label: { Image(systemName: "plus") }.menuStyle(.borderlessButton).fixedSize().mimicHelp(text("panel.layout.add"))
+                } label: { Image(systemName: "plus") }.menuStyle(.borderlessButton).fixedSize().mimicActionHelp(text("panel.layout.add"), describing: true)
                     .mimicMenu("+", items: availableBlocks.map { block in .init(layout.title(block), id: block.rawValue, enabled: { layout.editing && !layout.layout.blocks.contains(block) }) { layout.edit(preserving: block) { try $0.add(block, size: .mini); try $0.move(block, to: cell.row, slot: cell.slot) } } })
             }
         }
@@ -572,7 +593,8 @@ struct PanelGrid: View {
     }
 
     private func dragCandidate(_ point: CGPoint) -> PanelDragBridge.Candidate? {
-        guard model.panelPage == .home, let cell = cells.first(where: { cell in
+        // The branch overlay owns the click even where its rows overlap cards.
+        guard model.panelPage == .home, model.expandedSection != .branches, let cell = cells.first(where: { cell in
             guard let block = cell.block, frames[cell.id]?.contains(point) == true else { return false }
             return visibleExpansion == nil || visibleExpansion == block || rows.first(where: { $0.id == cell.row })?.blocks.contains(visibleExpansion!) != true
         }),
@@ -654,7 +676,7 @@ struct PanelGrid: View {
         layout.edit(preserving: block) { try $0.move(block, before: row) }
     }
     private func open(_ block: PanelBlockKind) {
-        guard !block.isMiniOnly, !layout.editing, layout.dragging == nil else { return }
+        guard block.supportsExpansion, !layout.editing, layout.dragging == nil else { return }
         if block == .builds, let record = model.builds.panelActivity, !record.status.isPending { model.showBuildResult(record.id); return }
         let policy = MimicMotionPolicy(source: .current, reduceMotion: model.motionSettings.nativeReduceMotion, multiplier: model.motionSettings.multiplier, retro: theme.retro)
         withAnimation(policy.moves ? policy.animation(.disclosure) : nil) { layout.open(block) }
@@ -687,7 +709,7 @@ struct PanelGrid: View {
                     Button(text("ci.compact.currentProject")) { model.clearCIInspection() }
                 }
             }
-            CISection(state: model.ciPresentedState, settings: model.ciSettings, launch: model.ciInspection == nil || model.ciInspection?.checkout == model.project?.path ? model.ciLaunch : nil, jenkins: model.jenkinsSettings, openSettings: { model.openSettings(group: .ci) }, showsHeader: false, presented: layout.expanded == block && !layout.editing && model.panelPage == .home && model.panelVisible, expanded: .constant(true))
+            CISection(model: model, state: model.ciPresentedState, settings: model.ciSettings, launch: model.ciInspection == nil || model.ciInspection?.checkout == model.project?.path ? model.ciLaunch : nil, jenkins: model.jenkinsSettings, openSettings: { model.openSettings(group: .ci) }, showsHeader: false, presented: layout.expanded == block && !layout.editing && model.panelPage == .home && model.panelVisible, expanded: .constant(true))
         case .simulators: SimulatorCatalogContent(model: model)
         case .ai: AIUsageSection(model: model, usage: model.aiUsage, showsHeader: false)
         default:
@@ -713,10 +735,11 @@ private struct PanelCardFeedback: ViewModifier {
         .shadow(color: .black.opacity(hovering && !lifted ? 0.10 : 0), radius: 5, y: 3)
         .shadow(color: .black.opacity(lifted && !policy.retro ? 0.18 : 0), radius: 12, y: 10)
         .scaleEffect(x: lifted && !policy.retro ? morphScale.width : 1, y: lifted && !policy.retro ? morphScale.height : 1, anchor: grabAnchor)
-        .scaleEffect(policy.moves ? lifted ? 1.04 : hovering ? 1.02 : 1 : 1, anchor: lifted ? grabAnchor : .center)
+        // Scaling or reordering a hovered tile changes the hit test that triggered its hover.
+        .scaleEffect(policy.moves && lifted ? 1.04 : 1, anchor: grabAnchor)
         .animation(policy.animation(.feedback), value: hovering)
         .animation(policy.animation(.feedback), value: lifted)
-        .zIndex(lifted ? 100 : hovering ? 10 : 0)
+        .zIndex(lifted ? 100 : 0)
         .onHover { inside in
             guard hovered != inside else { return }
             hovered = inside

@@ -71,6 +71,24 @@ import MimicCore
             return try #require(reply["selectionID"].string)
         }
     }
+    @Test func buildForTestingUsesNativeQueueAndPersistsSHAWithoutTestExecution() async throws {
+        let fixture = try Fixture(); defer { fixture.cleanup() }
+        let id = UUID(), context = MimicIntegration.context(fixture.project)
+        let request = MimicBridgeRequest(method: "build_for_testing", parameters: ["context": context, "parameters": try fixture.payload(), "requestID": .string(id.uuidString), "simulatorConfirmed": .bool(false)], helperIdentity: .current)
+        let reply = try await fixture.integration.handle(request)
+        #expect(reply["status"] == .string("queued") && reply["parameters"]["operation"] == .string("build-for-testing"))
+        let record = try #require(fixture.builds.activity(id))
+        #expect(record.parameters.testIdentifiers.isEmpty && record.selectionID == nil && record.parameters.intent == nil)
+        #expect(record.sourceProvenance?.admitted != nil)
+        fixture.builds.start(record); try await fixture.wait(id)
+        #expect(fixture.builds.activity(id)?.status == .succeeded)
+        let result = try await fixture.builds.result(id)
+        #expect(result.verification == nil && result.tests.isEmpty && result.sourceProvenance?.finished != nil)
+        let again = try await fixture.integration.handle(request)
+        #expect(again["id"] == .string(id.uuidString) && fixture.builds.records.count == 1)
+        let history = try BuildHistoryStore(directory: fixture.root.appendingPathComponent("support")).load()
+        #expect(history.first?.parameters.operation == .buildForTesting && history.first?.selectedDeveloperDirectory == fixture.project.developerDirectory)
+    }
     @Test func compactStateIsScopedBoundedAndNeverEnumerates() async throws {
         let fixture = try Fixture(); defer { fixture.cleanup() }
         let reply = try await fixture.integration.handle(.init(method: "get_agent_state", clientSessionID: UUID().uuidString, helperIdentity: .current))

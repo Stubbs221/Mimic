@@ -23,9 +23,34 @@ import MimicCore
 }
 extension Xcode27SimulatorConnection: SimulatorNativeDriver {
     func capture(_ id: UUID) async throws -> SimulatorFrame { try await SimulatorArtifactReader.read(session.capture(sessionID: id)) }
-    func perform(_ id: UUID, action: AppleSimulatorAction, revision: UInt64) async throws -> SimulatorFrame { try await SimulatorArtifactReader.read(session.perform(sessionID: id, action: action, observedRevision: revision)) }
+    func perform(_ id: UUID, action: AppleSimulatorAction, revision: UInt64) async throws -> SimulatorFrame {
+        let observation = try await session.perform(sessionID: id, action: action, observedRevision: revision)
+        do { return try await SimulatorArtifactReader.read(observation) }
+        catch { throw AppleSimulatorError.observationUnavailable }
+    }
     func install(_ id: UUID) async throws { try await session.installAndRun(sessionID: id) }
     func close(_ id: UUID) async throws { try await session.close(sessionID: id) }
+}
+
+/// Only a user-initiated selection presents this native dialog. Tests use a picker without windows.
+@MainActor protocol SimulatorWorkspaceSelecting: AnyObject {
+    var visible: Bool { get }
+    func begin(_ completion: @escaping (URL?) -> Void)
+    func reveal()
+    func cancel()
+}
+extension SimulatorWorkspaceSelecting { func reveal() { } }
+@MainActor final class SimulatorWorkspacePicker: SimulatorWorkspaceSelecting {
+    private let panel = NSOpenPanel()
+    var visible: Bool { panel.isVisible }
+    func begin(_ completion: @escaping (URL?) -> Void) {
+        panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
+        panel.title = text("simulator.workspace.title"); panel.prompt = text("simulator.workspace.choose")
+        NSApp?.activate()
+        panel.begin { [panel] response in completion(response == .OK ? panel.url : nil) }
+    }
+    func cancel() { panel.cancel(nil) }
+    func reveal() { NSApp?.activate(); panel.makeKeyAndOrderFront(nil) }
 }
 
 /// All native calls are admitted through TaskCoordinator's FIFO. Typed input exists only until its call completes.
@@ -90,14 +115,44 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
     private var orientation = "portrait"
     private var authorizationWorkspace: URL?
     private var viewerTimer: Task<Void, Never>?
-    private var accessPicker: NSOpenPanel?
+    private var accessPicker: (any SimulatorWorkspaceSelecting)?
     private var accessError: String?
-    private struct Viewer { let thread: String; let owner: SimulatorCoordinator; var visible: Bool; var at: Date }
+    private var accessScope: String?
+    private var accessGeneration = UUID()
+    private var authorizationInFlight = false
+    private var authorizationProject: ProjectContext?
+    private var authorizedWorkspace: URL?
+    private var authorizedDeveloper: String?
+    var makeAccessPicker: () -> any SimulatorWorkspaceSelecting = { SimulatorWorkspacePicker() }
+    private struct Viewer {
+        let attachment = UUID()
+        let thread: String
+        let project: ProjectContext?
+        let owner: SimulatorCoordinator
+        let xcodeVersion: String
+        var visible: Bool
+        var at: Date
+    }
+    private struct DefaultViewerVersion {
+        let version: String
+        let expiresAt: ContinuousClock.Instant
+    }
+    private var defaultViewerVersion: DefaultViewerVersion?
+    private var defaultViewerVersionRefresh: Task<Void, Never>?
+    var defaultViewerVersionLookup: @Sendable () -> String = {
+        let result = EnvironmentInspector.boundedCapture("/usr/bin/xcode-select", ["-p"], timeout: 2, maximumBytes: 4096)
+        let developer = result.1.trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.0 == 0 && !developer.isEmpty ? SimulatorCoordinator.version(developer) : ""
+    }
+    var cachedDefaultViewerVersion: String { defaultViewerVersion?.version ?? "" }
     var records: [SimulatorActivity] { localRecords + children.values.flatMap(\.records) }
     private let makeDriver: () -> any SimulatorNativeDriver
     private let inspect: @Sendable (ProjectContext) async throws -> ProjectContext
     private let supports: @Sendable (String) -> Bool
     private let catalogue: @Sendable (String) async throws -> [SimulatorDevice]
+    var loadViewerMasks: @Sendable (String, String) async -> BridgeValue = { identifier, developer in
+        await SimulatorDeviceGeometry.masks(identifier: identifier, developer: developer)
+    }
     var currentProject: () -> ProjectContext? = { nil }
     /// Additional registered chat contexts may enter the same FIFO without changing desktop selection.
     var currentProfile: () -> ProfileSnapshot? = { nil }
@@ -159,37 +214,46 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
 
     // MARK: - Independent Codex viewers
 
-    private func accessWorkspace(developer: String) -> URL? {
-        guard let data = try? Data(contentsOf: path.deletingLastPathComponent().appendingPathComponent("SimulatorAccess.json")),
-              let values = try? JSONDecoder().decode([String: String].self, from: data), let path = values[developer],
-              FileManager.default.fileExists(atPath: path), ["xcodeproj", "xcworkspace"].contains(URL(fileURLWithPath: path).pathExtension) else { return nil }
-        return URL(fileURLWithPath: path)
-    }
-    func chooseAccess(project: ProjectContext?) async throws {
+    private var viewerPreferences: SimulatorViewerPreferences { .init(directory: path.deletingLastPathComponent()) }
+    private func accessIdentity(_ project: ProjectContext?, _ developer: String) -> String { (project?.path ?? "standalone") + "|" + developer }
+    private func accessWorkspace(project: ProjectContext?, developer: String) -> URL? { viewerPreferences.resolution(project: project, developer: developer).workspace }
+    func chooseAccess(project: ProjectContext?, isCurrent: (() -> Bool)? = nil) async throws {
         let developer = try await resolveDeveloper(project)
         guard !stopped, project.map(accepts) ?? true else { throw BuildError.context }
         guard supports(developer) else { throw AppleSimulatorError.unsupported }
-        guard accessPicker == nil else { return }
-        let picker = NSOpenPanel(); accessPicker = picker; accessError = nil
-        picker.canChooseFiles = true; picker.canChooseDirectories = true; picker.allowsMultipleSelection = false
-        picker.title = text("simulator.workspace.title"); picker.prompt = text("simulator.workspace.choose")
-        picker.begin { [weak self] response in
-            guard let self else { return }
+        let scope = accessIdentity(project, developer)
+        if let picker = accessPicker, accessScope == scope { picker.reveal(); return }
+        accessGeneration = UUID(); accessPicker?.cancel(); accessPicker = nil
+        let generation = accessGeneration
+        let picker = makeAccessPicker(); accessPicker = picker; accessError = nil; accessScope = scope
+        picker.begin { [weak self] workspace in
+            guard let self, self.accessPicker === picker, self.accessGeneration == generation, !self.stopped else { return }
             defer { self.accessPicker = nil; self.objectWillChange.send() }
-            guard response == .OK, let workspace = picker.url else { return }
-            do { try self.rememberAccess(workspace: workspace, developer: developer) }
-            catch { self.accessError = text("simulator.workspace.invalid") }
+            guard let workspace else { return }
+            guard (project.map(self.accepts) ?? true), isCurrent?() ?? true else { return }
+            do { try self.rememberAccess(workspace: workspace, developer: developer, project: project) }
+            catch { self.accessError = (error as? AppleSimulatorError) == .arguments ? "workspaceInvalid" : "preferencesWriteFailed" }
         }
     }
 
+    func cancelAccess(project: ProjectContext?) async throws {
+        let developer = try await resolveDeveloper(project)
+        guard project.map(accepts) ?? true, accessScope == accessIdentity(project, developer) else { return }
+        accessGeneration = UUID(); accessPicker?.cancel(); accessPicker = nil; accessError = nil; objectWillChange.send()
+    }
+
+    func selectViewerDevice(_ device: UUID, project: ProjectContext?, isCurrent: (() -> Bool)? = nil) async throws {
+        let developer = try await resolveDeveloper(project)
+        let devices = try await catalogue(developer)
+        guard !stopped, project.map(accepts) ?? true, isCurrent?() ?? true, devices.contains(where: { $0.id == device && $0.runtime.hasPrefix("iOS ") }) else { throw BuildError.context }
+        do { try viewerPreferences.save(project: project, developer: developer, deviceID: device); accessError = nil }
+        catch { accessScope = accessIdentity(project, developer); accessError = "preferencesWriteFailed"; throw BuildError.unavailable }
+    }
+
     /// Persists only an explicitly selected real workspace, never a generated authorization project.
-    func rememberAccess(workspace: URL, developer: String) throws {
+    func rememberAccess(workspace: URL, developer: String, project: ProjectContext? = nil) throws {
         guard workspace.isFileURL, ["xcodeproj", "xcworkspace"].contains(workspace.pathExtension), FileManager.default.fileExists(atPath: workspace.path) else { throw AppleSimulatorError.arguments }
-        let url = path.deletingLastPathComponent().appendingPathComponent("SimulatorAccess.json")
-        var values = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))) ?? [:]
-        values[developer] = workspace.resolvingSymlinksInPath().path
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(values).write(to: url, options: .atomic); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try viewerPreferences.save(project: project, developer: developer, workspace: workspace)
     }
     private func makeChild(key: String) -> SimulatorCoordinator {
         if let child = children[key] { return child }
@@ -218,37 +282,74 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
     func sessionAllowed(_ id: UUID, thread: String?, project: ProjectContext?) -> Bool {
         guard let owner = sessionOwner(id) else { return false }
         if thread == nil { return true }
-        return viewers.values.contains { $0.thread == thread && $0.owner === owner } || owner.ownerProject == project && project != nil
+        return viewers.values.contains { $0.thread == thread && $0.project == project && $0.owner === owner } || owner.ownerProject == project && project != nil
     }
+    /// Offer connected views only to their own chat and checkout. A missing revision
+    /// means a fresh capture is required before sending any agent input.
+    func agentViewerSessions(thread: String?, project: ProjectContext?) -> [BridgeValue] {
+        guard let thread, let project else { return [] }
+        var seen = Set<UUID>()
+        return viewers.values.filter { $0.thread == thread && $0.project == project }
+            .sorted { $0.at > $1.at }.compactMap { viewer in
+                guard let descriptor = viewer.owner.descriptor, seen.insert(descriptor.id).inserted else { return nil }
+                let frameIsCurrent = viewer.owner.frame != nil
+                return .object(["id": .string(descriptor.id.uuidString), "deviceID": .string(descriptor.deviceID.uuidString),
+                    "revision": frameIsCurrent ? .number(Double(viewer.owner.publicRevision)) : .null,
+                    "ready": .bool(frameIsCurrent && !viewer.owner.busy)])
+            }
+    }
+    /// Refreshes presentation metadata on demand. Admission resolves the actual developer directory independently.
+    func prepareViewerMetadata(for project: ProjectContext?) async {
+        guard project?.developerDirectory == nil else { return }
+        if let defaultViewerVersion, ContinuousClock.now < defaultViewerVersion.expiresAt { return }
+        if let defaultViewerVersionRefresh { await defaultViewerVersionRefresh.value; return }
+        let lookup = defaultViewerVersionLookup
+        let refresh = Task { [weak self] in
+            let version = await Task.detached(priority: .utility) { lookup() }.value
+            self?.defaultViewerVersion = .init(version: version, expiresAt: ContinuousClock.now.advanced(by: .seconds(30)))
+            self?.defaultViewerVersionRefresh = nil
+        }
+        defaultViewerVersionRefresh = refresh
+        await refresh.value
+    }
+
     func viewerMetadata(thread: String?, project: ProjectContext?, viewer: UUID? = nil) -> BridgeValue {
         var value = metadata.object ?? [:]
-        let owner = viewer.flatMap { viewers[$0]?.thread == thread ? viewers[$0]?.owner : nil } ?? thread.flatMap { thread in viewers.values.first { $0.thread == thread }?.owner } ?? (thread == nil ? self : nil)
+        let connection = viewer.flatMap { viewers[$0]?.thread == thread ? viewers[$0] : nil }
+        let owner = connection?.owner ?? thread.flatMap { thread in viewers.values.first { $0.thread == thread }?.owner } ?? (thread == nil ? self : nil)
         var session = owner?.metadata["session"].object
         if let project { session?["context"] = MimicIntegration.context(project, profile: currentProfile()) }
         value["session"] = session.map(BridgeValue.object) ?? .null
         value["activities"] = .array(records.map(\.metadata)); value["busy"] = .bool(busy); value["protocolVersion"] = .number(3)
-        let developer = project?.developerDirectory ?? EnvironmentInspector.capture("/usr/bin/xcode-select", ["-p"]).1
-        let version = Self.version(developer)
+        let version = connection?.xcodeVersion ?? project?.developerDirectory.map(Self.version) ?? cachedDefaultViewerVersion
         value["inputOwner"] = owner?.touchLease.map { .string($0.viewer.uuidString) } ?? .null
         value["visible"] = .bool((Int(version.split(separator: ".").first ?? "0") ?? 0) >= 27)
         value["version"] = .string(version)
         return .object(value)
     }
-    func attachViewer(_ viewer: UUID, thread: String, project: ProjectContext?, device: UUID, request: UUID) async throws -> BridgeValue {
+    func attachViewer(_ viewer: UUID, thread: String, project: ProjectContext?, device: UUID, request: UUID, isCurrent: (() -> Bool)? = nil) async throws -> BridgeValue {
         guard !stopped, project.map(accepts) ?? true else { throw BuildError.context }
         let developer = try await resolveDeveloper(project)
         guard !stopped, project.map(accepts) ?? true else { throw BuildError.context }
         guard supports(developer) else { throw AppleSimulatorError.unsupported }
-        guard let workspace = accessWorkspace(developer: developer) else { throw AppleSimulatorError.unsupported }
+        guard let workspace = accessWorkspace(project: project, developer: developer) else { throw AppleSimulatorError.unsupported }
+        let devices = try await catalogue(developer)
+        guard !stopped, project.map(accepts) ?? true, isCurrent?() ?? true, devices.contains(where: { $0.id == device && $0.runtime.hasPrefix("iOS ") }) else { throw BuildError.context }
+        do { try viewerPreferences.save(project: project, developer: developer, workspace: workspace, deviceID: device) }
+        catch { accessScope = accessIdentity(project, developer); accessError = "preferencesWriteFailed"; throw BuildError.unavailable }
         if let existing = viewers[viewer], existing.thread != thread { throw BuildError.context }
         detachViewer(viewer, thread: thread)
-        let child = childOwner(device: device, developer: developer); child.authorizationWorkspace = workspace
+        let child = childOwner(device: device, developer: developer)
         var activity: SimulatorActivity?
         if child.descriptor == nil {
             activity = child.localRecords.first { $0.kind == .start && $0.status.isPending }
-            if activity == nil { activity = try child.submitDevice(id: request, kind: .start, device: device, developer: developer, workspace: workspace) }
+            if activity == nil {
+                child.authorizationWorkspace = workspace
+                activity = try child.submitDevice(id: request, kind: .start, device: device, developer: developer, workspace: workspace)
+            }
         }
-        viewers[viewer] = Viewer(thread: thread, owner: child, visible: true, at: now()); child.heartbeatAt = now()
+        viewers[viewer] = Viewer(thread: thread, project: project, owner: child, xcodeVersion: Self.version(developer), visible: true, at: now())
+        child.heartbeatAt = now()
         startViewerTimer()
         return .object(["activity": activity?.metadata ?? .null, "state": viewerMetadata(thread: thread, project: project, viewer: viewer)])
     }
@@ -261,7 +362,8 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
     func viewerHeartbeat(_ viewer: UUID, thread: String, visible: Bool) throws -> BridgeValue {
         guard var value = viewers[viewer], value.thread == thread else { throw AppleSimulatorError.noSession }
         if !visible, value.owner.touchLease?.viewer == viewer { value.owner.retireInput() }
-        value.at = now(); value.visible = visible; viewers[viewer] = value; value.owner.heartbeatAt = now(); value.owner.video?.renew(viewer)
+        value.at = now(); value.visible = visible; viewers[viewer] = value; value.owner.heartbeatAt = now()
+        if visible { value.owner.video?.renew(viewer) } else { value.owner.video?.revoke(viewer) }
         updateVideoVisibility(value.owner)
         return viewerMetadata(thread: thread, project: nil, viewer: viewer)
     }
@@ -308,9 +410,12 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
     func viewerMasks(_ viewer: UUID, thread: String) async throws -> BridgeValue {
         guard let value = viewers[viewer], value.thread == thread, let descriptor = value.owner.descriptor, let developer = value.owner.ownerDeveloper else { throw AppleSimulatorError.noSession }
         let devices = try await catalogue(developer)
-        guard viewers[viewer]?.owner === value.owner, value.owner.descriptor?.id == descriptor.id else { throw AppleSimulatorError.noSession }
+        guard !stopped, viewers[viewer]?.attachment == value.attachment, value.owner.descriptor?.id == descriptor.id else { throw AppleSimulatorError.noSession }
         guard let identifier = devices.first(where: { $0.id == descriptor.deviceID })?.deviceTypeIdentifier else { return .null }
-        return SimulatorDeviceGeometry.masks(identifier: identifier, developer: developer)
+        let masks = await loadViewerMasks(identifier, developer)
+        // A reconnect can reuse both the viewer ID and the Apple session during rendering.
+        guard !stopped, viewers[viewer]?.attachment == value.attachment, value.owner.descriptor?.id == descriptor.id else { throw AppleSimulatorError.noSession }
+        return masks
     }
     func videoPoll(_ viewer: UUID, thread: String, after: UInt64, token: String? = nil) throws -> BridgeValue {
         guard let value = viewers[viewer], value.thread == thread, value.visible else { throw AppleSimulatorError.noSession }
@@ -407,7 +512,7 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
         guard let descriptor, let size = inputSize else { throw AppleSimulatorError.noSession }
         return .object(["sessionID": .string(descriptor.id.uuidString), "generation": .string(inputGeneration.uuidString),
                         "width": .number(size.width), "height": .number(size.height), "orientation": .string(orientation),
-                        "revision": .number(Double(publicRevision))])
+                        "revision": .number(Double(publicRevision)), "wheelLeadingMove": .bool(true)])
     }
 
     func inputEvent(_ viewer: UUID, thread: String, event: SimulatorTouchEvent) async throws -> BridgeValue {
@@ -415,9 +520,11 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
         let owner = value.owner
         guard !stopped, !owner.stopped, event.sessionID == owner.descriptor?.id, event.generation == owner.inputGeneration,
               let input = owner.input, !owner.inputSending else { throw AppleSimulatorError.noSession }
+        var firstMove: (x: Double, y: Double)?
         if event.phase == .down {
             guard !busy, !hasPending, mayAdmit(), mayStartInput(), event.sequence == 1, let size = owner.inputSize else { throw AppleSimulatorError.occupied }
             _ = try event.physicalPoint(width: size.width, height: size.height, orientation: owner.orientation)
+            firstMove = try event.physicalFirstMove(width: size.width, height: size.height, orientation: owner.orientation)
             owner.touchLease = TouchLease(viewer: viewer, gesture: event.gestureID, width: size.width, height: size.height, orientation: owner.orientation, sequence: 0)
         }
         guard var lease = owner.touchLease, !lease.closing, lease.viewer == viewer, lease.gesture == event.gestureID,
@@ -426,8 +533,14 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
         lease.sequence = event.sequence; owner.touchLease = lease
         owner.inputSending = true
         defer { owner.inputSending = false }
-        do { try await input.send(phase: event.phase, gesture: event.gestureID, x: point.x, y: point.y, timestamp: event.timestamp) }
-        catch { owner.retireInput(); throw AppleSimulatorError.connectionLost }
+        do {
+            // The helper paces the leading wheel movement and acknowledges the whole submission.
+            try await input.send(phase: event.phase, gesture: event.gestureID, x: point.x, y: point.y,
+                                 timestamp: event.timestamp, leadingMove: firstMove.map { CGPoint(x: $0.x, y: $0.y) })
+        } catch {
+            owner.retireInput()
+            throw AppleSimulatorError.connectionLost
+        }
         guard owner.touchLease?.gesture == event.gestureID, owner.touchLease?.closing == false,
               owner.inputGeneration == event.generation else { throw AppleSimulatorError.connectionLost }
         if event.phase == .up || event.phase == .cancel {
@@ -467,15 +580,43 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
 
     // MARK: - Admission and shared execution
 
+    /// Selecting a path, requesting Apple access and owning a ready session are independent facts.
+    func accessMetadata(project: ProjectContext?, developer: String) -> [String: BridgeValue] {
+        let resolution = viewerPreferences.resolution(project: project, developer: developer)
+        let selected = resolution.workspace?.resolvingSymlinksInPath()
+        let owners = [self] + Array(children.values)
+        let authorized = owners.first {
+            $0.authorizedDeveloper == developer && $0.authorizedWorkspace != nil &&
+                ($0.sharedView ? $0.authorizedWorkspace == selected : $0.authorizationProject == project)
+        }
+        let requesting = owners.contains {
+            $0.authorizationInFlight && ($0.sharedView ? $0.authorizationWorkspace?.resolvingSymlinksInPath() == selected : $0.authorizationProject == project)
+        }
+        let diagnostic = owners.filter { $0.authorizationWorkspace?.resolvingSymlinksInPath() == selected }.flatMap(\.localRecords).filter { $0.developer == developer }.max(by: { $0.createdAt < $1.createdAt })?.connectionDiagnostic
+        let ownPicker = accessScope == accessIdentity(project, developer) ? accessPicker : nil
+        let dialogVisible = ownPicker?.visible == true
+        let state = dialogVisible ? "selectingWorkspace" : ownPicker != nil ? "workspaceSelectionRequested" : requesting ? "requestingAccess" : authorized != nil ? "authorized" : diagnostic != nil ? "failed" : "notRequested"
+        return ["workspaceSelected": .bool(selected != nil), "workspaceAuthorized": .bool(authorized != nil),
+                "workspaceName": selected.map { .string($0.lastPathComponent) } ?? .null,
+                "workspaceSource": resolution.source.map(BridgeValue.string) ?? .null,
+                "workspaceIssue": (accessScope == accessIdentity(project, developer) ? accessError : nil).map(BridgeValue.string) ?? resolution.issue.map(BridgeValue.string) ?? .null,
+                "selectedDeviceID": resolution.deviceID.map { .string($0.uuidString) } ?? .null,
+                "viewerSelectionVersion": .number(1),
+                "sessionReady": .bool(authorized?.descriptor != nil && authorized?.frame != nil),
+                "authorizationState": .string(state), "authorizationPending": .bool(dialogVisible || requesting),
+                "humanDialog": .bool(dialogVisible), "authorizationError": (accessScope == accessIdentity(project, developer) ? accessError : nil).map(BridgeValue.string) ?? .null,
+                "connectionDiagnostic": diagnostic?.metadata ?? .null]
+    }
     func configuration(project: ProjectContext?) async throws -> BridgeValue {
         let developer = try await resolveDeveloper(project)
         guard project.map(accepts) ?? true else { throw BuildError.context }
         let version = Self.version(developer)
         let system = ProcessInfo.processInfo.operatingSystemVersion
-        let availability = AppleSimulatorAvailability.evaluate(selectedXcodeVersion: version, macOSMajor: system.majorVersion, macOSMinor: system.minorVersion, nativeToolsAvailable: driver != nil && ownerProject == project)
         let devices = Int(version.split(separator: ".").first ?? "0") ?? 0 >= 27 ? try await catalogue(developer) : []
         guard project.map(accepts) ?? true else { throw BuildError.context }
-        return .object(["context": project.map { MimicIntegration.context($0, profile: currentProfile()) } ?? .null, "developer": .string(developer), "version": .string(version), "availability": .string(availability.rawValue), "devices": try BridgeValue.encode(devices.filter { $0.runtime.hasPrefix("iOS ") }), "deviceProfiles": SimulatorDeviceGeometry.profiles(devices: devices, developer: developer), "protocolVersion": .number(3), "capabilities": .object(["version": .number(3), "keys": .array([.string("backspace"), .string("return")]), "forwardDelete": .bool(false), "directInputReady": .bool(false), "geometry": .string("logical-points"), "adaptiveVideo": .bool(true)]), "recentIDs": .array(recentIDs(developer).map { .string($0.uuidString) }), "authorizationPending": .bool(accessPicker != nil), "authorizationError": accessError.map(BridgeValue.string) ?? .null, "workspaceAuthorized": .bool(accessWorkspace(developer: developer) != nil), "visible": .bool(Int(version.split(separator: ".").first ?? "0") ?? 0 >= 27), "state": metadata])
+        let access = accessMetadata(project: project, developer: developer)
+        let availability = AppleSimulatorAvailability.evaluate(selectedXcodeVersion: version, macOSMajor: system.majorVersion, macOSMinor: system.minorVersion, nativeToolsAvailable: access["sessionReady"] == .bool(true))
+        return .object(["context": project.map { MimicIntegration.context($0, profile: currentProfile()) } ?? .null, "developer": .string(developer), "version": .string(version), "availability": .string(availability.rawValue), "devices": try BridgeValue.encode(devices.filter { $0.runtime.hasPrefix("iOS ") }), "deviceProfiles": SimulatorDeviceGeometry.profiles(devices: devices, developer: developer), "protocolVersion": .number(3), "capabilities": .object(["version": .number(3), "keys": .array([.string("backspace"), .string("return")]), "forwardDelete": .bool(false), "directInputReady": .bool(false), "geometry": .string("logical-points"), "adaptiveVideo": .bool(true)]), "recentIDs": .array(recentIDs(developer).map { .string($0.uuidString) }), "visible": .bool(Int(version.split(separator: ".").first ?? "0") ?? 0 >= 27), "state": metadata].merging(access, uniquingKeysWith: { _, value in value }))
     }
     func submit(id: UUID, kind: SimulatorActivity.Kind, project: ProjectContext, device: UUID, sessionID: UUID? = nil, action: AppleSimulatorAction? = nil, revision: UInt64? = nil, appRequest: SimulatorAppRequest? = nil) async throws -> SimulatorActivity {
         guard !hasContinuousInput else { throw AppleSimulatorError.occupied }
@@ -507,7 +648,11 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
             guard descriptor == nil, !localRecords.contains(where: { $0.kind == .start && $0.status.isPending }) else { throw AppleSimulatorError.occupied }
         } else {
             guard descriptor?.id == sessionID, descriptor?.deviceID == device, (ownerProject == project || sharedView && accepts(project)) else { throw AppleSimulatorError.noSession }
-            if kind != .close { guard frame != nil, !localRecords.contains(where: { $0.status == .unknown && !$0.queueReleased }) else { throw AppleSimulatorError.connectionLost } }
+            if kind != .close {
+                // HID invalidates the last Apple frame. Capture is how an agent obtains a new one.
+                guard (kind == .refresh || frame != nil),
+                      !localRecords.contains(where: { $0.status == .unknown && !$0.queueReleased }) else { throw AppleSimulatorError.connectionLost }
+            }
         }
         if kind == .action { guard let action, revision == publicRevision else { throw AppleSimulatorError.arguments }; try frame?.validate(action) }
         let developer = kind == .close ? ownerDeveloper ?? (project.developerDirectory ?? "") : try await resolveDeveloper(project)
@@ -551,12 +696,17 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
         }
         return Data(HMAC<SHA256>.authenticationCode(for: try JSONEncoder().encode(components), using: fingerprintKey))
     }
+    private func enterConnectionStep(_ step: SimulatorConnectionDiagnostic.Step, activity id: UUID) {
+        guard let index = localRecords.firstIndex(where: { $0.id == id }) else { return }
+        localRecords[index].connectionStep = step
+    }
     func start(_ record: SimulatorActivity) {
         if let child = children.values.first(where: { $0.localRecords.contains { $0.id == record.id } }) { child.start(record); return }
         guard !busy, !stopped, localRecords.first(where: { $0.id == record.id })?.status == .queued else { return }
         activeID = record.id; update(record.id, status: .preparing)
         Task {
             var nativeCallStarted = false
+            var connectionStep: SimulatorConnectionDiagnostic.Step? = record.kind == .start ? .connect : record.kind == .refresh ? .capture : nil
             do {
                 if record.kind != .close && record.deviceOnly != true {
                     guard record.profileID == currentProfile()?.id, record.profileRevision == currentProfile()?.revision else { throw BuildError.context }
@@ -568,14 +718,25 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
                 try persist()
                 if record.kind == .start {
                     let connection = makeDriver(); driver = connection
+                    enterConnectionStep(.connect, activity: record.id)
                     try await connection.connect(developerDirectory: record.developer)
                     let access = authorizationWorkspace ?? URL(fileURLWithPath: record.project.workspace)
-                    try await connection.authorize(workspace: access)
+                    connectionStep = .authorize
+                    enterConnectionStep(.authorize, activity: record.id)
+                    authorizationProject = record.project; authorizationInFlight = true; objectWillChange.send()
+                    do { try await connection.authorize(workspace: access) }
+                    catch { authorizationInFlight = false; throw error }
+                    authorizationInFlight = false
+                    authorizedWorkspace = access.resolvingSymlinksInPath(); authorizedDeveloper = record.developer
                     guard record.deviceOnly == true || accepts(record.project), !stopped else { throw BuildError.context }
                     nativeCallStarted = true
+                    connectionStep = .startSession
+                    enterConnectionStep(.startSession, activity: record.id)
                     descriptor = try await connection.startSession(deviceID: record.deviceID, workspace: sharedView ? nil : URL(fileURLWithPath: record.project.workspace))
                     publicRevision = 1
                     ownerProject = record.project; ownerDeveloper = record.developer
+                    connectionStep = .capture
+                    enterConnectionStep(.capture, activity: record.id)
                     frame = try await connection.capture(try sessionID(record))
                     orientation = frame!.width > frame!.height ? "landscapeLeft" : "portrait"
                     heartbeatAt = now(); beginLease(); didUseDevice(record.deviceID, record.developer)
@@ -583,13 +744,16 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
                     let id = try sessionID(record)
                     guard let driver else { throw AppleSimulatorError.noSession }
                     if record.kind == .action {
-                        guard let action = pending[record.id]?.0, let revision = pending[record.id]?.1, publicRevision == revision else { throw AppleSimulatorError.arguments }
-                        try frame?.validate(action); let nativeRevision = frame!.revision; frame = nil; nativeCallStarted = true
+                        guard let action = pending[record.id]?.0, let revision = pending[record.id]?.1,
+                              publicRevision == revision, let previousFrame = frame else { throw AppleSimulatorError.arguments }
+                        try previousFrame.validate(action)
+                        frame = nil
                         if case .orientation = action {
                             inputGeneration = UUID()
                             if let input { await input.stop(); guard input.stopped else { throw AppleSimulatorError.connectionLost }; self.input = nil }
                         }
-                        frame = try await driver.perform(id, action: action, revision: nativeRevision); publicRevision += 1
+                        nativeCallStarted = true
+                        frame = try await driver.perform(id, action: action, revision: previousFrame.revision); publicRevision += 1
                         if case let .orientation(value) = action { orientation = value.rawValue; video?.orientation(value.rawValue) }
                     } else if record.kind == .launch || record.kind == .deeplink {
                         guard let app = appRequests[record.id] else { throw BuildError.context }
@@ -614,21 +778,24 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
                             let result = await Task.detached { EnvironmentInspector.boundedCapture("/usr/bin/xcrun", command, environment: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "DEVELOPER_DIR": developer, "LANG": "en_US.UTF-8"], timeout: 30, maximumBytes: 64 * 1024) }.value
                             guard result.0 == 0 else { throw AppleSimulatorError.connectionLost }
                         }
-                        frame = try await driver.capture(id); publicRevision += 1
+                        nativeCallStarted = false
+                        frame = try await captureAfterMutation(driver, id: id); publicRevision += 1
                     } else if record.kind == .install {
                         try await validateInstallContext(record)
                         let workspace = URL(fileURLWithPath: record.project.workspace)
                         if descriptor?.workspace?.resolvingSymlinksInPath() != workspace.resolvingSymlinksInPath() {
                             try await driver.authorize(workspace: workspace)
                             try await validateInstallContext(record)
-                            frame = nil; nativeCallStarted = true
+                            frame = nil
                             try await driver.close(id)
                             descriptor = try await driver.startSession(deviceID: record.deviceID, workspace: workspace)
                         }
                         try await validateInstallContext(record)
                         let installID = try sessionID(record, allowReplacement: true)
                         frame = nil; nativeCallStarted = true
-                        try await driver.install(installID); frame = try await driver.capture(installID); publicRevision += 1
+                        try await driver.install(installID)
+                        nativeCallStarted = false
+                        frame = try await captureAfterMutation(driver, id: installID); publicRevision += 1
                     } else if record.kind == .refresh {
                         frame = nil; nativeCallStarted = true; frame = try await driver.capture(id)
                     } else {
@@ -637,23 +804,27 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
                 }
                 update(record.id, status: .succeeded)
             } catch {
+                let diagnostic = connectionStep.map { SimulatorConnectionDiagnostic.wrapping(error, step: $0) }
+                if let index = localRecords.firstIndex(where: { $0.id == record.id }) { localRecords[index].connectionDiagnostic = diagnostic }
                 if nativeCallStarted { frame = nil }
+                if frame == nil || record.kind == .close {
+                    // A broken viewer has no usable session. Keep the uncertainty in the
+                    // activity ledger so recovery never needs another call to that viewer.
+                    await driver?.disconnect()
+                    clearSession()
+                }
                 if record.kind == .close {
-                    // Closing only retires this connection. Once disconnected, it cannot
-                    // own the FIFO; an uncertain device command still requires release.
-                    await driver?.disconnect(); clearSession()
                     update(record.id, status: .failed, error: "connectionLost")
                 } else {
-                    if record.kind == .start || record.kind == .refresh {
-                        // Retire even a session whose frame capture failed. No app
-                        // mutation was submitted, so this disconnected viewer cannot
-                        // keep Git, builds and other tasks blocked indefinitely.
-                        await driver?.disconnect(); clearSession()
+                    if [.start, .refresh].contains(record.kind) {
+                        // Viewer lifecycle and capture do not submit an app mutation.
                         if let index = localRecords.firstIndex(where: { $0.id == record.id }) { localRecords[index].queueReleased = true }
                     }
-                    update(record.id, status: nativeCallStarted ? .unknown : .failed, error: nativeCallStarted ? "connectionLost" : error is BuildError ? "context" : "requiresNativeAccess")
+                    let observationUnavailable = (error as? AppleSimulatorError) == .observationUnavailable
+                    let uncertain = nativeCallStarted && !observationUnavailable
+                    let code = observationUnavailable ? "observationUnavailable" : uncertain ? "connectionLost" : error is BuildError ? "context" : "unavailable"
+                    update(record.id, status: uncertain ? .unknown : .failed, error: diagnostic?.errorCode ?? code)
                 }
-                if descriptor == nil { await driver?.disconnect(); driver = nil }
             }
             if let index = localRecords.firstIndex(where: { $0.id == record.id }), frame != nil { localRecords[index].resultRevision = publicRevision }
             if let completed = activity(record.id) { onAgentOperation(completed) }
@@ -661,6 +832,11 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
             pending[record.id] = nil; activeID = nil; try? persist(); schedule()
             if stopped { await cleanupForExit() }
         }
+    }
+    /// A lost frame after a confirmed mutation does not make the command's outcome uncertain.
+    private func captureAfterMutation(_ driver: any SimulatorNativeDriver, id: UUID) async throws -> SimulatorFrame {
+        do { return try await driver.capture(id) }
+        catch { throw AppleSimulatorError.observationUnavailable }
     }
     /// Authorization and replacement of an Apple session can suspend while the chat/profile changes.
     private func validateInstallContext(_ record: SimulatorActivity) async throws {
@@ -680,16 +856,35 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
         guard descriptor?.id == sessionID, let frame, !busy else { throw AppleSimulatorError.occupied }; heartbeatAt = now(); var payload = frame.payload.object ?? [:]; payload["revision"] = .number(Double(publicRevision)); return .object(payload)
     }
     func heartbeat(_ id: UUID) throws { if let child = children.values.first(where: { $0.descriptor?.id == id }) { try child.heartbeat(id); return }; guard descriptor?.id == id else { throw AppleSimulatorError.noSession }; heartbeatAt = now() }
-    /// A human checks Xcode first, then explicitly releases an uncertain operation. No native mutation is replayed.
+    /// After the user checks Xcode, retire our connection even if Xcode cannot acknowledge session close.
+    /// The original command keeps its unknown result and is never replayed.
     func releaseUnknown(_ id: UUID) async throws {
         if let child = children.values.first(where: { $0.activity(id) != nil }) { try await child.releaseUnknown(id); return }
-        guard activeID == nil, let index = localRecords.firstIndex(where: { $0.id == id && $0.status == .unknown && !$0.queueReleased }) else { throw AppleSimulatorError.arguments }
-        if let descriptor, let driver { try await driver.close(descriptor.id) }
-        await driver?.disconnect(); clearSession(); localRecords[index].queueReleased = true; try persist(); schedule()
+        guard let record = activity(id), record.status == .unknown else { throw AppleSimulatorError.arguments }
+        // A lost panel response must not turn a completed recovery into an error on retry.
+        if record.queueReleased { return }
+        guard !stopped, activeID == nil, !reading else { throw AppleSimulatorError.occupied }
+        activeID = id
+        defer {
+            activeID = nil
+            schedule()
+            if stopped { Task { await cleanupForExit() } }
+        }
+        if let descriptor, let driver { try? await driver.close(descriptor.id) }
+        await driver?.disconnect()
+        clearSession()
+
+        guard let index = localRecords.firstIndex(where: { $0.id == id }) else { throw AppleSimulatorError.arguments }
+        localRecords[index].queueReleased = true
+        do { try persist() }
+        catch {
+            localRecords[index].queueReleased = false
+            throw error
+        }
     }
     func stop() {
         retireInput()
-        stopped = true; accessPicker?.cancel(nil); accessPicker = nil; leaseTimer?.cancel(); viewerTimer?.cancel(); video?.stop(); for child in children.values { child.stop() }
+        stopped = true; accessPicker?.cancel(); accessPicker = nil; leaseTimer?.cancel(); viewerTimer?.cancel(); video?.stop(); for child in children.values { child.stop() }
         for index in localRecords.indices where localRecords[index].status == .queued { localRecords[index].status = .cancelled; pending[localRecords[index].id] = nil }
         try? persist(); Task { await cleanupForExit() }
     }
@@ -741,6 +936,7 @@ extension Xcode27SimulatorConnection: SimulatorNativeDriver {
                 Task { completedRecordings[id] = await recording.finish(interrupted: true) }
             }
         }
+        authorizationInFlight = false; authorizedWorkspace = nil; authorizedDeveloper = nil; authorizationProject = nil
         retireInput(); video?.stop(); video = nil; descriptor = nil; frame = nil; inputSize = nil; driver = nil; ownerProject = nil; ownerDeveloper = nil; leaseTimer?.cancel(); leaseTimer = nil
     }
     private func update(_ id: UUID, status: BuildStatus, error: String? = nil) { if let index = localRecords.firstIndex(where: { $0.id == id }) { localRecords[index].status = status; localRecords[index].errorCode = error; try? persist() } }

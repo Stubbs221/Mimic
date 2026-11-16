@@ -35,6 +35,8 @@ public struct BuildResult: Codable, Sendable {
     public var executionEnvironment: BridgeValue?
     public var processOutcome: String?
     public var cancellationOutcome: String?
+    public var runDiagnostic: XcodeRunDiagnostic?
+    public var xcodeRecovery: XcodeRecoveryObservation?
     public var extractionRevision: Int?
     public var verification: TestVerification?
     public var sourceProvenance: SourceProvenance?
@@ -66,6 +68,8 @@ public enum BuildResultReader {
         result.sourceProvenance = record.sourceProvenance
         result.processOutcome = record.processOutcome ?? record.status.rawValue
         result.cancellationOutcome = record.cancellationOutcome
+        result.runDiagnostic = record.runDiagnostic
+        result.xcodeRecovery = record.xcodeRecovery
         result.extractionRevision = 1
         result.executionEnvironment = record.toolchainEnvironment
         if record.parameters.operation == .test { result.verification = TestVerificationReader.verify(record: record, nodes: nil, summary: nil, detailsComplete: false) }

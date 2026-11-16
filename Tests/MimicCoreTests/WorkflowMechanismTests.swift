@@ -48,6 +48,6 @@ struct WorkflowMechanismTests {
         do { try WorkflowContract.validate(["selectionID": .string(UUID().uuidString), "limit": .number(101)], method: "get_test_selection"); Issue.record("accepted invalid limit") }
         catch let error as WorkflowFieldError { #expect(error.field == "limit" && error.limit == 100) }
         #expect(WorkflowContract.rules.keys.sorted() == WorkflowContract.tools.sorted())
-        #expect(AgentWorkflow.schemaRevision == 4)
+        #expect(AgentWorkflow.schemaRevision == 5)
     }
 }

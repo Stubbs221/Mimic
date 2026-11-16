@@ -22,7 +22,23 @@ struct CIWorkflowToolTests {
         #expect(catalogue.inputSchema.objectValue?["properties"]?.objectValue?["parameters"]?.objectValue?["properties"]?.objectValue?["backend"]?.objectValue?["enum"] == .array([.string("cli")]))
         let run = try #require(tools.first { $0.name == "run_verified_tests" })
         #expect(run.inputSchema.objectValue?["required"]?.arrayValue?.contains(.string("enqueue")) == false)
-        #expect(AgentWorkflow.schemaRevision == 4)
+        #expect(AgentWorkflow.schemaRevision == 6)
+    }
+    @Test func diagnosticRequiresExplicitConsentAndBuildForTestingIsCLIMutation() throws {
+        let tools = MimicMCPMain.tools()
+        let diagnostic = try #require(tools.first { $0.name == "get_ci_job_diagnostic" })
+        #expect(diagnostic.annotations.readOnlyHint == true)
+        let build = try #require(tools.first { $0.name == "build_for_testing" })
+        #expect(build.annotations.readOnlyHint == false)
+        #expect(build.inputSchema.objectValue?["properties"]?.objectValue?["parameters"]?.objectValue?["properties"]?.objectValue?["backend"]?.objectValue?["enum"] == .array([.string("cli")]))
+        let fields: [String: BridgeValue] = ["snapshotID": .string(UUID().uuidString), "projectID": .number(272), "pipelineID": .number(2886895), "jobID": .number(18335835), "sha": .string("pinned"), "userAuthorized": .bool(true)]
+        try WorkflowContract.validate(fields, method: "get_ci_job_diagnostic")
+        for key in fields.keys {
+            var missing = fields; missing[key] = nil
+            #expect(throws: WorkflowFieldError.self) { try WorkflowContract.validate(missing, method: "get_ci_job_diagnostic") }
+        }
+        var denied = fields; denied["userAuthorized"] = .bool(false)
+        #expect(throws: WorkflowFieldError.self) { try WorkflowContract.validate(denied, method: "get_ci_job_diagnostic") }
     }
     @Test func blockedFieldErrorsAreErrorsAndRetainStructuredRecovery() throws {
         let payload = WorkflowFieldError("busy", field: "enqueue", existingActivityID: UUID()).payload

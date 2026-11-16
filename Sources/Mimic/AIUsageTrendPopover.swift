@@ -36,7 +36,7 @@ final class AIUsageTrendPopoverController: NSObject, NSPopoverDelegate {
     private let hosting: NSHostingView<AIUsageTrendDetail>
     private weak var anchor: NSView?
     private var presenting = false
-    private var choice = PanelAppearance.legacy
+    private var choice = PanelAppearance.tileGrid
     private let retro = NativeRetroPopoverController<AIUsageTrendDetail>()
 
     init(provider: AIProvider, state: AIUsageTrendPopoverState) {

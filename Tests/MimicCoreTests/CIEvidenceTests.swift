@@ -10,7 +10,8 @@ import Testing
 private actor EvidenceHTTPFixture: CIHTTPTransport {
     var requests: [URLRequest] = []
     let partial: Bool
-    init(partial: Bool = false) { self.partial = partial }
+    let wrongIdentity: Bool
+    init(partial: Bool = false, wrongIdentity: Bool = false) { self.partial = partial; self.wrongIdentity = wrongIdentity }
     func send(_ request: URLRequest) async throws -> CIHTTPResponse {
         requests.append(request)
         let path = request.url!.path, query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems ?? []
@@ -24,7 +25,12 @@ private actor EvidenceHTTPFixture: CIHTTPTransport {
         else if path.hasSuffix("/test_report") { body = #"{"test_suites":[{"name":"Suite","test_cases":[{"name":"testA","classname":"Suite","status":"failed","system_output":"DO-NOT-RETAIN","stack_trace":"DO-NOT-RETAIN"}]}]}"#; next = nil }
         else if path.hasSuffix("/bridges") { body = "[]"; next = nil }
         else { body = #"{"id":7,"project_id":9,"status":"failed","sha":"pinned","ref":"feature/fixture","web_url":"https://ci.example.invalid/pipelines/7"}"#; next = nil }
-        return .init(data: Data(body.utf8), status: 200, nextPage: next)
+        var data = Data(body.utf8)
+        if path.hasSuffix("/jobs"), var jobs = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            for index in jobs.indices { jobs[index]["pipeline"] = ["id": 7, "project_id": 9, "sha": wrongIdentity ? "foreign" : "pinned"] }
+            data = try JSONSerialization.data(withJSONObject: jobs)
+        }
+        return .init(data: data, status: 200, nextPage: next)
     }
 }
 
@@ -62,7 +68,12 @@ actor EvidenceGraphFixture: CIHTTPTransport {
         default:
             body = ["id": pipeline, "project_id": 9, "status": "failed", "sha": pipeline == 7 ? "pinned" : "child-sha", "ref": "feature/fixture", "web_url": "https://ci.example.invalid/pipelines/\(pipeline)"]
         }
-        return .init(data: try JSONSerialization.data(withJSONObject: body), status: 200)
+        var value = body
+        if endpoint == "jobs", var jobs = body as? [[String: Any]] {
+            for index in jobs.indices { jobs[index]["pipeline"] = ["id": pipeline, "project_id": 9, "sha": pipeline == 7 ? "pinned" : "child-sha"] }
+            value = jobs
+        }
+        return .init(data: try JSONSerialization.data(withJSONObject: value), status: 200)
     }
 }
 
@@ -79,8 +90,11 @@ struct CIEvidenceTests {
         #expect(evidence.complete && evidence.selectedSHA == "pinned")
         #expect(evidence.items.filter { $0.kind == "job" }.count == 2)
         #expect(evidence.items.filter { $0.kind == "test" }.count == 1)
-        #expect(evidence.items.first { $0.kind == "job" }?.facts["retryRelationship"] == .string("unknown"))
-        #expect(evidence.items.first { $0.kind == "job" }?.facts["xcode"] == .null)
+        #expect(evidence.items.first { $0.kind == "job" }?.facts["retryRelationship"] == .string("noneFound"))
+        let job = try #require(evidence.items.first { $0.kind == "job" })
+        #expect(job.facts["retrySearch"]["complete"] == .bool(true))
+        #expect(job.facts["retrySearch"]["include_retried"] == .bool(true) && job.facts["retrySearch"]["pages"] == .array([.number(1), .number(2)]))
+        #expect(job.facts["xcode"] == .null)
         let bytes = try JSONEncoder().encode(evidence)
         #expect(!String(decoding: bytes, as: UTF8.self).contains("DO-NOT-RETAIN"))
         #expect(await transport.requests.allSatisfy { $0.httpMethod == "GET" && !$0.url!.path.contains("trace") && !$0.url!.path.contains("retry") && !$0.url!.path.contains("latest") })
@@ -89,7 +103,16 @@ struct CIEvidenceTests {
         let connection = GitLabConnection(baseURL: URL(string: "https://ci.example.invalid")!, projectID: 9, projectPath: "fixture/app"), transport = EvidenceHTTPFixture(partial: true)
         let result = try await GitLabClient(transport: transport).evidence(snapshot: snapshot(connection: connection), connection: connection, token: "fixture")
         #expect(!result.complete && result.sources.contains { $0.error == "forbidden" })
+        let job = try #require(result.items.first { $0.kind == "job" })
+        #expect(job.facts["retryRelationship"] == .string("unknown") && job.facts["retrySearch"]["complete"] == .bool(false))
         #expect(result.items.contains { $0.kind == "job" && $0.facts["status"] == .string("failed") })
+    }
+    @Test func foreignPipelineIdentityCannotProveAbsenceOfRetries() async throws {
+        let connection = GitLabConnection(baseURL: URL(string: "https://ci.example.invalid")!, projectID: 9, projectPath: "fixture/app"), transport = EvidenceHTTPFixture(wrongIdentity: true)
+        let result = try await GitLabClient(transport: transport).evidence(snapshot: snapshot(connection: connection), connection: connection, token: "fixture")
+        let job = try #require(result.items.first { $0.kind == "job" })
+        #expect(job.facts["retryRelationship"] == .string("unknown") && job.facts["retrySearch"]["complete"] == .bool(false))
+        #expect(job.facts["retryCandidates"] == .array([]))
     }
     @Test func snapshotPersistsOriginalIdentity() throws {
         let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(UUID().uuidString)
@@ -102,10 +125,10 @@ struct CIEvidenceTests {
     @Test(arguments: EvidenceGraphFixture.Mode.allCases) func graphBoundsAndUnknownRelationships(mode: EvidenceGraphFixture.Mode) async throws {
         let connection = GitLabConnection(baseURL: URL(string: "https://ci.example.invalid")!, projectID: 9, projectPath: "fixture/app"), transport = EvidenceGraphFixture(mode)
         let result = try await GitLabClient(transport: transport).evidence(snapshot: snapshot(connection: connection), connection: connection, token: "fixture")
-        #expect(result.complete == (mode == .child))
+        #expect(result.complete == ([.child, .empty, .ambiguous].contains(mode)))
         #expect(result.items.filter { $0.kind == "pipeline" }.count <= 50)
         let job = try #require(result.items.first { $0.kind == "job" })
-        #expect(job.facts["status"] == .string("failed") && job.facts["retryRelationship"] == .string("unknown"))
+        #expect(job.facts["status"] == .string("failed") && job.facts["retryRelationship"] == .string("candidatesUnconfirmed"))
         #expect(job.facts["retryCandidates"] == .array([.number(72)]))
         switch mode {
         case .child: #expect(result.items.contains { $0.pipelineID == 8 && $0.kind == "test" })
@@ -115,7 +138,11 @@ struct CIEvidenceTests {
             #expect(suite.facts["jobRelationship"] == .string("unknown") && suite.facts["jobCandidates"] == .array([.number(71), .number(72)]))
             #expect(!result.items.contains { $0.kind == "test" })
         case .rateLimited: #expect(result.sources.contains { $0.error == "rateLimited" })
-        case .empty: #expect(result.sources.contains { $0.error == "emptyReport" })
+        case .empty:
+            #expect(result.testSelectionEvidence == "insufficient")
+            let sources = result.sources.filter { $0.path.hasSuffix("/test_report") }
+            #expect(sources.count == 1 && sources[0].complete && sources[0].reportState == "empty" && sources[0].error == nil)
+            #expect(result.evidenceGaps?.contains("9/7:emptyReport") == true)
         }
         #expect(await transport.requests.allSatisfy { $0.httpMethod == "GET" && !$0.url!.path.contains("latest") && !$0.url!.path.contains("trace") })
     }

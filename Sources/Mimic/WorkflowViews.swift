@@ -43,7 +43,7 @@ struct ReadinessView: View {
                     EmptyView()
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(text("ready.no"), systemImage: "exclamationmark.circle").mimicFont(.body, weight: .medium).foregroundStyle(.orange)
+                        Label(text("ready.no"), systemImage: "exclamationmark.circle").mimicFont(.body, weight: .medium).mimicForeground(.warning)
                         Text(missing.joined(separator: ", ")).mimicFont(.caption).textSelection(.enabled)
                         Button(text("ready.open.settings")) { self.model.openSettings(group: .environment) }
                     }
@@ -80,12 +80,12 @@ struct GeneratorForm: View {
                     Text(text("generator.name")).mimicFont(.caption, weight: .medium)
                     TextField(text("generator.name.placeholder"), text: self.$model.generatorName).textFieldStyle(.roundedBorder).mimicInput().accessibilityLabel(text("generator.name"))
                     Text(text("generator.name.hint")).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if !self.model.generatorName.isEmpty, !GenerationRequest.validName(self.model.generatorName) { Text(text("generator.name.invalid")).mimicFont(.caption).foregroundStyle(.orange) }
+                    if !self.model.generatorName.isEmpty, !GenerationRequest.validName(self.model.generatorName) { Text(text("generator.name.invalid")).mimicFont(.caption).mimicForeground(.warning) }
                 }.disabled(self.model.switchingBranch)
             }
             ReadinessView(model: self.model, action: .generation)
             CommandDisclosure(model: self.model, action: .generation)
-            if !self.model.generationError.isEmpty { Text(self.model.generationError).mimicFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if !self.model.generationError.isEmpty { Text(self.model.generationError).mimicFont(.caption).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true) }
             Button(text("generator.preview")) { self.model.previewGeneration() }.buttonStyle(MimicButtonStyle())
                 .disabled(!self.model.canLaunchTool(.generation) || !GenerationRequest.validName(self.model.generatorName) || self.model.planningGeneration)
             if self.model.planningGeneration { HStack { ProgressView().controlSize(.small); Text(text("generator.planning")).mimicFont(.caption) } }
@@ -98,7 +98,7 @@ struct GeneratorForm: View {
                                 Image(systemName: file.exists ? "exclamationmark.circle" : "doc.badge.plus").foregroundStyle(file.exists ? Color.orange : .secondary)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(file.path).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                    if file.exists { Text(text("generator.file.exists")).mimicFont(.caption).foregroundStyle(.orange) }
+                                    if file.exists { Text(text("generator.file.exists")).mimicFont(.caption).mimicForeground(.warning) }
                                 }
                             }
                         }

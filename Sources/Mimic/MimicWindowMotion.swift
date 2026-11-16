@@ -27,7 +27,7 @@ struct MimicWindowRoot<Content: View>: View {
         self.content.environment(\.mimicMotionSettings, self.settings)
             .environment(\.mimicPresentationVisible, self.presentation.interactive)
             .modifier(MimicTextSizingRoot())
-            .environment(\.mimicPanelAppearance, self.appearance?.selection ?? .legacy)
+            .environment(\.mimicPanelAppearance, self.appearance?.selection ?? .tileGrid)
             .foregroundStyle(Color(nsColor: self.appearance?.selection.isRetro == true ? NativeRetro.color("ink", appearance: self.appearance!.selection) : self.appearance?.selection == .tileGrid ? MimicTheme.adaptive("ink") : .labelColor))
             .tint(Color(nsColor: self.appearance?.selection.isRetro == true ? NativeRetro.color("accent", appearance: self.appearance!.selection) : self.appearance?.selection == .tileGrid ? MimicTheme.adaptive("accent") : .systemIndigo))
             .progressViewStyle(MimicActivityProgressStyle())

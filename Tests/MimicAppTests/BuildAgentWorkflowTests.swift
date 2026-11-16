@@ -92,6 +92,21 @@ import MimicCore
         #expect(fixture.builds.records.isEmpty)
     }
 
+    @Test func buildForTestingReadinessRequiresTestPlanDiscoveryWithoutTestIDs() async throws {
+        let fixture = try Fixture(); defer { fixture.cleanup() }
+        let context = MimicIntegration.context(fixture.project)
+        var arguments: [String: BridgeValue] = ["context": context, "operation": .string("build-for-testing"), "parameters": try fixture.payload(fixture.parameters), "simulatorConfirmed": .bool(false)]
+        let start = try await fixture.integration.buildRequest(.init(method: "start_build_configuration", parameters: ["context": context, "scheme": .string("Fixture"), "includeTestPlans": .bool(true)]))
+        arguments["configurationQueryID"] = start["queryID"]
+        for _ in 0..<100 {
+            if try await fixture.integration.buildRequest(.init(method: "get_build_readiness", parameters: arguments))["status"] == .string("ready") { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(try await fixture.integration.buildRequest(.init(method: "get_build_readiness", parameters: arguments))["status"] == .string("ready"))
+        #expect(fixture.builds.records.isEmpty)
+        arguments["operation"] = .string("test")
+        await #expect(throws: BuildError.testsRequired) { try await fixture.integration.buildRequest(.init(method: "get_build_readiness", parameters: arguments)) }
+    }
     @Test func workflowIdempotencyWaitTimeoutAndObserverCancellationAreIndependent() async throws {
         let fixture = try Fixture(); defer { fixture.cleanup() }
         let id = UUID(), workflow = UUID().uuidString

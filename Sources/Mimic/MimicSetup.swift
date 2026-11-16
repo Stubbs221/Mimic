@@ -165,16 +165,14 @@ struct MimicSetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(text("setup.title")).mimicRetrofittedFont(.title2.bold(), role: .heading, bold: true).accessibilityAddTraits(.isHeader)
             Text(text(self.steps[self.setup.step])).mimicRetrofittedFont(.headline, role: .heading).accessibilityIdentifier("setup.step")
-            if model.appearance.selection.usesTileGrid {
-                HStack(spacing: 5) {
+            HStack(spacing: 5) {
                     ForEach(Array(steps.enumerated()), id: \.offset) { index, key in
                         VStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: theme.retro ? 0 : 2).fill(index <= setup.step ? theme.color("accent") : theme.color("line")).frame(height: 3)
+                            RoundedRectangle(cornerRadius: theme.retro ? 0 : 2).fill(index <= setup.step ? theme.color(.accent) : theme.color(.line)).frame(height: 3)
                             Text(text(key)).mimicRetrofittedFont(.system(size: 10), role: .caption).lineLimit(2)
                         }.accessibilityHidden(true)
                     }
                 }
-            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if self.uninstallMode && !self.setup.finished {
@@ -187,7 +185,7 @@ struct MimicSetupView: View {
                             Text(text("setup.project.detail"))
                             Text(self.model.project?.path ?? text("setup.project.none")).textSelection(.enabled)
                             Button(text("project.add")) { self.model.chooseProject() }.disabled(self.model.checking || self.model.switchingBranch)
-                            if !self.model.message.isEmpty { Text(self.model.message).foregroundStyle(.orange) }
+                            if !self.model.message.isEmpty { Text(self.model.message).mimicForeground(.warning) }
                         case 1:
                             Text(text("setup.codex.detail"))
                             Button(text("mcp.connect")) { Task { await self.setup.connect() } }.disabled(self.setup.working).accessibilityIdentifier("setup.connect")
@@ -228,7 +226,7 @@ struct MimicSetupView: View {
         }.padding(24).frame(minWidth: 560, minHeight: 520).disabled(self.model.updateReserved)
             .buttonStyle(MimicAuxiliaryButtonStyle())
             .onChange(of: self.model.selectedProjectPath) { _, _ in self.setup.selectionChanged() }
-            .background(theme.retro ? theme.color("paper") : model.appearance.selection == .tileGrid ? Color(nsColor: MimicTheme.adaptive("paper")) : Color(nsColor: .windowBackgroundColor))
+            .background(theme.retro ? theme.color(.paper) : Color(nsColor: MimicTheme.adaptive("paper")))
             .mimicRetrofittedFont(.body).mimicWindowChrome()
             .modifier(MimicAppearanceRoot(store: model.appearance))
             .mimicConfirmationDialog(text("setup.uninstall"), isPresented: self.$confirming, message: text("setup.uninstall.detail"), confirmation: text("setup.uninstall"), store: model.appearance) { Task { await self.setup.uninstall() } }

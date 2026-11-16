@@ -31,8 +31,10 @@ public enum SourceRevisionReader {
     public static func validate(exclusions: [String]) throws {
         guard exclusions.count <= 100, exclusions.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("/") && !$0.contains("\0") && !$0.split(separator: "/").contains("..") && !$0.hasPrefix(".git") }) else { throw BuildError.arguments }
     }
-    public static func entries(path: String, exclusions: [String] = []) throws -> [SourceEntry] {
+    /// Optional inclusions filter paths before hashing; nil keeps complete source capture.
+    public static func entries(path: String, exclusions: [String] = [], including: [String]? = nil) throws -> [SourceEntry] {
         try validate(exclusions: exclusions)
+        if let including { guard including.count <= 100, including.allSatisfy(ProfileValidation.relativePath) else { throw BuildError.arguments } }
         let root = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         let query = ReadOnlyProcess.capture("/usr/bin/git", ["-C", root.path, "ls-files", "--cached", "--others", "--exclude-standard", "-z"], timeout: 15, maximumBytes: 16 * 1024 * 1024)
         guard query.0 == 0, query.1.utf8.count < 16 * 1024 * 1024 else { throw BuildError.sourceUnavailable }
@@ -41,6 +43,7 @@ public enum SourceRevisionReader {
         let deadline = Date().addingTimeInterval(60)
         var entries: [SourceEntry] = []
         for path in paths {
+            if let including, !including.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { continue }
             guard Date() < deadline else { throw BuildError.sourceUnavailable }
             if exclusions.contains(where: { $0.hasSuffix("/") ? path.hasPrefix($0) : path == $0 }) { continue }
             guard !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { throw BuildError.sourceUnavailable }

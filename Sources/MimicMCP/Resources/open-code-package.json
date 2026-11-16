@@ -1,0 +1,11 @@
+{
+  "name": "mimic-opencode",
+  "version": "1.0.0",
+  "private": true,
+  "author": "Василий Маслов",
+  "type": "module",
+  "exports": {
+    ".": "./server.mjs",
+    "./gui-experimental": "./gui.cjs"
+  }
+}

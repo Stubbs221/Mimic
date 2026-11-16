@@ -49,7 +49,7 @@ private struct NativeRetroScrollMarker: NSViewRepresentable {
 }
 
 @MainActor private final class NativeRetroScrollDecoration: NSView {
-    var choice = PanelAppearance.legacy
+    var choice = PanelAppearance.tileGrid
     private var rails: [NativeRetroScrollbar] = []
     override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(false) }
     required init?(coder: NSCoder) { nil }
@@ -92,7 +92,7 @@ private struct NativeRetroWindowMarker: NSViewRepresentable {
 }
 
 @MainActor private final class NativeRetroWindowAnchor: NSView {
-    var choice = PanelAppearance.legacy
+    var choice = PanelAppearance.tileGrid
     var scale: CGFloat = 1
     var adapter: NativeRetroWindowAdapter?
     override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(false) }

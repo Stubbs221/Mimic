@@ -34,7 +34,7 @@ struct AIUsageTrendView: View, Equatable {
                     let peak = self.points.map(\.tokens).max() ?? 0
                     HStack(alignment: .bottom, spacing: 1) {
                         ForEach(self.points, id: \.date) { point in
-                            RoundedRectangle(cornerRadius: 1).fill(theme.tiled ? theme.color(provider == .codex ? "usagePurple" : "usageRose") : .blue)
+                            RoundedRectangle(cornerRadius: 1).fill(theme.color(provider == .codex ? .usagePurple : .usageRose))
                                 .frame(minWidth: 2, maxWidth: .infinity)
                                 .frame(height: AIUsageTrendFormat.barHeight(point.tokens, peak: peak, height: 18, floor: 0.18))
                         }
@@ -52,7 +52,7 @@ struct AIUsageTrendView: View, Equatable {
                     }
                     .accessibilityLabel(text("usage.trend.open"))
                     .accessibilityValue(AIUsageTrendFormat.description(self.points, provider: self.provider))
-                    .accessibilityIdentifier("usage.trend.open." + self.provider.rawValue)
+                    .accessibilityIdentifier("usage.trend.open." + self.provider.rawValue).mimicIconHelp(text("usage.trend.open"))
             }
             if !self.unknownModels.isEmpty {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
@@ -67,7 +67,7 @@ struct AIUsageTrendView: View, Equatable {
 
 /// A larger chart with full-height hover columns, keyboard selection and exact accessible values.
 struct AIUsageTrendDetail: View {
-    var appearance: PanelAppearance = .legacy
+    var appearance: PanelAppearance = .tileGrid
     let provider: AIProvider
     @ObservedObject var state: AIUsageTrendPopoverState
     var body: some View {

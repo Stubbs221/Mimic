@@ -44,7 +44,7 @@ import XcodeMCPTransport
         return instances.count == 1 ? instances.first?.processIdentifier : nil
     }
     struct Result { let status: BuildStatus; let text: String; let errors: Int?; let warnings: Int?; let summaryPath: String?; let truncated: Bool }
-    func supports(_ operation: BuildOperation) -> Bool { client != nil && supported.contains(operation == .build ? "BuildProject" : "RunSomeTests") }
+    func supports(_ operation: BuildOperation) -> Bool { operation != .buildForTesting && client != nil && supported.contains(operation == .build ? "BuildProject" : "RunSomeTests") }
     func hasWorkspace(_ tab: String, path: String) -> Bool {
         guard let actual = windows[tab] else { return false }
         return URL(fileURLWithPath: actual).resolvingSymlinksInPath() == URL(fileURLWithPath: path).resolvingSymlinksInPath()
@@ -220,13 +220,17 @@ import XcodeMCPTransport
         if native {
             try await verifyDestination(tab: tab, scheme: record.parameters.scheme, title: destinationTitle, step: "mcp.beforeRun")
             try await authorize()
-            let result = try await call(name: "RunProject", arguments: ["tabIdentifier": .string(tab), "attachDebugger": .bool(true)], token: record.id.uuidString, requestStarted: requestStarted)
+            let result: (value: BridgeValue, text: String, isError: Bool)
+            do { result = try await call(name: "RunProject", arguments: ["tabIdentifier": .string(tab), "attachDebugger": .bool(true)], token: record.id.uuidString, requestStarted: requestStarted) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw XcodeRunFailure(step: "mcp.runProject.transport", code: .xcodeConnection, detail: String(describing: error)) }
             let processID: Int
             do { processID = try XcodeRunVerification.launchedProcess(result.value, isError: result.isError) }
             catch {
                 let errors = result.value["buildErrors"].array ?? []
-                throw XcodeRunFailure(step: "mcp.runProject", code: .debuggerUnavailable, detail: result.value["runResult"].string ?? result.text,
-                                      buildFailed: errors.contains { $0["classification"].string?.lowercased() == "error" }, issues: XcodeRunVerification.issues(errors))
+                let diagnostic = XcodeRunVerification.launchDiagnostic(result.value, text: result.text)
+                throw XcodeRunFailure(step: diagnostic.step, code: .runUnconfirmed, detail: diagnostic.message,
+                                      buildFailed: diagnostic.category == .build, issues: XcodeRunVerification.issues(errors))
             }
             stage(.launch, 2)
             // The launched host process is the only evidence that names the simulator by UUID after Run.
@@ -235,9 +239,12 @@ import XcodeMCPTransport
                 throw XcodeRunFailure(step: "launch.device", code: .configuration, detail: "Process \(processID) is not in simulator \(record.parameters.destinationID): " + (executable.isEmpty ? "no executable path" : executable))
             }
             try await verifyDestination(tab: tab, scheme: record.parameters.scheme, title: destinationTitle, step: "mcp.afterRun")
-            let verified = try await call(name: "InvokeDebuggerCommand", arguments: ["tabIdentifier": .string(tab), "command": .string("process status"), "timeout": .int(5)])
+            let verified: (value: BridgeValue, text: String, isError: Bool)
+            do { verified = try await call(name: "InvokeDebuggerCommand", arguments: ["tabIdentifier": .string(tab), "command": .string("process status"), "timeout": .int(5)]) }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw XcodeRunFailure(step: "lldb.processStatus.transport", code: .xcodeConnection, detail: String(describing: error)) }
             guard XcodeRunVerification.debuggerMatches(verified.value, process: processID, isError: verified.isError) else {
-                throw XcodeRunFailure(step: "lldb.processStatus", code: .debuggerUnavailable, detail: "debugSessionActive \(verified.value["debugSessionActive"] == .bool(true)), process \(verified.value["processIdentifier"].integer.map(String.init) ?? "missing"), expected \(processID)")
+                throw XcodeRunFailure(step: "lldb.processStatus", code: .debuggerVerificationFailed, detail: "debugSessionActive \(verified.value["debugSessionActive"] == .bool(true)), process \(verified.value["processIdentifier"].integer.map(String.init) ?? "missing"), expected \(processID)")
             }
             ownedDebug = (workspace, processID, nil)
             return (processID, result.value["runResult"].string ?? "")
@@ -263,24 +270,36 @@ import XcodeMCPTransport
                 let attached = await Task.detached { XcodeCompilationProgress.debuggerIsAttached(processID: pid, workspace: workspace) }.value
                 if attached { return (nil, "Xcode debug action: " + action) }
             }
-            guard status != "failed", status != "error occurred", status != "cancelled" else { throw BuildError.debuggerUnavailable }
+            guard status != "failed", status != "error occurred", status != "cancelled" else { throw XcodeRunFailure(step: "automation.debugStatus", code: .runUnconfirmed, detail: status) }
             try await Task.sleep(for: .milliseconds(500))
         }
-        throw BuildError.debuggerUnavailable
+        throw XcodeRunFailure(step: "automation.debugStatus", code: .runUnconfirmed, detail: "Xcode did not confirm the legacy debug action")
     }
     /// Evidence that nothing Mimic may have started is still running: the pinned Xcode is gone, the workspace is closed,
     /// or Xcode reports no unfinished scheme action and its toolbar shows no build in progress.
     func confirmsIdle(developer: String, workspace: String) async -> Bool {
+        await inspectIdle(developer: developer, workspace: workspace).state == .idle
+    }
+    /// Missing permissions and malformed observations remain unavailable, rather than looking busy or idle.
+    func inspectIdle(developer: String, workspace: String) async -> XcodeRecoveryObservation {
         let application = URL(fileURLWithPath: developer).deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath()
-        guard let instance = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.resolvingSymlinksInPath() == application }) else { return true }
+        guard let instance = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.resolvingSymlinksInPath() == application }) else { return .init(.idle) }
         let target = XcodeRunAutomation.Target(application: application.path, workspace: workspace, scheme: "", destinationID: "")
         do {
-            if let pending = try await automation.workspaceNotReady(target) { return pending.contains("Workspace identity changed") }
+            if let pending = try await automation.workspaceNotReady(target) { return .init(pending.contains("Workspace is closed") ? .idle : .unavailable, message: pending) }
             try await automation.requireIdle(target)
-        } catch { return false }
+        } catch let failure as XcodeRunFailure { return .init(failure.code == .xcodeBusy ? .busy : .unavailable, message: failure.detail) }
+        catch { return .init(.unavailable, message: String(describing: error)) }
         let pid = instance.processIdentifier
         let toolbar = await Task.detached { XcodeCompilationProgress.read(processID: pid, workspace: workspace) }.value
-        return toolbar?.fraction.map { $0 >= 1 } ?? true
+        return Self.recoveryAfterIdleCheck(toolbar: toolbar)
+    }
+    /// No toolbar reading is evidence of missing observation, never of an idle workspace.
+    static func recoveryAfterIdleCheck(toolbar: BuildExecutionProgress?) -> XcodeRecoveryObservation {
+        guard let fraction = toolbar?.fraction, fraction.isFinite, (0...1).contains(fraction) else {
+            return .init(.unavailable, message: "The pinned workspace's toolbar progress could not be read")
+        }
+        return .init(fraction < 1 ? .busy : .idle)
     }
     /// Cancels only the exact MCP request or pinned legacy debug action. Neither implies Xcode stopped.
     func requestRunCancellation(_ record: BuildActivity) async throws {

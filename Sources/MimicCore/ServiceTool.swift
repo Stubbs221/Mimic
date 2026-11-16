@@ -24,6 +24,14 @@ public struct ServiceTool: Codable, Equatable, Sendable, Identifiable {
         public var choices: [Choice]? = nil
         public var customChoice: Bool? = nil
         public var pattern: String? = nil
+
+        /// Resolve the value exactly as it will be sent, including an empty input's profile default.
+        public func resolvedValue(_ input: String?, appVersion: String) -> String {
+            let input = input ?? ""
+            let normalized = secret ? input : input.trimmingCharacters(in: .whitespacesAndNewlines)
+            return normalized.isEmpty ? (source == "appVersion" ? appVersion : defaultValue) : normalized
+        }
+
         public func accepts(_ value: String) -> Bool {
             if value.isEmpty { return !required }
             guard value.utf8.count <= 4096, !value.utf8.contains(0) else { return false }
@@ -58,6 +66,7 @@ public struct ServiceTool: Codable, Equatable, Sendable, Identifiable {
         public let usesUID: Bool
         public let returnsUID: Bool
         public let variants: [Variant]
+        public var group: String? = nil
     }
     public let id: String
     public let title: String
@@ -82,6 +91,7 @@ public struct ServiceTool: Codable, Equatable, Sendable, Identifiable {
         guard base.path.isEmpty || base.path == "/" else { throw ProfileError.path }
         for action in actions {
             guard identifier(action.id), !action.title.isEmpty, action.title.count <= 100, action.hint.count <= 500,
+                  action.group.map({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 80 }) ?? true,
                   !action.variants.isEmpty, action.variants.count <= 8, Set(action.variants.map(\.id)).count == action.variants.count else { throw ProfileError.parameter }
             for variant in action.variants {
                 guard identifier(variant.id), !variant.title.isEmpty, ["GET", "POST", "PUT", "DELETE"].contains(variant.method),
@@ -109,10 +119,18 @@ public struct ServiceTool: Codable, Equatable, Sendable, Identifiable {
     /// Endpoint details stay in the native profile; clients receive only form semantics.
     public var catalog: BridgeValue {
         .object(["id": .string(id), "title": .string(title), "actions": .array(actions.map { action in
-            .object(["id": .string(action.id), "title": .string(action.title), "hint": .string(action.hint), "usesUID": .bool(action.usesUID), "returnsUID": .bool(action.returnsUID), "variants": .array(action.variants.map { variant in
+            var entry: [String: BridgeValue] = ["id": .string(action.id), "title": .string(action.title), "hint": .string(action.hint), "usesUID": .bool(action.usesUID), "returnsUID": .bool(action.returnsUID), "variants": .array(action.variants.map { variant in
                 .object(["id": .string(variant.id), "title": .string(variant.title), "fields": (try? BridgeValue.encode(variant.fields)) ?? .array([])])
-            })])
+            })]
+            if let group = action.group { entry["group"] = .string(group) }
+            return .object(entry)
         })])
+    }
+
+    /// The optional subscription identifier stays first in compact service forms.
+    public func compactFields(for variant: Variant) -> [Field] {
+        let fields = variant.fields.filter { !$0.advanced }
+        return Array((fields.filter { $0.id == "subscription_id" } + fields.filter { $0.id != "subscription_id" }).prefix(2))
     }
 }
 

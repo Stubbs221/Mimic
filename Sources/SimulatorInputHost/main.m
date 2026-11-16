@@ -19,7 +19,7 @@ static dispatch_queue_t inputQueue;
 static dispatch_source_t interruptSource,terminateSource;
 static BOOL active = NO, ready = NO;
 static NSString *gesture;
-static uint64_t sequence = 0, epoch = 1, lastInput = 0;
+static uint64_t sequence = 0, epoch = 1, lastInput = 0, pacedSequence = 0;
 static double lastX = 0, lastY = 0, width = 1, height = 1;
 static void report(NSDictionary *value) {
     NSData *d = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
@@ -43,8 +43,36 @@ static void touch(uint64_t phase, double x, double y) {
 }
 // Cancellation sends an end once, never replays a possibly delivered movement.
 static void cancel(NSString *reason) {
+    pacedSequence = 0;
     if (active) { touch(2, lastX, lastY); active = NO; gesture = nil; report(@{@"event":@"released", @"reason":reason}); }
 }
+
+#pragma mark - Leading wheel movement
+
+// DTUHID can drop moves in the same sample as down. The first delivered
+// movement starts the pan. Keep that short step and its remainder on the
+// same helper queue so their spacing does not depend on acknowledgments.
+static void paceWheel(double x, double y, double targetX, double targetY, BOOL maySplit, uint64_t seq, uint64_t inputEpoch) {
+    const double recognitionDistance = 18;
+    double dx = targetX - x, dy = targetY - y;
+    double distance = hypot(dx, dy);
+    BOOL split = maySplit && distance > 2 * recognitionDistance;
+    double fraction = split ? recognitionDistance / distance : 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 19 * NSEC_PER_MSEC), inputQueue, ^{
+        if (!active || epoch != inputEpoch || pacedSequence != seq) return;
+        lastX = split ? x + dx * fraction : targetX;
+        lastY = split ? y + dy * fraction : targetY;
+        lastInput = mach_absolute_time();
+        touch(1, lastX, lastY);
+        if (split) {
+            paceWheel(lastX, lastY, targetX, targetY, NO, seq, inputEpoch);
+        } else {
+            pacedSequence = 0;
+            report(@{@"sequence": @(seq), @"accepted": @YES});
+        }
+    });
+}
+
 static void handle(NSDictionary *event) {
     NSString *phase = event[@"phase"]; uint64_t seq = [event[@"sequence"] isKindOfClass:NSNumber.class] ? [event[@"sequence"] unsignedLongLongValue] : 0;
     if ([phase isEqual:@"reset"]) { cancel(@"epoch"); epoch++; sequence = 0; report(@{@"epoch":@(epoch)}); return; }
@@ -53,10 +81,26 @@ static void handle(NSDictionary *event) {
     double x = [event[@"x"] doubleValue], y = [event[@"y"] doubleValue];
     NSString *gid = event[@"gesture"];
     BOOL valid = ready && (down || move || up || keepalive) && [gid isKindOfClass:NSString.class] && gid.length > 0 && [event[@"x"] isKindOfClass:NSNumber.class] && [event[@"y"] isKindOfClass:NSNumber.class] && [event[@"timestamp"] isKindOfClass:NSNumber.class] && isfinite([event[@"timestamp"] doubleValue]) && seq == sequence + 1 && [event[@"epoch"] unsignedLongLongValue] == epoch && isfinite(x) && isfinite(y) && x >= 0 && x < width && y >= 0 && y < height && (down ? !active : active && [gesture isEqual:gid]);
-    if (!valid) { report(@{@"sequence":@(seq), @"accepted":@NO, @"error":@"invalidState"}); return; }
+    id leading = event[@"leadingMove"];
+    double targetX = 0, targetY = 0;
+    if (valid && leading) {
+        valid = down && [leading isKindOfClass:NSDictionary.class] && [leading count] == 2 &&
+                [leading[@"x"] isKindOfClass:NSNumber.class] && [leading[@"y"] isKindOfClass:NSNumber.class];
+        if (valid) {
+            targetX = [leading[@"x"] doubleValue]; targetY = [leading[@"y"] doubleValue];
+            valid = isfinite(targetX) && isfinite(targetY) && targetX >= 0 && targetX < width &&
+                    targetY >= 0 && targetY < height && (x != targetX || y != targetY);
+        }
+    }
+    if (!valid || pacedSequence != 0) { report(@{@"sequence":@(seq), @"accepted":@NO, @"error":@"invalidState"}); return; }
     sequence = seq; lastInput = mach_absolute_time(); lastX = x; lastY = y;
     if (down) { active = YES; gesture = gid; }
     if (!keepalive) touch(down ? 0 : move ? 1 : 2, x, y);
+    if (leading) {
+        pacedSequence = seq;
+        paceWheel(x, y, targetX, targetY, YES, seq, epoch);
+        return;
+    }
     if (up) { active = NO; gesture = nil; }
     if (up) {
         // A barrier confirms dtuhidd has drained this connection before the

@@ -1,4 +1,5 @@
 // Created by Василий Маслов on 16.10.2026.
+import {setTooltip} from './ui-kit';
 /** Environment controls with an adapter-defined target. No project-specific keys, commands or application identifiers are bundled. */
 export type CustomPanel={id:string;block:`profile:${string}:${string}`;title:string;actionID:string;fields:{id:string;title:string;pattern?:string;placeholder?:string}[];applications:{id:string;title:string}[]};
 export type PanelResult={status:string;values:Record<string,string>;revision:string;devices:{id:string;title:string}[];developerMode:boolean};
@@ -12,7 +13,7 @@ export class ProfilePanel {
   this.host.className='profile-panel';this.host.dataset.panel=definition.id;
   this.refresh=this.button(t('refresh'),()=>void(this.result?this.run('read','',false,this.conflict):this.start()));this.refresh.className='profile-panel-refresh';this.refresh.setAttribute('aria-label',t('refresh'));
   for(const app of definition.applications)this.application.append(new Option(app.title,app.id));
-  for(const field of definition.fields){const row=node('label');row.className='profile-panel-field';const caption=node('span',field.title),input=node('input');caption.title=field.title;input.setAttribute('aria-label',field.title);input.placeholder=field.placeholder??t('customPanel.default');input.inputMode=field.pattern?'text':'numeric';input.autocomplete='off';input.spellcheck=false;input.oninput=()=>{this.values[field.id]=input.value;this.persist();this.paint();};input.onkeydown=event=>{if(event.key==='Enter'&&!this.conflict&&this.valid()){event.preventDefault();void this.run('apply');}};this.inputs.set(field.id,input);row.append(caption,input);this.host.append(row);}
+  for(const field of definition.fields){const row=node('label');row.className='profile-panel-field';const caption=node('span',field.title),input=node('input');setTooltip(caption, field.title);input.setAttribute('aria-label',field.title);input.placeholder=field.placeholder??t('customPanel.default');input.inputMode=field.pattern?'text':'numeric';input.autocomplete='off';input.spellcheck=false;input.oninput=()=>{this.values[field.id]=input.value;this.persist();this.paint();};input.onkeydown=event=>{if(event.key==='Enter'&&!this.conflict&&this.valid()){event.preventDefault();void this.run('apply');}};this.inputs.set(field.id,input);row.append(caption,input);this.host.append(row);}
   this.controls.className='profile-panel-actions';this.apply=this.button(t('customPanel.apply'),()=>void this.run(this.result?.status==='launchFailed'?'launch':'apply'));this.apply.className='primary';this.resetAll=this.button(t('customPanel.resetAll'),()=>void this.run('resetAll'));this.controls.append(this.resetAll,this.apply,this.refresh);this.status.className='profile-panel-status';this.status.setAttribute('role','status');this.host.append(this.controls,this.status);
  }
  private button(title:string,action:()=>void){const b=node('button',title);b.type='button';b.onclick=action;return b;}
@@ -60,6 +61,6 @@ export class ProfilePanel {
   const unavailable=this.pending||!this.revision;for(const control of [this.device,this.application,this.refresh])control.disabled=this.pending;
   for(const [id,input]of this.inputs){if(document.activeElement!==input||input.disabled)input.value=this.values[id]??'';input.disabled=this.pending;}
   this.apply.disabled=unavailable||!this.valid()||this.conflict;this.resetAll.disabled=unavailable||this.conflict;
-  this.status.textContent=this.t(this.pending?'customPanel.working':this.conflict?'customPanel.conflict':'')||this.notice;if(!this.pending&&!this.conflict)this.status.textContent=this.notice||(!this.result?this.t(this.revision?'customPanel.cached':'customPanel.refreshRequired'):'');this.status.title=this.status.textContent;
+  this.status.textContent=this.t(this.pending?'customPanel.working':this.conflict?'customPanel.conflict':'')||this.notice;if(!this.pending&&!this.conflict)this.status.textContent=this.notice||(!this.result?this.t(this.revision?'customPanel.cached':'customPanel.refreshRequired'):'');setTooltip(this.status, this.status.textContent);
  }
 }

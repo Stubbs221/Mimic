@@ -9,6 +9,20 @@ extension MimicIntegration {
         guard Set(p.keys) == ["context", "operation", "parameters", "requestID", "activityID", "productID"], let operation = p["operation"]?.string else { throw BuildError.arguments }
         let context = p["context"] ?? .null
         let project = try expected(context, threadID: request.threadID)
+        if ["checkUnknown", "releaseUnknown"].contains(operation) {
+            guard let id = p["activityID"]?.string.flatMap(UUID.init(uuidString:)), let record = model.builds.activity(id),
+                  record.project == project, record.status == .unknown, record.parameters.backend == .xcodeMCP,
+                  record.queueReleased != true else { throw BuildError.context }
+            if operation == "checkUnknown" {
+                _ = try await model.builds.checkUnknown(id)
+                _ = try expected(context, threadID: request.threadID)
+            } else {
+                guard p["parameters"]?["confirmed"] == .bool(true), record.xcodeRecovery?.state == .unavailable else { throw BuildError.arguments }
+                try model.builds.releaseUnknown(id, confirmed: true)
+            }
+            guard let current = model.builds.activity(id) else { throw BuildError.notFound }
+            return BuildBridge.summary(model.builds.presentation(current))
+        }
         if operation == "resources" || operation == "restoreResources" {
             guard let fields = p["parameters"]?.object, Set(fields.keys).isSubset(of: ["platform", "resourceID"]),
                   let platform = fields["platform"]?.string.flatMap(BootstrapPlatform.init(rawValue:)) else { throw BuildError.arguments }

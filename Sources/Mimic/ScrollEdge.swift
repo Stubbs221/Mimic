@@ -14,13 +14,82 @@ struct MimicScrollEdge: NSViewRepresentable {
 
     let direction: Direction
     let color: Color
+    var scrollEdges: MimicScrollEdgeController?
 
     func makeNSView(context: Context) -> NativeScrollEdge {
-        NativeScrollEdge(direction: direction, color: NSColor(color))
+        let view = NativeScrollEdge(direction: direction, color: NSColor(color))
+        scrollEdges?.register(view, direction: direction)
+        return view
     }
 
     func updateNSView(_ view: NativeScrollEdge, context: Context) {
         view.update(direction: direction, color: NSColor(color))
+    }
+}
+
+/// Connects fixed viewport overlays to the clip view without publishing SwiftUI state.
+@MainActor final class MimicScrollEdgeController {
+    private weak var clip: NSClipView?
+    private weak var marker: NSView?
+    private weak var top: NativeScrollEdge?
+    private weak var bottom: NativeScrollEdge?
+    private var observations: [NSObjectProtocol] = []
+    private var inset: CGFloat = 0
+    private var fadeDistance: CGFloat = 1
+
+    isolated deinit { observations.forEach(NotificationCenter.default.removeObserver) }
+
+    func register(_ edge: NativeScrollEdge, direction: MimicScrollEdge.Direction) {
+        switch direction {
+        case .top: top = edge
+        case .bottom: bottom = edge
+        }
+        refresh()
+    }
+
+    func attach(clip: NSClipView, marker: NSView, inset: CGFloat, fadeDistance: CGFloat) {
+        self.inset = inset
+        self.fadeDistance = fadeDistance
+        if self.clip !== clip || self.marker !== marker {
+            detach()
+            self.clip = clip
+            self.marker = marker
+            clip.postsBoundsChangedNotifications = true
+            marker.postsFrameChangedNotifications = true
+            observations = [
+                observe(NSView.boundsDidChangeNotification, from: clip),
+                observe(NSView.frameDidChangeNotification, from: marker)
+            ]
+        }
+        refresh()
+    }
+
+    func detach() {
+        observations.forEach(NotificationCenter.default.removeObserver)
+        observations.removeAll()
+        clip = nil
+        marker = nil
+    }
+
+    private func observe(_ name: Notification.Name, from view: NSView) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    func refresh() {
+        var edges = MimicHomeScrollEdges()
+        if let clip, let marker {
+            let viewport = clip.bounds
+            let frame = marker.convert(marker.bounds, to: clip)
+            let start = clip.isFlipped ? frame.minY - viewport.minY : viewport.maxY - frame.maxY
+            if frame.height > 2 * inset {
+                let document = CGRect(x: 0, y: start + inset, width: frame.width, height: frame.height - 2 * inset)
+                edges = .init(document: document, viewportHeight: viewport.height, inset: inset, fadeDistance: fadeDistance)
+            }
+        }
+        top?.setOpacity(edges.top)
+        bottom?.setOpacity(edges.bottom)
     }
 }
 
@@ -55,6 +124,14 @@ final class NativeScrollEdge: NSView {
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override var acceptsFirstResponder: Bool { false }
+
+    func setOpacity(_ opacity: Double) {
+        guard let layer, layer.opacity != Float(opacity) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = Float(opacity)
+        CATransaction.commit()
+    }
 
     func update(direction: MimicScrollEdge.Direction, color: NSColor) {
         guard self.direction != direction || !self.color.isEqual(color) else { return }

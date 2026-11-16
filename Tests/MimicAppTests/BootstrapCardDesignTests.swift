@@ -58,23 +58,48 @@ struct BootstrapCardDesignTests {
         var record = TaskRecord(action: .bootstrap, project: project); record.status = .succeeded
         model.records = [record]
         let session = model.bootstrapTerminal(for: record)
-        model.terminalOutput?(record.id, Data("| Dependency | Version |\r\n| Fixture | 1.0 |\r\n".utf8))
+        let output = "\u{1B}[32mDependency setup finished successfully for the fixture\u{1B}[0m\r\n"
+            + "Установка используемых репозиториев завершена\r\n"
+            + "/tmp/fixture/artifacts/dependencies/registry/PlatformDependencyConfiguration.json\r\n"
+        model.terminalOutput?(record.id, Data(output.utf8))
+        let appearances: [(PanelAppearance, ColorScheme)] = [(.tileGrid, .light), (.tileGrid, .dark), (.windows95, .light), (.windowsXP, .light)]
+        let previewDirectory = ProcessInfo.processInfo.environment["MIMIC_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
         for width in [CGFloat(320), 360, 440, 560] {
-            for scale in [CGFloat(1), 1.5] {
-                for dark in [false, true] {
-                    let host = NSHostingView(rootView: BootstrapCard(model: model, mode: .full)
-                        .padding(12).frame(width: width, height: MimicMetrics.collapsedCardHeight * scale)
-                        .environment(\.mimicPanelAppearance, .tileGrid)
-                        .environment(\.mimicTextScale, scale).environment(\.colorScheme, dark ? .dark : .light))
-                    let size = host.fittingSize
-                    let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
-                    window.isReleasedWhenClosed = false; window.contentView = host; host.frame = CGRect(origin: .zero, size: size)
-                    window.orderFront(nil); host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(60)); host.layoutSubtreeIfNeeded()
-                    let terminal = host.convert(session.view().bounds, from: session.view())
-                    #expect(abs(terminal.minY - 12) < 1)
-                    #expect(abs(host.bounds.maxY - terminal.maxY - 12) < 1)
-                    #expect(size.height >= 160 * scale && size.height < 420)
-                    window.close()
+            for (appearance, scheme) in appearances {
+                let host = NSHostingView(rootView: BootstrapCard(model: model, mode: .full)
+                    .padding(12).frame(width: width, height: MimicMetrics.collapsedCardHeight)
+                    .environment(\.mimicPanelAppearance, appearance)
+                    .environment(\.colorScheme, scheme))
+                let size = host.fittingSize
+                let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false; window.contentView = host; host.frame = CGRect(origin: .zero, size: size)
+                defer { window.close() }
+                window.orderFront(nil); host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(60)); host.layoutSubtreeIfNeeded()
+                let terminal = session.view()
+                let viewport = try #require(terminal.superview)
+                let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: terminal.scrollerStyle)
+                let grid = terminal.getTerminal()
+                let gridWidth = terminal.getOptimalFrameSize().width - scrollerWidth
+                let cellWidth = gridWidth / CGFloat(grid.cols)
+                let leading = terminal.frame.minX - viewport.bounds.minX
+                let trailing = viewport.bounds.maxX - terminal.frame.minX - gridWidth
+                #expect(abs(leading - scrollerWidth) < 0.01)
+                #expect(trailing >= leading - 0.01 && trailing < leading + cellWidth + 0.01)
+                #expect(abs(terminal.frame.maxX - viewport.bounds.maxX) < 0.01)
+                #expect(terminal.frame.height == viewport.bounds.height)
+                #expect(terminal.getOptimalFrameSize().height <= viewport.bounds.height)
+                if appearance == .tileGrid {
+                    let screen = host.convert(terminal.bounds, from: terminal)
+                    #expect(abs(screen.minY - 12) < 1)
+                    #expect(abs(host.bounds.maxY - screen.maxY - 12) < 1)
+                }
+                #expect(abs(size.height - MimicMetrics.collapsedCardHeight) < 1)
+                if let previewDirectory, width == 560, appearance == .tileGrid {
+                    try FileManager.default.createDirectory(at: previewDirectory, withIntermediateDirectories: true)
+                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                    try png.write(to: previewDirectory.appendingPathComponent("bootstrap-full-terminal-\(scheme).png"))
                 }
             }
         }

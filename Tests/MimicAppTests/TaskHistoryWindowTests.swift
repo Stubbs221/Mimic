@@ -219,6 +219,38 @@ struct TaskHistoryWindowTests {
         #expect(m.taskHistoryLimit == 2 && m.visibleTaskHistory.isEmpty)
     }
 
+    @Test func expandedCleanupAndBuildFitInEveryTheme() async throws {
+        let fixture = try HistoryPanelFixture(count: 0); defer { fixture.cleanUp() }
+        let model = fixture.model
+        var project = fixture.project
+        project.branch = "feature/IOS-21469-" + String(repeating: "navigation-subscription-profile-", count: 6)
+        var cleanup = TaskRecord(action: .derivedDataCleanup, project: project)
+        cleanup.status = .succeeded
+        cleanup.startedAt = .now.addingTimeInterval(-112)
+        cleanup.finishedAt = .now
+        model.records = [cleanup]
+        model.selectedTaskID = cleanup.id
+        var build = BuildActivity(project: project, parameters: .init(scheme: "Fixture"), source: "fixture")
+        build.status = .failed
+        build.errorCode = "configuration"
+        build.startedAt = .now.addingTimeInterval(-75)
+        build.finishedAt = .now
+        model.builds.selectedID = build.id
+        let output = URL(fileURLWithPath: "/private/tmp/MimicPanelHistory-expanded")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for appearance in PanelAppearance.allCases {
+            for dark in appearance.isRetro ? [false] : [false, true] {
+                let content = VStack(alignment: .leading) {
+                    LegacyHistoryRow(model: model, record: cleanup)
+                    BuildHistoryRow(model: model, builds: model.builds, record: build)
+                }.padding(16)
+                    .environment(\.mimicPanelAppearance, appearance)
+                try await self.render(content, width: appearance.panelWidth, dark: dark,
+                                      name: "expanded-" + appearance.rawValue, output: output)
+            }
+        }
+    }
+
     private func render<V: View>(_ view: V, width: Double, dark: Bool, name: String, output: URL) async throws {
         _ = NSApplication.shared
         let content = view.frame(width: width).font(MimicMetrics.body).controlSize(.small)

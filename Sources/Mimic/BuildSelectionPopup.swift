@@ -17,7 +17,8 @@ struct BuildSelectionPopup: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
     func makeNSView(context: Context) -> NSPopUpButton {
         let view = NSPopUpButton(frame: .zero, pullsDown: false)
-        view.bezelStyle = .roundRect; view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        // SwiftUI draws the same field outline as the surrounding Build card controls.
+        view.isBordered = false; view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.target = context.coordinator; view.action = #selector(Coordinator.choose(_:))
         view.lineBreakMode = .byTruncatingTail; view.setAccessibilityLabel(title)
@@ -28,7 +29,8 @@ struct BuildSelectionPopup: NSViewRepresentable {
         if view.itemTitles != options.map(\.title) { view.removeAllItems(); view.addItems(withTitles: options.map(\.title)) }
         view.selectItem(at: options.firstIndex { $0.value == selection } ?? 0)
         view.font = .systemFont(ofSize: (height > 28 ? 13 : 11) * textScale)
-        view.isEnabled = enabled; view.toolTip = options.first { $0.value == selection }?.title
+        view.isEnabled = enabled
+        view.setAccessibilityHelp(options.first { $0.value == selection }?.title)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 160, height: height * textScale)

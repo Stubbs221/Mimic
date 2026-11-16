@@ -372,16 +372,25 @@ struct SimulatorPanelTests {
         #expect(fixture.model.simulators == [newDevice] && fixture.model.simulatorDeveloper == next.developerDirectory)
     }
 
-    @Test func pollingStopsOnHiddenPanelSettingsAndHiddenBlock() throws {
+    @Test(arguments: [true, false])
+    func buildRevealSharesOneRefreshAndOnlySelectsWhileStillOpen(staysOpen: Bool) async throws {
         let fixture = try SimulatorPanelFixture(); defer { fixture.cleanUp() }
-        #expect(!fixture.model.shouldPollSimulators(blockVisible: true))
+        let target = self.device(booted: true), other = self.device("Other", booted: true)
+        fixture.install([other])
         fixture.model.panelVisibilityChanged(true)
-        #expect(fixture.model.shouldPollSimulators(blockVisible: true))
-        #expect(!fixture.model.shouldPollSimulators(blockVisible: false))
-        fixture.model.openSettings()
-        #expect(!fixture.model.shouldPollSimulators(blockVisible: true))
-        fixture.model.returnHome(); fixture.model.panelVisibilityChanged(false)
-        #expect(!fixture.model.shouldPollSimulators(blockVisible: true))
+        fixture.model.refreshSimulators()
+        try await self.waitForCatalog(fixture, count: 1)
+        let record = BuildActivity(project: fixture.project, parameters: .init(destinationID: target.id.uuidString), source: "fixture")
+        fixture.model.builds.showSimulator(record)
+        #expect(fixture.model.panelLayout.expanded == .simulators)
+        if !staysOpen {
+            fixture.model.openSettings(source: .keyboard)
+            fixture.model.returnHome(source: .keyboard)
+        }
+        await fixture.catalog.finish(.success(.init(devices: [other, target], developer: fixture.project.developerDirectory!)))
+        try await self.wait { !fixture.model.loadingSimulators }
+        #expect(await fixture.catalog.projects.count == 1)
+        #expect(fixture.model.selectedSimulatorIDs[fixture.project.developerDirectory!] == (staysOpen ? target.id.uuidString : nil))
     }
 
     // MARK: - Admission and request-bound automatic opening
@@ -443,6 +452,10 @@ struct SimulatorPanelTests {
         fixture.opener.fails = true; fixture.model.activateSimulator(running); try await self.wait { fixture.model.simulatorOpening.isEmpty }
         #expect(fixture.model.simulatorFailure(running)?.message.hasPrefix(text("simulators.open.error")) == true)
         #expect(fixture.model.simulatorFailure(running)?.message.contains(MimicError.invalidSimulator.localizedDescription) == true)
+        fixture.opener.fails = false
+        fixture.model.retrySimulatorFailure(running)
+        try await self.wait { fixture.opener.opened == [running.id] && fixture.model.simulatorOpening.isEmpty }
+        #expect(fixture.model.simulatorFailure(running) == nil)
     }
 
 
@@ -471,6 +484,10 @@ struct SimulatorPanelTests {
         #expect(fixture.model.records.last?.action == .simulatorShutdown && fixture.model.simulatorPendingRecord(device) != nil)
         fixture.model.records[1].status = .failed; fixture.model.records[1].error = "Fixture shutdown failure"
         #expect(fixture.model.simulatorFailure(device)?.taskID == fixture.model.records[1].id)
+        fixture.model.retrySimulatorFailure(device); fixture.model.retrySimulatorFailure(device)
+        try await self.wait { fixture.model.records.count == 3 && fixture.model.simulatorAdmissions.isEmpty }
+        #expect(fixture.model.records.last?.action == .simulatorShutdown && fixture.opener.opened.isEmpty)
+        fixture.model.records[2].status = .failed
         fixture.model.activateSimulator(device); try await self.wait { fixture.opener.opened == [device.id] }
         #expect(fixture.model.simulatorFailure(device) == nil)
     }
@@ -650,14 +667,17 @@ struct SimulatorPanelTests {
         #expect(url.queryItems == [URLQueryItem(name: "id", value: id.uuidString)])
     }
 
-    @Test func productionCardFitsMiniSlotWithRetainedCatalogueAndOpeningFailures() async throws {
+    @Test(arguments: ["light", "dark", "windows95", "windowsXP"])
+    func productionCardFitsMiniSlotWithRetainedCatalogueAndOpeningFailures(theme: String) async throws {
         let fixture = try SimulatorPanelFixture(); defer { fixture.cleanUp() }
-        fixture.model.appearance.select(.tileGrid)
+        fixture.model.appearance.select(PanelAppearance(rawValue: theme) ?? .tileGrid)
+        let dark = theme == "dark"
         let devices = [self.device("Mimic Apple Probe", booted: true), self.device("Mimic Apple Probe", booted: true),
                        self.device("iPad Pro 13-inch Mobile Platform Infrastructure Development", booted: true)]
         fixture.install(devices)
-        fixture.opener.fails = true; fixture.model.activateSimulator(devices[0])
-        try await self.wait { fixture.model.simulatorFailure(devices[0]) != nil }
+        let failedDevice = try #require(fixture.model.simulatorPresentation.compact(full: false).last)
+        fixture.opener.fails = true; fixture.model.activateSimulator(failedDevice)
+        try await self.wait { fixture.model.simulatorFailure(failedDevice) != nil }
         fixture.model.motionSettings.reduceMotionOverride = true
         for full in [false, true] {
             fixture.model.panelLayout.begin()
@@ -668,9 +688,11 @@ struct SimulatorPanelTests {
                 let root = SimulatorCardProposal {
                     PanelGrid(model: fixture.model, layout: fixture.model.panelLayout).card(.simulators, row: UUID())
                 }.frame(width: width).modifier(MimicAppearanceRoot(store: fixture.model.appearance))
+                    .environment(\.colorScheme, dark ? .dark : .light)
                 let host = NSHostingView(rootView: root)
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 160), styleMask: .borderless, backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+                window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host; window.orderFront(nil)
                 try await Task.sleep(for: .milliseconds(20)); host.layoutSubtreeIfNeeded()
                 var activationFrames: [CGRect] = []
                 func checkControls(_ view: NSView) {
@@ -693,14 +715,34 @@ struct SimulatorPanelTests {
                         #expect(!frame.insetBy(dx: 0.5, dy: 0.5).intersects(other))
                     }
                 }
-                if panelWidth == 560, let path = ProcessInfo.processInfo.environment["MIMIC_SIMULATOR_PREVIEW_DIR"] {
+                if panelWidth == 360 || panelWidth == 560, let path = ProcessInfo.processInfo.environment["MIMIC_SIMULATOR_PREVIEW_DIR"] {
                     let output = URL(fileURLWithPath: path)
                     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                     let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
-                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("production-\(full).png"))
+                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("production-\(theme)-\(Int(panelWidth))-\(full).png"))
                 }
                 window.close()
             }
+        }
+        fixture.model.refreshSimulators()
+        try await self.waitForCatalog(fixture, count: 1)
+        await fixture.catalog.finish(.failure(MimicError.invalidSimulator))
+        try await self.wait { fixture.model.simulatorStale && !fixture.model.loadingSimulators }
+        let catalogue = NSHostingView(rootView: SimulatorCatalogContent(model: fixture.model)
+            .padding(12).frame(width: 340).background(fixture.model.appearance.selection.isRetro ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+            .modifier(MimicAppearanceRoot(store: fixture.model.appearance))
+            .environment(\.colorScheme, dark ? .dark : .light))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 340, height: catalogue.fittingSize.height),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = catalogue; window.orderFront(nil)
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(20)); catalogue.layoutSubtreeIfNeeded()
+        if let path = ProcessInfo.processInfo.environment["MIMIC_SIMULATOR_PREVIEW_DIR"] {
+            let bitmap = try #require(catalogue.bitmapImageRepForCachingDisplay(in: catalogue.bounds))
+            catalogue.cacheDisplay(in: catalogue.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: path).appendingPathComponent("catalogue-\(theme)-error.png"))
         }
     }
 
@@ -742,34 +784,6 @@ struct SimulatorPanelTests {
         for menu in menus { #expect(activation.contains { $0.contains(menu) }) }
     }
 
-    @Test(arguments: [1.0, 2.0])
-    func compactCardsSupportLargeText(scale: Double) async throws {
-        let fixture = try SimulatorPanelFixture(); defer { fixture.cleanUp() }
-        fixture.install([self.device("Mimic Apple Probe", booted: true), self.device("Mimic Apple Probe", booted: true)])
-        let output = ProcessInfo.processInfo.environment["MIMIC_SIMULATOR_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
-        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
-        for full in [false, true] {
-            let width: CGFloat = full ? 528 : 258
-            let height = 160 * scale
-            let root = VStack(alignment: .leading, spacing: 8) {
-                Label(text("panel.block.simulators"), systemImage: "iphone").font(.system(size: 14 * scale, weight: .semibold))
-                SimulatorCompactDevices(model: fixture.model, full: full, open: {})
-            }.padding(SimulatorCompactLayout.tileInsets).frame(width: width, height: height)
-                .modifier(PanelCardBackground(block: .simulators))
-                .environment(\.mimicPanelAppearance, .tileGrid).environment(\.mimicTextScale, scale)
-            let host = NSHostingView(rootView: root)
-            let window = NSWindow(contentRect: CGRect(x: 250, y: 300, width: width, height: height), styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
-            try await Task.sleep(for: .milliseconds(20)); host.layoutSubtreeIfNeeded()
-            #expect(host.fittingSize == CGSize(width: width, height: height))
-            if let output {
-                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
-                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("large-text-\(full)-\(scale).png"))
-            }
-            window.close()
-        }
-    }
-
     @Test func rendersRealSizesCountsThemesAndReducedMotion() async throws {
         let fixture = try SimulatorPanelFixture(); defer { fixture.cleanUp() }
         let output = ProcessInfo.processInfo.environment["MIMIC_SIMULATOR_PREVIEW_DIR"].map { URL(fileURLWithPath: $0) }
@@ -781,7 +795,7 @@ struct SimulatorPanelTests {
             fixture.install(devices)
             for dark in [false, true] {
                 for mode in ["mini", "full", "catalog"] {
-                    let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "legacy") ?? .legacy
+                    let style = PanelAppearance(rawValue: ProcessInfo.processInfo.environment["MIMIC_PANEL_APPEARANCE"] ?? "tileGrid") ?? .tileGrid
                     let width: CGFloat = mode == "mini" ? (style == .tileGrid ? 258 : 238) : (style == .tileGrid ? 528 : 488)
                     let root = Group {
                         if mode == "catalog" { SimulatorCatalogContent(model: fixture.model).padding(12).frame(width: width).background(Color(nsColor: .windowBackgroundColor)) }

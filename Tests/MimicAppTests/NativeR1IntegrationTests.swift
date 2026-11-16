@@ -105,7 +105,7 @@ import MimicCore
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
         defer { window.contentView = nil; window.close() }
         try await settle(host)
-        for choice in [PanelAppearance.windows95, .windowsXP, .legacy, .tileGrid] {
+        for choice in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
             model.panelLayout.beginDrag(.utils)
             model.appearance.select(choice)
             try await settle(host)
@@ -190,7 +190,7 @@ import MimicCore
         model.activeProfile = try Profile11Fixture.snapshot(directory: directory)
         let output = URL(fileURLWithPath: "/private/tmp/MimicNativeR1Integration-20261013/renders")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid, .legacy] {
+        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
             model.appearance.select(appearance)
             for state in ["home", "expanded", "settings", "large"] {
                 model.panelLayout.expanded = state == "expanded" ? .bootstrap : nil

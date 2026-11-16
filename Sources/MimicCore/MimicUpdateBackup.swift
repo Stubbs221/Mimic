@@ -23,13 +23,31 @@ public enum MimicUpdateBackup {
             try files.copyItem(at: app, to: staging.appendingPathComponent("Mimic.app"))
             let data = staging.appendingPathComponent("Data")
             try files.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            for name in ["history.json", "BuildHistory", "SimulatorActivities.json", "profile-remote-runs.json", "remote-runs.json", "Profiles", "CodexPlugin", "AIUsage"] {
+            for name in ["history.json", "SimulatorActivities.json", "profile-remote-runs.json", "remote-runs.json", "Profiles", "CodexPlugin", "AIUsage"] {
                 try Task.checkCancellation()
                 let source = support.appendingPathComponent(name)
                 if files.fileExists(atPath: source.path) {
                     let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey])
                     guard values.isSymbolicLink != true else { throw CocoaError(.fileReadInvalidFileName) }
                     try files.copyItem(at: source, to: data.appendingPathComponent(name))
+                }
+            }
+            // BuildHistory also owns potentially tens of GiB of reproducible DerivedData and private output.
+            // Preserve identity and idempotency metadata without traversing caches, logs or xcresult bundles.
+            let history = support.appendingPathComponent("BuildHistory")
+            if files.fileExists(atPath: history.path) {
+                let values = try history.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+                guard values.isSymbolicLink != true, values.isDirectory == true else { throw CocoaError(.fileReadInvalidFileName) }
+                let target = data.appendingPathComponent("BuildHistory")
+                try files.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                for name in ["history.json", "requests.json"] {
+                    try Task.checkCancellation()
+                    let source = history.appendingPathComponent(name)
+                    if files.fileExists(atPath: source.path) {
+                        let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                        guard values.isSymbolicLink != true, values.isRegularFile == true else { throw CocoaError(.fileReadInvalidFileName) }
+                        try files.copyItem(at: source, to: target.appendingPathComponent(name))
+                    }
                 }
             }
             try preferences.write(to: staging.appendingPathComponent("preferences.plist"), options: .atomic)

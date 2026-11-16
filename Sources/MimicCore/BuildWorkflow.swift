@@ -144,7 +144,7 @@ public struct BuildTestCatalogue: Codable, Equatable, Sendable {
 }
 
 public extension BuildActivity {
-    var actionKey: String { parameters.intent == .cleanup ? "build.action.cleanup" : parameters.intent == .run ? "build.action.run" : parameters.intent == .catalogue ? "build.action.catalogue" : parameters.operation == .test ? "build.action.testsSelected" : "build.action.build" }
+    var actionKey: String { parameters.intent == .cleanup ? "build.action.cleanup" : parameters.intent == .run ? "build.action.run" : parameters.intent == .catalogue ? "build.action.catalogue" : parameters.operation == .test ? "build.action.testsSelected" : parameters.operation == .buildForTesting ? "build.action.buildForTesting" : "build.action.build" }
     var progressTotal: Int { parameters.intent == .run ? 3 : 1 }
     /// Counts completed stages; an unknown compiler total remains indeterminate.
     var selectedTestCount: Int? { parameters.operation == .test && parameters.testTarget == nil && !parameters.testIdentifiers.isEmpty && parameters.testIdentifiers.allSatisfy { $0.split(separator: "/").count == 3 } ? Set(parameters.testIdentifiers).count : nil }

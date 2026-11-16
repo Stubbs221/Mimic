@@ -170,7 +170,7 @@ import MimicCore
                 view.frame = .init(origin: .zero, size: .init(width: width, height: view.fittingSize.height)); view.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(30))
                 if state == "loading" || state == "refreshing" { #expect(builds.loading && builds.catalogueProgress != nil) }
-                let frame = try #require(frames.logical["builds"]), neighbour = try #require(frames.logical["derivedDataCleanup"]), bootstrap = try #require(frames.logical["bootstrap"])
+                let frame = try #require(frames.logical["builds"]), neighbour = try #require(frames.logical[PanelBlockKind.cleanup.rawValue]), bootstrap = try #require(frames.logical["bootstrap"])
                 #expect(abs(frame.height - 160 * scale) < 1)
                 #expect(abs(frame.height - neighbour.height) < 1)
                 #expect(abs(frame.height - bootstrap.height) < 1)

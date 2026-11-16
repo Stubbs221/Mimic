@@ -86,7 +86,7 @@ struct AICompactProviderSummary: Identifiable {
     let points: [AIUsageDailyPoint]
     let unknownModels: [String]
     nonisolated var id: AIProvider { self.provider }
-    var name: String { self.provider == .codex ? "Codex" : "Claude Code" }
+    var name: String { self.provider.displayName }
     var stale: Bool { self.windows.contains(where: \.stale) }
     var showsTrend: Bool { self.windows.map(\.id) == [.weekly] }
     func todayTokens(now: Date, calendar: Calendar = .current) -> Int? {
@@ -110,7 +110,7 @@ struct AICompactProviderSummary: Identifiable {
                          error.map { text($0.localizationKey) }].compactMap { $0 }.joined(separator: "\n")
     }
     static func providers(active: AIProvider, full: Bool) -> [AIProvider] {
-        [active] + (full ? AIProvider.allCases.filter { $0 != active } : [])
+        [active] + (full ? Array(AIProvider.allCases.filter { $0 != active }.prefix(1)) : [])
     }
     private static func compactErrorKey(_ error: AIUsageError) -> String {
         if case .rateLimited = error { return "usage.compact.error.rateLimited" }
@@ -241,7 +241,7 @@ private struct AICompactTrendView: View, Equatable {
                     let peak = self.summary.points.map(\.tokens).max() ?? 0
                     HStack(alignment: .bottom, spacing: 1) {
                         ForEach(self.summary.points, id: \.date) { point in
-                            RoundedRectangle(cornerRadius: 1).fill(theme.tiled ? theme.color(summary.provider == .codex ? "usagePurple" : "usageRose") : .blue).frame(maxWidth: .infinity)
+                            RoundedRectangle(cornerRadius: 1).fill(theme.color(summary.provider == .codex ? .usagePurple : .usageRose)).frame(maxWidth: .infinity)
                                 .frame(height: AIUsageTrendFormat.barHeight(point.tokens, peak: peak, height: 18, floor: 0.18))
                         }
                     }.frame(height: 18, alignment: .bottom).contentShape(Rectangle())
@@ -251,7 +251,7 @@ private struct AICompactTrendView: View, Equatable {
                         if case .active = phase { self.hover.inlineHover(true) } else { self.hover.inlineHover(false) }
                     }
                     .accessibilityIdentifier("usage.compact.trend." + self.summary.provider.rawValue)
-                    .accessibilityLabel(text("usage.trend.open")).accessibilityValue(self.description)
+                    .accessibilityLabel(text("usage.trend.open")).accessibilityValue(self.description).mimicIconHelp(text("usage.trend.open"))
             }
         }.frame(maxWidth: .infinity, alignment: .leading).mimicHelp(self.description)
             .onChange(of: self.summary.points) { _, points in self.hover.replacePoints(points) }
@@ -280,7 +280,7 @@ private struct AICompactWindowView: View {
                     if theme.retro { NativeRetroArtwork(appearance: theme.appearance, kind: .progress(self.summary.fraction)) }
                     else {
                     Capsule().fill(Color.primary.opacity(0.06))
-                    Capsule().fill(theme.tiled ? theme.usageColor(summary.pace, provider: provider) : self.summary.color).frame(width: geometry.size.width * self.summary.fraction)
+                    Capsule().fill(theme.usageColor(summary.pace, provider: provider)).frame(width: geometry.size.width * self.summary.fraction)
                     Capsule().stroke(Color.primary.opacity(self.accessibility.increasedContrast ? 0.6 : 0.15), lineWidth: 0.5)
                     }
                     if let tick = self.summary.pace.tick {

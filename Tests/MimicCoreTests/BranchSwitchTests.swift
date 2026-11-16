@@ -162,6 +162,39 @@ struct BranchSwitchTests {
         #expect(try f.git(["rev-parse", "--symbolic-full-name", "@{upstream}"]) == "refs/remotes/origin/develop")
     }
 
+    @Test func advertisedOriginBranchesWorkInSingleBranchClones() async throws {
+        let f = try SwitchFixture(); defer { f.remove() }
+        let target = "feature/remote-$value"
+        let selectedRef = "refs/remotes/origin/" + target
+        let otherRef = "refs/remotes/origin/feature/other"
+        let narrow = "+refs/heads/develop:refs/remotes/origin/develop"
+        try f.git(["config", "--replace-all", "remote.origin.fetch", narrow])
+        let otherSHA = try f.git(["rev-parse", "HEAD"], path: f.upstream.path)
+        try f.git(["push", "origin", "HEAD:refs/heads/feature/other"], path: f.upstream.path)
+        try f.git(["switch", "--detach", "HEAD^"], path: f.upstream.path)
+        try f.git(["commit", "--allow-empty", "-m", "remote feature"], path: f.upstream.path)
+        let expected = try f.git(["rev-parse", "HEAD"], path: f.upstream.path)
+        try f.git(["push", "origin", "HEAD:refs/heads/" + target], path: f.upstream.path)
+        let cached = try f.git(["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin/"])
+        let project = try f.project
+        let choices = try await LocalGitBranchService().originBranches(project)
+        let selected = try #require(choices.first { $0.name == target })
+        #expect(choices.contains { $0.name == "feature/other" })
+        #expect(try f.git(["for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin/"]) == cached)
+        #expect(try f.git(["config", "--get-all", "remote.origin.fetch"]) == narrow)
+        #expect(throws: BranchSwitchError.self) { try f.git(["cat-file", "-e", expected]) }
+
+        // An older cached ref must not override the selected branch's current tip.
+        try f.git(["update-ref", selectedRef, "source"])
+        let op = try await BranchSwitchGit(temporaryRoot: f.root).prepare(f.operation(rebase: false, target: selected.id)) { _ in }
+        #expect(op.phase == .succeeded && op.selectionID == selected.id && op.createsTrackingBranch == true)
+        #expect(try f.git(["rev-parse", "HEAD"]) == expected)
+        #expect(try f.git(["rev-parse", "--symbolic-full-name", "@{upstream}"]) == selectedRef)
+        #expect(try f.git(["for-each-ref", "--format=%(refname)", otherRef]).isEmpty)
+        #expect(throws: BranchSwitchError.self) { try f.git(["cat-file", "-e", otherSHA]) }
+        #expect(try f.git(["config", "--get-all", "remote.origin.fetch"]) == narrow + "\n+refs/heads/" + target + ":" + selectedRef)
+    }
+
     @Test func concurrentlyCreatedLocalBranchIsNeverOverwritten() async throws {
         let f = try SwitchFixture(); defer { f.remove() }
         try f.git(["push", "origin", "feature/quoted-$value:feature/remote"])
@@ -295,7 +328,7 @@ struct BranchSwitchTests {
         let op = try await engine.prepare(f.operation(target: remote ? "refs/remotes/origin/feature/remote" : "feature/quoted-$value")) { _ in }
         if remote { #expect(try f.git(["for-each-ref", "--format=%(refname)", "refs/heads/feature/remote"]).isEmpty) }
         let path = try #require(op.worktree)
-        #expect(op.phase == .awaitingAgent); #expect(op.conflict == .rebase); #expect(op.stashSHA == nil)
+        #expect(op.phase == .rebaseConflict); #expect(op.conflict == .rebase); #expect(op.stashSHA == nil)
         #expect(op.conflictPaths == ["conflict.txt"]); #expect(op.stoppedCommit != nil)
         #expect(try f.git(["rev-parse", "HEAD"], path: path) == op.targetSHA)
         #expect(try f.git(["status", "--porcelain=v1"], path: path).isEmpty)
@@ -355,7 +388,10 @@ struct BranchSwitchTests {
         await #expect(throws: BranchSwitchError.missing) { try await engine.prepare(f.operation(target: "missing")) { _ in } }
         let linked = f.root.appendingPathComponent("occupied").path
         try f.git(["worktree", "add", linked, "feature/quoted-$value"])
-        await #expect(throws: BranchSwitchError.occupied) { try await engine.prepare(f.operation()) { _ in } }
+        let occupied = try await engine.prepare(f.operation()) { _ in }
+        #expect(occupied.phase == .awaitingWorktreeRelease && !occupied.phase.holdsCheckout)
+        #expect(occupied.worktreeRelease?.path == URL(fileURLWithPath: linked).resolvingSymlinksInPath().path)
+        #expect(try f.git(["branch", "--show-current"], path: linked) == "feature/quoted-$value")
         try f.git(["worktree", "remove", linked])
         await #expect(throws: BranchSwitchError.context) {
             try await engine.prepare(f.operation()) { op in
@@ -380,12 +416,19 @@ struct BranchSwitchTests {
         #expect(throws: BranchSwitchError.blocked) { try coordinator.setRebase(false, path: project.path) }
         let deadline = Date().addingTimeInterval(15)
         while coordinator.isExecuting && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(!coordinator.isExecuting); #expect(coordinator.active?.phase == .awaitingAgent)
-        coordinator.heartbeat(threadID: "panel-a", path: project.path, canSend: true)
-        #expect(try coordinator.reserveDelivery(threadID: "panel-a", path: project.path)?.id == id)
-        #expect(try coordinator.reserveDelivery(threadID: "panel-a", path: project.path) == nil)
-        try coordinator.deliveryResult(id, threadID: "panel-a", sent: false)
-        #expect(try coordinator.operation(id).delivery == .unknown)
+        #expect(!coordinator.isExecuting); #expect(!coordinator.hasPending)
+        #expect(try coordinator.operation(id).phase == .rebaseConflict)
+        #expect(try coordinator.operation(id).delivery == .pending)
+        #expect(throws: BranchSwitchError.ownership) { try coordinator.claim(id, threadID: "agent-a") }
+        var opened: [URL] = []
+        coordinator.openManualChat = { opened.append($0); return true }
+        try await coordinator.openChat(id)
+        #expect(opened.count == 1)
+        let draft = try #require(opened.first.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == "prompt" }?.value)
+        #expect(draft.contains(id.uuidString) && draft.contains("get_branch_switch"))
+        #expect(!draft.contains("--no-update-refs"))
+        #expect(try coordinator.operation(id).delivery == .manual)
+        #expect(coordinator.active?.phase == .awaitingAgent)
         _ = try coordinator.claim(id, threadID: "agent-a")
         #expect(throws: BranchSwitchError.ownership) { try coordinator.claim(id, threadID: "agent-b") }
         #expect(coordinator.hasPending)

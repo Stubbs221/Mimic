@@ -22,18 +22,27 @@ struct MimicPageInteraction: ViewModifier {
 struct MimicDocumentVisibility: NSViewRepresentable {
     let page: PanelPage
     let visible: Bool
+    var scrollEdges: MimicScrollEdgeController?
+    var verticalInset: CGFloat = 0
     func makeNSView(context: Context) -> Marker { Marker(page: self.page, visible: self.visible) }
     func updateNSView(_ view: Marker, context: Context) {
+        view.scrollEdges = scrollEdges
+        view.verticalInset = verticalInset
         view.visible = self.visible; view.appearanceChoice = context.environment.mimicPanelAppearance
         view.updateVisibility()
     }
+    static func dismantleNSView(_ view: Marker, coordinator: ()) { view.scrollEdges = nil }
     final class Marker: NSView {
         let page: PanelPage
         var visible: Bool
         /// The retained host wins over delayed SwiftUI updates from an inactive graph.
         var hostVisibility: (() -> Bool)?
         private var effectiveVisible: Bool { hostVisibility?() ?? visible }
-        var appearanceChoice = PanelAppearance.legacy
+        var appearanceChoice = PanelAppearance.tileGrid
+        var scrollEdges: MimicScrollEdgeController? {
+            didSet { if oldValue !== scrollEdges { oldValue?.detach() } }
+        }
+        var verticalInset: CGFloat = 0
         private var retroScroller: NativeRetroScrollbar?
         private var retainedOffset: NSPoint?
         init(page: PanelPage, visible: Bool) { self.page = page; self.visible = visible; super.init(frame: .zero) }
@@ -42,7 +51,7 @@ struct MimicDocumentVisibility: NSViewRepresentable {
         override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); self.updateVisibility() }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         func updateVisibility() {
-            guard let scroll = self.enclosingScrollView else { return }
+            guard let scroll = self.enclosingScrollView else { scrollEdges?.detach(); return }
             if appearanceChoice.isRetro {
                 if retroScroller == nil {
                     let scroller = NativeRetroScrollbar(scroll: scroll); scroll.addSubview(scroller); retroScroller = scroller
@@ -61,6 +70,9 @@ struct MimicDocumentVisibility: NSViewRepresentable {
             }
             let restoring = self.effectiveVisible && scroll.isHidden
             if scroll.isHidden == self.effectiveVisible { scroll.isHidden = !self.effectiveVisible }
+            if self.effectiveVisible {
+                scrollEdges?.attach(clip: scroll.contentView, marker: self, inset: verticalInset, fadeDistance: MimicMetrics.large)
+            } else { scrollEdges?.detach() }
             if restoring, let retainedOffset {
                 // SwiftUI resets a newly unhidden clip view on its next layout pass.
                 // Restore once after that pass; later explicit navigation can seek its own target.
@@ -71,17 +83,7 @@ struct MimicDocumentVisibility: NSViewRepresentable {
                 }
             }
         }
-        override func layout() { super.layout(); retroScroller?.refresh() }
-    }
-}
-
-struct PanelMessages: View {
-    @ObservedObject var model: TaskCoordinator
-    var body: some View {
-        if !self.model.message.isEmpty { InlineMessage(message: self.model.message) { self.model.message = "" } }
-        if !self.model.branchError.isEmpty, self.model.expandedSection != .branches {
-            InlineMessage(message: self.model.branchError) { self.model.branchError = "" }
-        }
+        override func layout() { super.layout(); retroScroller?.refresh(); scrollEdges?.refresh() }
     }
 }
 
@@ -140,6 +142,17 @@ struct SettingsContent: View {
                         .accessibilityIdentifier("settings.profile.import")
                 }
                 if model.importingProfile { ProgressView().controlSize(.small) }
+                if model.hasCompatibleProfile {
+                    SettingsRow(title: text("panel.block.macros"), detail: text("profile.macroPilot.description")) {
+                        Button(text(model.macroPilotEnabled ? "profile.macroPilot.disable" : "profile.macroPilot.enable")) {
+                            if !model.setMacroPilotEnabled(!model.macroPilotEnabled) {
+                                model.message = text("profile.macroPilot.error")
+                            }
+                        }
+                        .disabled(model.importingProfile || model.macroPilot?.state.run?.phase.active == true)
+                        .accessibilityIdentifier("settings.profile.macroPilot")
+                    }
+                }
             }
             SettingsCard {
                 ProjectSelectionSettingsView(model: model)
@@ -157,8 +170,9 @@ struct SettingsContent: View {
         case .aiIntegrations:
             AIIntegrationsSettingsView(model: model, settings: model.aiSettings, usage: model.aiUsage, analysis: model.analysis)
         case .ci:
-            SettingsCard { CISettingsView(settings: model.ciSettings, hasCheckout: model.project != nil, framed: false) }
-            SettingsCard { JenkinsSettingsView(settings: model.jenkinsSettings, framed: false) }
+            SettingsCard {
+                CIConnectionSettings(gitlab: model.ciSettings, jenkins: model.jenkinsSettings, hasCheckout: model.project != nil)
+            }
             SettingsCard { CILaunchPreferencesView(preferences: model.ciLaunchPreferences, framed: false) }
         case .diagnostics:
             SettingsCard { FrameDiagnosticsSettingsView(settings: model.frameDiagnostics) }
@@ -255,11 +269,25 @@ struct SettingsFormContainer<Content: View>: View {
 
 struct SettingsField<Content: View>: View {
     let title: String
+    var connectionControl = false
     @ViewBuilder let content: () -> Content
+    @FocusState private var focused: Bool
+    private var theme = MimicTheme()
+
     var body: some View {
         VStack(alignment: .leading, spacing: MimicMetrics.small) {
             Text(self.title).mimicFont(.caption).foregroundStyle(.secondary)
-            self.content().textFieldStyle(.roundedBorder).accessibilityLabel(self.title)
+            if connectionControl && !theme.retro {
+                let shape = RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius))
+                self.content().textFieldStyle(.plain).focused($focused).accessibilityLabel(self.title)
+                    .padding(.horizontal, MimicMetrics.large)
+                    .frame(minHeight: MimicTheme.metric(.controlHeight))
+                    .background(theme.color(.paper), in: shape)
+                    .overlay(shape.strokeBorder(theme.color(focused ? .accent : .inputLine),
+                                                lineWidth: MimicTheme.metric(focused ? .focusWidth : .borderWidth)))
+            } else {
+                self.content().textFieldStyle(.roundedBorder).accessibilityLabel(self.title)
+            }
         }
     }
 }
@@ -283,27 +311,31 @@ struct CIConnectionForm<Fields: View, Credential: View>: View {
         VStack(alignment: .leading, spacing: MimicMetrics.medium) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(self.service).mimicFont(.heading).accessibilityAddTraits(.isHeader)
-                Label(text(self.connected ? "settings.connection.connected" : "settings.connection.disconnected"),
-                      systemImage: self.connected ? "checkmark.circle" : "link")
-                    .mimicFont(.caption).foregroundStyle(self.connected ? Color.green : Color.secondary)
+                Text(text(self.connected ? "settings.connection.connected" : "settings.connection.disconnected"))
+                    .mimicFont(.caption).mimicForeground(self.connected ? .success : .muted)
             }
             self.fields()
             if self.connected { Text(text("settings.token.keep")).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             self.credential()
             if let unavailable = self.unavailable { Text(unavailable).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             MimicActionLayout {
-                Button(text("ci.check"), action: self.check).disabled(self.unavailable != nil).accessibilityIdentifier(self.identifier + ".check")
-                Button(text("ci.save"), action: self.save).disabled(!self.verified || self.unavailable != nil).accessibilityIdentifier(self.identifier + ".save")
+                Button(text("ci.check"), action: self.check)
+                    .buttonStyle(MimicAuxiliaryButtonStyle(primary: !self.verified))
+                    .disabled(self.unavailable != nil).accessibilityIdentifier(self.identifier + ".check")
+                if self.verified {
+                    Button(text("ci.save"), action: self.save).buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
+                        .disabled(self.unavailable != nil).accessibilityIdentifier(self.identifier + ".save")
+                }
                 if self.connected { Button(text("ci.disconnect"), action: self.disconnect).accessibilityIdentifier(self.identifier + ".disconnect") }
             }
             if self.checking {
                 HStack { ProgressView().controlSize(.small); Text(text("settings.connection.checking")) }
                     .accessibilityIdentifier(self.identifier + ".checking")
             } else if let error = self.error {
-                Text(error).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(error).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(self.identifier + ".error")
             } else if self.verified {
-                Label(text("settings.connection.verified"), systemImage: "checkmark.circle.fill").foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+                Label(text("settings.connection.verified"), systemImage: "checkmark.circle.fill").mimicForeground(.success).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(self.identifier + ".verified")
             }
         }.mimicFont(.body).disabled(self.checking).accessibilityIdentifier(self.identifier + ".settings")

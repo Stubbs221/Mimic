@@ -29,13 +29,24 @@ struct SimulatorCompactDevices: View {
     private var physical: SimulatorDevice? { self.devices.first { $0.physical != nil && $0.isActive } }
     var body: some View {
         Group {
-            if self.devices.isEmpty {
+            if self.model.simulatorStale {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(text(self.model.simulatorStale ? "simulators.stale" : self.model.simulatorPanel.initialLoading ? "simulators.loading" : "simulators.compact.empty"))
-                        .mimicFont(.caption).foregroundStyle(.secondary)
-                    Button(text(self.model.simulatorStale ? "simulators.retry" : "simulators.choose")) {
-                        if self.model.simulatorStale { self.model.refreshSimulators() } else { self.open() }
-                    }.buttonStyle(RowButtonStyle()).background(PanelControlRegion())
+                    Text(text("simulators.catalog.error")).mimicFont(.caption).mimicForeground(.error)
+                        .accessibilityIdentifier("simulators.catalog.error")
+                    Button(text("simulators.retry")) { self.model.refreshSimulators() }
+                        .buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
+                        .disabled(self.model.loadingSimulators).background(PanelControlRegion())
+                        .accessibilityIdentifier("simulators.catalog.retry")
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if self.devices.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    if self.model.simulatorPanel.initialLoading {
+                        ProgressView(text("simulators.loading")).controlSize(.small).mimicFont(.caption)
+                    } else {
+                        Text(text("simulators.compact.empty")).mimicFont(.caption).mimicForeground(.muted)
+                        Button(text("simulators.choose"), action: self.open)
+                            .buttonStyle(MimicAuxiliaryButtonStyle()).background(PanelControlRegion())
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
@@ -104,11 +115,11 @@ private struct SimulatorCompactButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
-                RoundedRectangle(cornerRadius: 10).fill(physical ? theme.tiled ? theme.color("accentSoft") : Color.accentColor.opacity(0.08) : theme.tiled ? theme.color("paper") : Color(nsColor: .controlBackgroundColor))
-                RoundedRectangle(cornerRadius: 10).fill(theme.tiled ? theme.color("accentSoft") : Color.accentColor)
-                    .opacity(enabled && (hovered || configuration.isPressed) ? configuration.isPressed ? 0.8 : theme.tiled ? 1 : 0.12 : 0)
+                RoundedRectangle(cornerRadius: 10).fill(physical ? theme.color(.accentSoft) : theme.color(.paper))
+                RoundedRectangle(cornerRadius: 10).fill(theme.color(.accentSoft))
+                    .opacity(enabled && (hovered || configuration.isPressed) ? configuration.isPressed ? 0.8 : 1 : 0)
             }
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder((theme.tiled ? theme.color("accent") : Color.accentColor).opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder((theme.color(.accent)).opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 10))
             .onHover { self.hovered = $0 }
     }
@@ -128,6 +139,13 @@ struct SimulatorDeviceCard: View {
     private var stale: Bool { self.model.simulatorStale || self.device.physical != nil && !self.model.simulatorPanel.physicalError.isEmpty }
     private var status: String {
         if self.model.simulatorOpening[self.device.id] != nil { return text("simulators.opening") }
+        if let failure, !self.stale {
+            switch failure.action {
+            case .simulatorBoot: return text("simulators.failure.boot")
+            case .simulatorShutdown: return text("simulators.failure.shutdown")
+            default: return text("simulators.failure.open")
+            }
+        }
         if self.device.physical != nil { return self.stale ? text("simulators.stale") : SimulatorPresentation.status(self.device, compact: self.compact) }
         if let pending {
             if pending.status == .queued { return text("simulators.queued") }
@@ -139,18 +157,15 @@ struct SimulatorDeviceCard: View {
         return self.device.state
     }
     private var statusColor: Color {
-        if self.stale { return self.compact && self.theme.tiled ? self.theme.color("warning") : .orange }
-        if self.busy { return self.compact && self.theme.tiled ? self.theme.color("accent") : .accentColor }
-        if self.device.isActive { return self.compact && self.theme.tiled ? self.theme.color("success") : .green }
-        return self.compact && self.theme.tiled ? self.theme.color("muted") : .secondary.opacity(0.45)
+        if self.stale { return self.theme.color(.warning) }
+        if self.failure != nil { return self.theme.color(.error) }
+        if self.busy { return self.compact ? self.theme.color(.accent) : .accentColor }
+        if self.device.isActive { return self.compact ? self.theme.color(.success) : .green }
+        return self.compact ? self.theme.color(.muted) : .secondary.opacity(0.45)
     }
-    private var description: String {
-        [self.device.name, self.device.runtime, self.status, self.device.id.uuidString,
-         self.device.physical?.udid ?? "", self.stale ? text("simulators.stale") : "", self.failure?.message ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-    private var detailLine: String { self.device.runtime + " · " + self.status }
+    private var detailLine: String { self.failure != nil ? self.status : self.device.runtime + " · " + self.status }
     private var accessibleName: String { self.device.name + (self.presentation.shortID(self.device).map { " · " + $0 } ?? "") }
-    private var accessibleValue: String { self.detailLine + (self.stale ? " · " + text("simulators.stale") : "") }
+    private var accessibleValue: String { self.failure?.message ?? self.detailLine }
 
     var body: some View {
         Group {
@@ -166,8 +181,8 @@ struct SimulatorDeviceCard: View {
 
     private var accessories: some View {
         HStack(spacing: 4) {
-            if self.stale || self.failure != nil {
-                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).mimicFont(.caption)
+            if self.stale {
+                Image(systemName: "exclamationmark.circle").mimicForeground(.warning).mimicFont(.caption)
                     .mimicHelp(self.failure?.message ?? text("simulators.stale"))
                     .accessibilityLabel(self.failure?.message ?? text("simulators.stale"))
                     .allowsHitTesting(false)
@@ -183,7 +198,7 @@ struct SimulatorDeviceCard: View {
         }.padding(8).frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: SimulatorCatalogContent.rowHeight)
             .background {
-                RoundedRectangle(cornerRadius: 8).fill(self.device.physical != nil ? self.theme.tiled ? self.theme.color("accentSoft") : Color.accentColor.opacity(0.08) : Color.primary.opacity(0.025))
+                RoundedRectangle(cornerRadius: 8).fill(self.device.physical != nil ? self.theme.color(.accentSoft) : Color.primary.opacity(0.025))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
     }
@@ -191,24 +206,29 @@ struct SimulatorDeviceCard: View {
     private var primaryButton: some View {
         Group {
             if self.compact {
-                Button { self.model.activateSimulator(self.device) } label: {
+                Button { self.activate() } label: {
                     self.deviceLabel
                         .padding(.leading, 8)
-                        .padding(.trailing, self.stale || self.failure != nil ? 48 : 32)
+                        .padding(.trailing, self.stale ? 48 : 32)
                         .padding(.vertical, 8)
                         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                 }.buttonStyle(SimulatorCompactButtonStyle(physical: self.device.physical != nil))
             } else {
-                Button { self.model.activateSimulator(self.device) } label: { self.deviceLabel }
+                Button { self.activate() } label: { self.deviceLabel }
                     .buttonStyle(.plain)
             }
         }.disabled(!self.model.canActivateSimulator(self.device))
             .frame(minWidth: 0, maxWidth: .infinity)
-            .background(PanelControlRegion()).mimicHelp(self.description)
+            .background(PanelControlRegion()).mimicActionHelp(self.failure?.message ?? (self.stale ? text("simulators.stale") : ""))
             .accessibilityLabel(self.accessibleName).accessibilityValue(self.accessibleValue)
-            .accessibilityHint(text(self.device.physical != nil ? "devices.openScreen" : self.device.isBooted ? "simulators.open" : "simulators.boot"))
+            .accessibilityHint(text(self.failure != nil ? "simulators.retry" : self.device.physical != nil ? "devices.openScreen" : self.device.isBooted ? "simulators.open" : "simulators.boot"))
             .accessibilityIdentifier("simulator.activate." + self.device.id.uuidString)
+    }
+
+    private func activate() {
+        if self.failure != nil { self.model.retrySimulatorFailure(self.device) }
+        else { self.model.activateSimulator(self.device) }
     }
 
     private var deviceLabel: some View {
@@ -216,9 +236,9 @@ struct SimulatorDeviceCard: View {
             if self.compact {
                 Image(systemName: SimulatorPresentation.symbol(self.device))
                     .font(.system(size: 16))
-                    .foregroundStyle(self.theme.tiled ? self.theme.color("accent") : Color.accentColor)
+                    .foregroundStyle(self.theme.color(.accent))
                     .frame(width: 26, height: 30)
-                    .background(self.theme.color("accentSoft"), in: RoundedRectangle(cornerRadius: 8))
+                    .background(self.theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: SimulatorPresentation.symbol(self.device))
@@ -228,25 +248,38 @@ struct SimulatorDeviceCard: View {
                 HStack(spacing: 4) {
                     Text(self.device.name).mimicFont(.body, weight: self.compact ? .semibold : .medium)
                         .lineLimit(1).truncationMode(.middle)
-                    if !self.compact, let identifier = self.presentation.shortID(self.device) {
+                    if !self.compact || self.failure != nil, let identifier = self.presentation.shortID(self.device) {
                         Text(identifier).font(.system(size: 9, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
                     }
                 }
                 HStack(spacing: 4) {
                     Circle().fill(self.statusColor).frame(width: 5, height: 5).accessibilityHidden(true)
-                    Text(self.detailLine).lineLimit(1)
-                    if self.compact, let identifier = self.presentation.shortID(self.device) {
+                    if self.failure != nil, !self.stale {
+                        ViewThatFits(in: .horizontal) {
+                            Text(self.detailLine).fixedSize(horizontal: true, vertical: false)
+                            Text(text("simulators.failure.short")).fixedSize(horizontal: true, vertical: false)
+                        }
+                        .lineLimit(1)
+                        .mimicForeground(.error)
+                    } else {
+                        Text(self.detailLine).lineLimit(1)
+                    }
+                    if self.compact, self.failure == nil, let identifier = self.presentation.shortID(self.device) {
                         Text("· " + identifier).fixedSize()
                     }
                 }.mimicFont(.caption)
-                    .foregroundStyle(self.compact && self.theme.tiled ? self.theme.color("muted") : Color.secondary)
+                    .foregroundStyle(self.compact ? self.theme.color(.muted) : Color.secondary)
             }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        }.foregroundStyle(self.compact && self.theme.tiled ? self.theme.color("ink") : Color.primary)
+        }.foregroundStyle(self.compact ? self.theme.color(.ink) : Color.primary)
             .frame(minWidth: 0, maxWidth: .infinity, maxHeight: self.compact ? nil : .infinity, alignment: .leading).contentShape(Rectangle())
     }
 
     private var actions: some View {
         Menu {
+            if self.failure != nil && !self.stale {
+                Button(text("simulators.retry")) { self.model.retrySimulatorFailure(self.device) }
+                    .disabled(!self.model.canActivateSimulator(self.device))
+            }
             if self.device.physical != nil {
                 Button(text("devices.openScreen")) { self.model.activateSimulator(self.device) }
                     .disabled(!self.model.canActivateSimulator(self.device))
@@ -272,14 +305,18 @@ struct SimulatorDeviceCard: View {
         } label: { Image(systemName: "ellipsis").frame(width: 20, height: 28).contentShape(Rectangle()) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(.primary)
             .mimicMenu("…", items: retroActions)
-            .frame(minHeight: self.compact ? 28 : nil).contentShape(Rectangle())
-            .background(PanelControlRegion()).mimicHelp(text("simulators.actions"))
+            .frame(width: self.theme.retro ? 24 : nil, height: self.theme.retro || self.compact ? 28 : nil)
+            .contentShape(Rectangle())
+            .background(PanelControlRegion()).mimicIconHelp(text("simulators.actions"))
             .accessibilityLabel(text("simulators.actions") + " · " + self.accessibleName)
             .accessibilityIdentifier("simulator.actions." + self.device.id.uuidString)
     }
 
     private var retroActions: [NativeRetroMenuEntry] {
         var result: [NativeRetroMenuEntry] = []
+        if failure != nil && !stale {
+            result.append(.init(text("simulators.retry"), enabled: { model.canActivateSimulator(device) }) { model.retrySimulatorFailure(device) })
+        }
         if device.physical != nil {
             result.append(.init(text("devices.openScreen"), enabled: { model.canActivateSimulator(device) }) { model.activateSimulator(device) })
             result.append(.init(text("devices.copyUDID")) { model.copyDeviceUDID(device) })
@@ -303,7 +340,7 @@ private struct SimulatorRefreshButton: View {
     let model: TaskCoordinator
     var body: some View {
         Button { model.refreshSimulators() } label: { Image(systemName: "arrow.clockwise").frame(width: 26, height: 26) }
-            .buttonStyle(.plain).disabled(model.loadingSimulators).mimicHelp(text("refresh"))
+            .buttonStyle(.plain).disabled(model.loadingSimulators)
             .accessibilityLabel(text("refresh")).accessibilityIdentifier("simulators.refresh")
     }
 }
@@ -328,17 +365,21 @@ struct SimulatorCatalogContent: View {
                 ForEach(SimulatorFilter.allCases, id: \.self) { filter in Text(filter.title).tag(filter) }
             }.pickerStyle(.segmented).mimicSegments(selection: $model.simulatorFilter, options: SimulatorFilter.allCases.map { .init($0.title, $0) }).accessibilityIdentifier("simulators.filter")
             if self.model.simulatorStale {
-                HStack(spacing: 6) {
-                    Label(text("simulators.stale"), systemImage: "exclamationmark.circle").foregroundStyle(.orange)
-                        .mimicHelp(self.model.simulatorError)
-                    Spacer(minLength: 0)
-                    Button(text("simulators.retry")) { self.model.refreshSimulators() }.disabled(self.model.loadingSimulators)
-                    Button(text("ready.open.settings")) { self.model.openSettings(group: .environment) }
-                }.mimicFont(.caption)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(self.model.simulatorError)
+                        .mimicFont(.caption).mimicForeground(.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("simulators.catalog.error")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { self.catalogRecoveryActions }
+                        VStack(alignment: .leading, spacing: 8) { self.catalogRecoveryActions }
+                    }
+                }
             }
             if !self.model.simulatorPanel.physicalError.isEmpty {
-                Label(self.model.simulatorPanel.physicalError, systemImage: "exclamationmark.circle")
-                    .mimicFont(.caption).foregroundStyle(.orange)
+                Label(text("panel.notice.devices"), systemImage: "exclamationmark.circle")
+                    .mimicHelp(self.model.simulatorPanel.physicalError)
+                    .mimicFont(.caption).mimicForeground(.warning)
             }
             if self.page.devices.isEmpty {
                 if self.model.simulatorPanel.initialLoading {
@@ -362,12 +403,23 @@ struct SimulatorCatalogContent: View {
         }.transaction { $0.animation = nil }.accessibilityIdentifier("simulators.catalog")
     }
 
+    @ViewBuilder private var catalogRecoveryActions: some View {
+        Button(text("simulators.retry")) { self.model.refreshSimulators() }
+            .buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
+            .disabled(self.model.loadingSimulators)
+            .background(PanelControlRegion())
+            .accessibilityIdentifier("simulators.catalog.retry")
+        Button(text("ready.open.settings")) { self.model.openSettings(group: .environment) }
+            .buttonStyle(MimicAuxiliaryButtonStyle())
+            .background(PanelControlRegion())
+    }
+
     private var pagination: some View {
         HStack {
             Button { self.model.moveSimulatorPage(by: -1) } label: {
                 Label(text("simulators.page.previous"), systemImage: "chevron.left")
                     .frame(width: 60)
-            }.disabled(self.page.index == 0).accessibilityIdentifier("simulators.page.previous")
+            }.disabled(self.page.index == 0).accessibilityIdentifier("simulators.page.previous").mimicIconHelp(text("simulators.page.previous"))
             Spacer(minLength: 8)
             Text(String(format: text("simulators.page.position"), self.page.index + 1, self.page.count))
                 .foregroundStyle(.secondary).monospacedDigit()
@@ -376,7 +428,7 @@ struct SimulatorCatalogContent: View {
             Button { self.model.moveSimulatorPage(by: 1) } label: {
                 HStack(spacing: 4) { Text(text("simulators.page.next")); Image(systemName: "chevron.right") }
                     .frame(width: 60)
-            }.disabled(self.page.index == self.page.count - 1).accessibilityIdentifier("simulators.page.next")
+            }.disabled(self.page.index == self.page.count - 1).accessibilityIdentifier("simulators.page.next").mimicIconHelp(text("simulators.page.next"))
         }.buttonStyle(.bordered).controlSize(.small).mimicFont(.caption)
             .background(PanelControlRegion()).accessibilityIdentifier("simulators.pagination")
     }

@@ -14,7 +14,7 @@ vm.runInContext((await transform(source,{loader:'ts',format:'cjs',target:'es2022
 const {SimulatorContinuousInput}=context.module.exports;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn){for(let n=0;n<200&&!fn();n++)await sleep(5);assert.ok(fn(),'event stream did not settle');}
-const access={sessionID:randomUUID(),generation:randomUUID(),width:402,height:874,orientation:'portrait'};
+const access={sessionID:randomUUID(),generation:randomUUID(),width:402,height:874,orientation:'portrait',revision:1};
 const point={x:200,y:700,timestamp:1};
 {
  let release,eventCalls=0,cancels=0;
@@ -32,6 +32,8 @@ const point={x:200,y:700,timestamp:1};
  const events=[];let ended=0;
  const input=new SimulatorContinuousInput('viewer',async(op,args)=>{
   if(op==='simulator_ui_input')return access;
+  // Match native's exact event contract, including after a revised geometry grant.
+  assert.deepEqual(Object.keys(args.event).sort(),['sessionID','generation','gestureID','sequence','phase','x','y','timestamp'].sort());
   events.push(args.event);return {accepted:true,sequence:args.event?.sequence,geometry:{...access,revision:2}};
  },()=>{},()=>ended++);
  await input.prepare();
@@ -86,5 +88,27 @@ const point={x:200,y:700,timestamp:1};
  assert.equal(operations.filter(x=>x==='simulator_ui_input_event').length,1);
  assert.equal(operations.filter(x=>x==='simulator_ui_input_cancel').length,1);
  assert.equal(errors.length,1);assert.equal(input.ready,false);
+}
+{
+ const events=[];
+ let acknowledge;
+ const grant={...access,wheelLeadingMove:true};
+ const input=new SimulatorContinuousInput('viewer',async(op,args)=>{
+  if(op==='simulator_ui_input')return grant;
+  const {event}=args;
+  events.push(event);
+  if(event.phase==='down')await new Promise(resolve=>{acknowledge=resolve;});
+  return {accepted:true,sequence:event.sequence,geometry:grant};
+ },()=>{},()=>{});
+ await input.prepare();
+ input.wheel(point,0,40);
+ input.wheel(point,0,-12);
+ assert.equal(events.length,1,'The first wheel delta crosses the bridge with down');
+ assert.equal(events[0].firstMove.y,660);
+ acknowledge();
+ await until(()=>!input.active);
+ assert.deepEqual(events.map(event=>event.phase),['down','move','up']);
+ assert.deepEqual(events.map(event=>event.sequence),[1,2,3]);
+ assert.equal(events.at(-1).y,672,'The signed remainder begins at the new position');
 }
 console.log('PASS: ordered down/latest move/up, bounded wheel deltas, and no replay after uncertainty');

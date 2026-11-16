@@ -22,7 +22,7 @@ import MimicCore
 }
 
 extension View {
-    /// The original SwiftUI presentation remains the path for Tile Grid/legacy.
+    /// The original SwiftUI presentation remains the path for B.
     func mimicPopover<Content: View>(isPresented: Binding<Bool>, width: CGFloat = 400, @ViewBuilder content: () -> Content) -> some View {
         modifier(NativeRetroPopoverModifier(presented: isPresented, width: width, popup: content()))
     }
@@ -86,7 +86,7 @@ private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
     private weak var owner: NSWindow?
     private weak var responder: NSResponder?
     private weak var anchor: NSView?
-    private var appearance = PanelAppearance.legacy
+    private var appearance = PanelAppearance.tileGrid
     private var monitor: Any?
     private var global: Any?
     private var observers: [NSObjectProtocol] = []

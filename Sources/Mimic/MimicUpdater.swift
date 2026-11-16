@@ -128,7 +128,13 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
         }
     }
     private func fail() {
+        // An installer error invalidates a backup reply that may still be awaiting the main actor.
+        self.generation += 1
+        self.waitingTask?.cancel(); self.waitingTask = nil
+        let installation = self.installationChoice, preparation = self.preparationChoice
+        self.installationChoice = nil; self.preparationChoice = nil
         self.integration.releaseUpdate(owner: self.reservationID); self.state = .failed; self.progress = nil
+        installation?(.skip); preparation?(.dismiss)
     }
 
     // MARK: - Inline Sparkle user driver

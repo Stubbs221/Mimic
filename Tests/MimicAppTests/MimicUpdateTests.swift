@@ -12,6 +12,10 @@ import Sparkle
 @MainActor
 struct MimicUpdateTests {
     private struct BackupFailure: Error { }
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 { if condition() { return }; try await Task.sleep(for: .milliseconds(10)) }
+        throw BuildError.unavailable
+    }
     private func fixture() throws -> (TaskCoordinator, MimicIntegration, URL, UserDefaults, String) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicUpdateTests-" + UUID().uuidString)
         let suite = "MimicUpdateTests-" + UUID().uuidString
@@ -77,7 +81,7 @@ struct MimicUpdateTests {
         integration.prepareUpdateBackup = { throw BackupFailure() }
         var choices: [SPUUserUpdateChoice] = []
         updater.showReady(toInstallAndRelaunch: { choices.append($0) })
-        try await Task.sleep(for: .milliseconds(50))
+        try await waitUntil { updater.state == .failed }
         #expect(choices == [.skip]); #expect(!model.updateReserved); #expect(updater.state == .failed)
     }
     @Test func disablingAutomaticUpdatesCancelsPendingInstallation() async throws {
@@ -121,6 +125,20 @@ struct MimicUpdateTests {
         #expect(updater.state == .idle)
     }
 
+    @Test func installerErrorDuringBackupCannotInstallFromALateReply() async throws {
+        let (model, integration, root, defaults, suite) = try self.fixture()
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let updater = MimicUpdater(integration: integration, lifecycle: MimicUpdateLifecycle(model: model, defaults: defaults), defaults: defaults)
+        var resume: CheckedContinuation<Void, Never>?
+        integration.prepareUpdateBackup = { await withCheckedContinuation { resume = $0 } }
+        var choices: [SPUUserUpdateChoice] = []
+        updater.showReady(toInstallAndRelaunch: { choices.append($0) })
+        try await waitUntil { resume != nil }
+        updater.showUpdaterError(NSError(domain: SUSparkleErrorDomain, code: 4008), acknowledgement: { })
+        try #require(resume).resume()
+        for _ in 0..<10 { await Task.yield() }
+        #expect(choices == [.skip]); #expect(!model.updateReserved); #expect(updater.state == .failed)
+    }
     @Test func installerFailureReleasesAdmissionAndKeepsHistory() async throws {
         let (model, integration, root, defaults, suite) = try self.fixture()
         defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
@@ -129,7 +147,7 @@ struct MimicUpdateTests {
         finished.status = .succeeded; model.records = [finished]
         var choices: [SPUUserUpdateChoice] = []
         updater.showReady(toInstallAndRelaunch: { choices.append($0) })
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil { updater.state == .installing }
         #expect(choices == [.install]); #expect(model.updateReserved)
         var retries = 0
         updater.showInstallingUpdate(withApplicationTerminated: false, retryTerminatingApplication: { retries += 1 })

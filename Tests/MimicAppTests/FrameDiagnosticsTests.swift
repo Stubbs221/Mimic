@@ -108,7 +108,7 @@ import Testing
         settings.enabled = false
         #expect(!FrameDiagnosticsSettings(defaults: defaults).enabled)
         #expect(!FooterPerformanceLayout.resolve(width: 528, scale: 1).iconOnly)
-        #expect(FooterPerformanceLayout.resolve(width: 460, scale: 2).iconOnly)
+        #expect(FooterPerformanceLayout.resolve(width: 250, scale: 1).iconOnly)
     }
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_NATIVE_TEST_HOST"] == "1")) func windowLifetime() async throws {
         try await runFrameDiagnosticsApplication { try await verifyWindowLifetime() }
@@ -149,32 +149,30 @@ import Testing
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for appearance in PanelAppearance.allCases {
             for dark in [false, true] {
-                for scale: CGFloat in [1, 2] {
-                    model.frameDiagnostics.enabled = false
-                    let host = NSHostingView(rootView: MimicFooter(model: model)
-                        .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, scale)
-                        .environment(\.colorScheme, dark ? .dark : .light).frame(width: 560, height: 76))
-                    host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                    window.contentView = host; window.orderFrontRegardless()
-                    try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
-                    #expect(diagnostics(in: host).isEmpty)
-                    model.frameDiagnostics.enabled = true
-                    try await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded()
-                    let view = try #require(diagnostics(in: host).first)
-                    #expect(diagnostics(in: host).count == 1)
-                    #expect(view.frame.height == 28)
-                    #expect(view.convert(view.bounds, to: host).maxX <= host.bounds.maxX)
-                    view.present(.init(fps: 116, peaks: (0..<40).map { $0 == 31 ? 45 : 8.6 }, budgetMS: 1000 / 120))
-                    host.displayIfNeeded()
-                    if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                        host.cacheDisplay(in: host.bounds, to: bitmap)
-                        try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("\(appearance.rawValue)-\(dark ? "dark" : "light")-\(Int(scale)).png"))
-                    }
-                    model.frameDiagnostics.enabled = false
-                    try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
-                    #expect(diagnostics(in: host).isEmpty)
-                    #expect(view.displayLink == nil)
+                model.frameDiagnostics.enabled = false
+                let host = NSHostingView(rootView: MimicFooter(model: model)
+                    .environment(\.mimicPanelAppearance, appearance)
+                    .environment(\.colorScheme, dark ? .dark : .light).frame(width: 560, height: 76))
+                host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host; window.orderFrontRegardless()
+                try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
+                #expect(diagnostics(in: host).isEmpty)
+                model.frameDiagnostics.enabled = true
+                try await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded()
+                let view = try #require(diagnostics(in: host).first)
+                #expect(diagnostics(in: host).count == 1)
+                #expect(view.frame.height == 28)
+                #expect(view.convert(view.bounds, to: host).maxX <= host.bounds.maxX)
+                view.present(.init(fps: 116, peaks: (0..<40).map { $0 == 31 ? 45 : 8.6 }, budgetMS: 1000 / 120))
+                host.displayIfNeeded()
+                if let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("\(appearance.rawValue)-\(dark ? "dark" : "light")-100.png"))
                 }
+                model.frameDiagnostics.enabled = false
+                try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
+                #expect(diagnostics(in: host).isEmpty)
+                #expect(view.displayLink == nil)
             }
         }
     }

@@ -155,7 +155,7 @@ private struct ActivityViewport: View {
         }.scrollIndicators(.hidden).frame(width: MimicMetrics.cardWidth).frame(maxHeight: .infinity, alignment: .top)
             // The viewport keeps all four corners when content exceeds screen height.
             .modifier(MimicCardBackground())
-            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : theme.tiled ? 18 : MimicMetrics.surfaceRadius))
+            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
             .modifier(NativeRetroSurface()).mimicRetroScrollbars()
             .onPreferenceChange(BootstrapHeightKey.self) { value in self.measured(value.height, value.stamp) }
     }

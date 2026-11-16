@@ -12,6 +12,7 @@ private actor ServiceTransportProbe {
         try await Task.sleep(for: .milliseconds(20)); active -= 1
         if request.url?.path == "/failure" { return (Data(#"{"success":false,"error":"rejected"}"#.utf8), 200, "application/json") }
         if request.url?.path == "/lost" { throw URLError(.networkConnectionLost) }
+        if request.url?.path == "/code" { return (Data("\"123456\"".utf8), 200, "application/json") }
         return (Data(#"{"uid":"123","email":"fixture@example.test","password":"fixture-password","session":"fixture-session","code":"fixture-code"}"#.utf8), 200, "application/json")
     }
     func count() -> Int { requests.count }
@@ -21,13 +22,14 @@ private actor ServiceTransportProbe {
 
 @MainActor @Suite(.serialized) struct ServiceToolTests {
     private let context = ServiceToolContext(checkout: "/fixture", profileRevision: "revision", namespace: "testing", appVersion: "456", sourceRevision: "confirmed")
-    private func definition(path: String = "/create", method: String = "POST", usesUID: Bool = false, returnsUID: Bool = true) throws -> ServiceTool {
+    private func definition(path: String = "/create", method: String = "POST", usesUID: Bool = false, returnsUID: Bool = true, responseKind: String = "object") throws -> ServiceTool {
         try JSONDecoder().decode(ServiceTool.self, from: JSONSerialization.data(withJSONObject: [
             "id": "service", "title": "Service", "requiredFiles": ["marker"], "baseURLTemplate": "http://api.{namespace}.example.test",
             "source": ["panelID": "settings", "namespaceField": "target", "appVersionField": "version"], "mcpAllowed": true,
             "actions": [["id": "action", "title": "Action", "hint": "", "usesUID": usesUID, "returnsUID": returnsUID,
-                         "variants": [["id": "default", "title": "Default", "method": method, "path": path, "fields": [
+                         "variants": [["id": "default", "title": "Default", "method": method, "path": path, "responseKind": responseKind, "fields": [
                             ["id": "email", "title": "Email", "kind": "text", "required": false, "defaultValue": "", "advanced": false, "secret": false],
+                            ["id": "subscription_id", "title": "Subscription ID", "kind": "integer", "required": false, "defaultValue": "", "advanced": false, "secret": false],
                             ["id": "app_version", "title": "Version", "kind": "integer", "required": true, "defaultValue": "", "advanced": true, "secret": false, "source": "appVersion"],
                             ["id": "password", "title": "Password", "kind": "text", "required": false, "defaultValue": "", "advanced": true, "secret": true]
                          ]]]]]
@@ -75,6 +77,36 @@ private actor ServiceTransportProbe {
         let restored = ServiceToolCoordinator(defaults: defaults, directory: directory, transport: { try await probe.send($0) })
         #expect(try restored.start(owner: "chat", tool: tool, context: context, actionID: "action", variantID: "default", uid: "", values: [:], requestID: id, stillCurrent: { true })["phase"] == .string("unknown"))
         #expect(await probe.count() == 1)
+    }
+
+    @Test func subscriptionResultIdentifiesTheSubmittedUIDVariantAndID() async throws {
+        let probe = ServiceTransportProbe(), (coordinator, defaults, directory, suite) = try fixture(probe)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let tool = try definition(usesUID: true, returnsUID: false)
+        let id = UUID(), scope = ServiceToolCoordinator.scope(owner: "chat", tool: tool.id, context: context)
+        _ = try coordinator.start(owner: "chat", tool: tool, context: context, actionID: "action", variantID: "default",
+                                  uid: "482096", values: ["subscription_id": " 17 "], requestID: id, stillCurrent: { true })
+        let result = try await finish(coordinator, scope: scope, id: id)
+        #expect(result["uid"] == .string("482096"))
+        #expect(result["variantID"] == .string("default"))
+        #expect(result["subscriptionID"] == .string("17"))
+        let request = try #require(await probe.first())
+        let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+        #expect(body.contains("subscription_id=17"))
+        #expect(body.contains("uid=482096"))
+    }
+
+    @Test func aBareAuthorizationCodeIsMarkedAsSecretInTheResult() async throws {
+        let probe = ServiceTransportProbe(), (coordinator, defaults, directory, suite) = try fixture(probe)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let tool = try definition(path: "/code", returnsUID: false, responseKind: "code")
+        let id = UUID(), scope = ServiceToolCoordinator.scope(owner: "chat", tool: tool.id, context: context)
+        _ = try coordinator.start(owner: "chat", tool: tool, context: context, actionID: "action", variantID: "default",
+                                  uid: "", values: [:], requestID: id, stillCurrent: { true })
+        let result = try await finish(coordinator, scope: scope, id: id)
+        #expect(result["phase"] == .string("success"))
+        #expect(result["secretPayload"] == .bool(true))
+        #expect(result["data"] == .string("123456"))
     }
     @Test func corruptedReceiptsBlockSubmissionWithoutOverwritingIdentity() async throws {
         let probe = ServiceTransportProbe(), (_, defaults, directory, suite) = try fixture(probe)

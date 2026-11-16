@@ -2,8 +2,9 @@
 import AppKit
 import SwiftUI
 import QuartzCore
+import MimicCore
 
-/// B uses the same NSMenu command model as legacy; only its window and navigation differ.
+/// B uses the existing NSMenu command model; only its window and navigation differ.
 @MainActor final class ExpressMenuController {
     private var window: ExpressMenuPanel?
     private var localMonitor: Any?
@@ -19,16 +20,18 @@ import QuartzCore
             return
         }
         previousWindow = NSApp.keyWindow; previousResponder = previousWindow?.firstResponder
-        let panel = ExpressMenuPanel(contentRect: .init(x: 0, y: 0, width: 320, height: 380), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let width = min(ExpressMenuView.preferredWidth, screen.width)
+        let panel = ExpressMenuPanel(contentRect: .init(x: 0, y: 0, width: width, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.level = .popUpMenu
         panel.dismiss = { [weak self] in self?.close() }
-        panel.contentView = NSHostingView(rootView: ExpressMenuView(menu: menu, invoke: { [weak self] item in
+        let host = NSHostingView(rootView: ExpressMenuView(menu: menu, width: width, invoke: { [weak self] item in
             self?.close()
             if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
         }, dismiss: { [weak self] in self?.close() }).modifier(MimicAppearanceRoot(store: model.appearance)))
-        let height = min(screen.height, ceil(panel.contentView?.fittingSize.height ?? 380))
-        panel.setContentSize(.init(width: 320, height: height))
-        panel.setFrameOrigin(.init(x: min(max(anchor.midX - 160, screen.minX), screen.maxX - 320), y: max(screen.minY, anchor.minY - height)))
+        panel.contentView = host
+        let height = min(screen.height, ceil(host.fittingSize.height))
+        panel.setContentSize(.init(width: width, height: height))
+        panel.setFrameOrigin(.init(x: min(max(anchor.midX - width / 2, screen.minX), screen.maxX - width), y: max(screen.minY, anchor.minY - height)))
         window = panel
         panel.makeKeyAndOrderFront(nil)
         if model.appearance.selection == .windowsXP, !model.motionSettings.nativeReduceMotion,
@@ -68,37 +71,83 @@ private final class ExpressMenuPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { dismiss?() }
 }
 
+// MARK: - Tile Grid menu
+
 struct ExpressMenuView: View {
+    /// Natural width of the approved menu at 100%, including both content gutters.
+    static let preferredWidth: CGFloat = 249
+
     let menu: NSMenu
+    var width: CGFloat = Self.preferredWidth
     let invoke: (NSMenuItem) -> Void
     let dismiss: () -> Void
     @FocusState private var focused: Int?
     private var theme = MimicTheme()
+    private var inset: CGFloat { MimicTheme.metric(.spaceMedium) }
     private var enabled: [Int] { menu.items.indices.filter { !menu.items[$0].isSeparatorItem && menu.items[$0].isEnabled } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(text("app.name"), systemImage: "sparkles").mimicFont(.heading)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(menu.items.enumerated()), id: \.offset) { index, item in
-                    if item.isSeparatorItem { Divider().padding(.vertical, 2) }
-                    else {
-                        Button { invoke(item) } label: { Text(item.title).frame(maxWidth: .infinity, alignment: .leading) }
-                            .buttonStyle(TileGridButtonStyle()).disabled(!item.isEnabled).focused($focused, equals: index)
+        let outline = RoundedRectangle(cornerRadius: theme.cardRadius)
+        let borderWidth = MimicTheme.metric(.borderWidth)
+
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ForEach(Array(menu.items.enumerated()), id: \.offset) { index, item in
+                if item.isSeparatorItem {
+                    Rectangle()
+                        .fill(theme.color(.line))
+                        .frame(height: borderWidth)
+                        .padding(.horizontal, inset)
+                        .accessibilityHidden(true)
+                } else {
+                    Button { invoke(item) } label: {
+                        Text(item.title)
+                            .mimicFont(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, MimicTheme.metric(.spaceSmall))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minHeight: MimicTheme.metric(.compactControlHeight))
                     }
+                    .buttonStyle(RowButtonStyle(
+                        contentInsets: EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset),
+                        foreground: theme.color(.ink),
+                        focusBackground: theme.color(.accentSoft)
+                    ))
+                    .disabled(!item.isEnabled)
+                    .focused($focused, equals: index)
                 }
-            }.padding(8).background(theme.color("surface"), in: RoundedRectangle(cornerRadius: theme.cardRadius))
-        }.padding(20).frame(width: 320).background(theme.color("paper"), in: RoundedRectangle(cornerRadius: theme.panelRadius))
-            .onAppear { focused = enabled.first }
-            .onMoveCommand { direction in
-                guard !enabled.isEmpty else { return }
-                let current = enabled.firstIndex(of: focused ?? -1) ?? 0
-                if direction == .down { focused = enabled[(current + 1) % enabled.count] }
-                if direction == .up { focused = enabled[(current + enabled.count - 1) % enabled.count] }
-            }.onExitCommand(perform: dismiss)
-            .onKeyPress(.return) {
-                guard let focused, enabled.contains(focused) else { return .ignored }
-                invoke(menu.items[focused]); return .handled
             }
-            .accessibilityIdentifier("express.menu")
+        }
+        .padding(inset)
+        .frame(width: width)
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(theme.color(.ink))
+        .background(theme.color(.paper), in: outline)
+        .overlay(outline.strokeBorder(theme.color(.line), lineWidth: borderWidth).allowsHitTesting(false))
+        .onAppear { focused = enabled.first }
+        .onMoveCommand { direction in
+            guard !enabled.isEmpty else { return }
+            let current = enabled.firstIndex(of: focused ?? -1) ?? 0
+            if direction == .down { focused = enabled[(current + 1) % enabled.count] }
+            if direction == .up { focused = enabled[(current + enabled.count - 1) % enabled.count] }
+        }
+        .onExitCommand(perform: dismiss)
+        .onKeyPress(.return) {
+            guard let focused, enabled.contains(focused) else { return .ignored }
+            invoke(menu.items[focused]); return .handled
+        }
+        .accessibilityIdentifier("express.menu")
+    }
+
+    private var header: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "sparkles")
+                .font(.system(size: MimicTheme.metric(.heading)))
+                .frame(width: MimicTheme.metric(.heading), height: MimicTheme.metric(.heading))
+                .accessibilityHidden(true)
+            Text(text("app.name")).mimicFont(.heading)
+        }
+        .frame(minHeight: 26)
+        .padding(.horizontal, inset)
     }
 }

@@ -18,6 +18,7 @@ import MimicCore
     @Published private(set) var message: String?
     @Published private(set) var branches: [String] = []
     @Published private(set) var searchingBranches = false
+    @Published private(set) var branchError: String?
     @Published var branch = ""
     @Published var plan: UITestPlan = .smoke
     @Published var gates: [QualityGate: Bool] = [:]
@@ -55,16 +56,20 @@ import MimicCore
     }
     private var drafts: [RemoteCIKind: Draft] = [:]
     private var verifiedBranch: String?
+    var hasUnconfirmedSubmission: Bool {
+        guard let project = self.frozenProject, let connection = self.settings.connection, let execution = self.launchExecution else { return false }
+        return self.coordinator.unconfirmedSubmission(checkout: project, execution: execution, jenkins: connection) != nil
+    }
 
     var canSubmit: Bool {
-        !self.submitting && !self.branch.isEmpty && self.branch == self.verifiedBranch &&
+        !self.submitting && !self.credentialBlocked && !self.hasUnconfirmedSubmission && !self.branch.isEmpty && self.branch == self.verifiedBranch &&
         (self.selected != .uiTests || self.availablePlans.contains(self.plan))
     }
 
     /// Only a server result becomes the launch selection; search input remains separate.
     func chooseBranch(_ branch: String) {
         guard self.branches.contains(branch) else { return }
-        self.branch = branch; self.verifiedBranch = branch
+        self.branch = branch; self.verifiedBranch = branch; self.branchError = nil
     }
 
     init(preferences: CILaunchPreferences, settings: JenkinsSettings, gitlabSettings: CISettingsModel, coordinator: ProfileRemoteCoordinator, snapshot: @escaping @MainActor () -> ProfileSnapshot?,
@@ -74,6 +79,7 @@ import MimicCore
         self.preferences = preferences; self.settings = settings; self.gitlabSettings = gitlabSettings; self.coordinator = coordinator
         self.snapshot = snapshot; self.submitProfile = submitProfile
         self.client = client; self.gitlab = gitlab; self.project = project; self.validate = validate
+        coordinator.$runs.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         preferences.$qualityGates.dropFirst().sink { [weak self] enabled in
             if !enabled, self?.selected == .qualityGates { self?.close() }
             DispatchQueue.main.async { [weak self] in self?.refreshCapabilities() }
@@ -137,12 +143,14 @@ import MimicCore
         guard !self.submitting, self.preferences.kinds.contains(kind), let contract = self.contracts[kind], let project = self.project() else { return }
         if self.selected == kind { self.close(); return }
         self.close(); self.selected = kind; self.frozenProject = project; self.frozenSnapshot = self.snapshot(); self.reviewedContract = contract
-        self.plan = .smoke; self.branch = ""; self.verifiedBranch = nil; self.requestID = UUID(); self.message = nil
+        self.plan = .smoke; self.branch = ""; self.verifiedBranch = nil; self.requestID = UUID()
+        self.message = nil; self.branchError = nil
         self.applyDefaults(kind, contract: contract)
         if let draft = self.drafts[kind], draft.project == project, draft.snapshot == self.frozenSnapshot,
            draft.contract == contract, draft.connectionID == self.gitlabSettings.connection?.id, draft.jenkinsID == self.settings.connection?.id {
             self.branch = draft.branch; self.verifiedBranch = draft.verifiedBranch; self.plan = draft.plan
             self.gates = draft.gates; self.requestID = draft.requestID
+            if self.hasUnconfirmedSubmission { self.message = "ci.launch.submissionUnknown" }
             self.searchBranches(""); return
         }
         let revision = self.branchRevision
@@ -158,7 +166,7 @@ import MimicCore
                 self.searchBranches(self.branch)
             } catch {
                 guard self.branchRevision == revision, !Task.isCancelled else { return }
-                self.message = self.errorKey(error)
+                self.branchError = self.errorKey(error)
             }
         }
     }
@@ -167,10 +175,11 @@ import MimicCore
             if preservingDraft {
                 self.drafts[kind] = Draft(project: project, snapshot: self.frozenSnapshot, contract: contract,
                                          branch: self.branch, verifiedBranch: self.verifiedBranch, plan: self.plan,
-                                         gates: self.gates, requestID: self.requestID, connectionID: self.gitlabSettings.connection?.id, jenkinsID: self.settings.connection?.id)
+                                         gates: self.gates, requestID: self.requestID,
+                                         connectionID: self.gitlabSettings.connection?.id, jenkinsID: self.settings.connection?.id)
             } else { self.drafts[kind] = nil }
         }
-        self.searchingBranches = false
+        self.searchingBranches = false; self.branchError = nil
         self.selected = nil; self.reviewedContract = nil; self.frozenProject = nil; self.frozenSnapshot = nil; self.message = nil
         self.branchRevision = UUID(); self.branchTask?.cancel(); self.branchTask = nil; self.branches = []
     }
@@ -178,7 +187,7 @@ import MimicCore
         self.branchTask?.cancel(); self.branchRevision = UUID(); self.branches = []
         guard self.selected != nil, let connection = self.gitlabSettings.connection else { return }
         let revision = self.branchRevision
-        self.searchingBranches = true
+        self.searchingBranches = true; self.branchError = nil
         self.branchTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.branchRevision == revision { self.searchingBranches = false } }
@@ -189,29 +198,34 @@ import MimicCore
                 self.branches = branches
             } catch {
                 guard self.branchRevision == revision, !Task.isCancelled else { return }
-                self.message = self.errorKey(error)
+                self.branchError = self.errorKey(error)
             }
         }
     }
 
     // MARK: - Explicit submission
 
-    func submit() {
-        guard self.canSubmit, let kind = self.selected, self.preferences.kinds.contains(kind),
-              let project = self.frozenProject, let contract = self.reviewedContract,
-              let jenkins = self.settings.connection, self.gitlabSettings.connection != nil else { return }
+    private var launchExecution: ProfileExecution? {
+        guard let kind = self.selected, let contract = self.reviewedContract,
+              let snapshot = self.frozenSnapshot, let binding = snapshot.profile.interface?.binding(kind.profileRole) else { return nil }
         let branch = self.branch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let snapshot = self.frozenSnapshot, let binding = snapshot.profile.interface?.binding(kind.profileRole), let action = snapshot.profile.actions.first(where: { $0.id == binding.actionID }) else { return }
         var values: [ProfileFormField: String] = [.branch: branch]
         if kind == .uiTests { values[.plan] = self.plan.rawValue }
         if kind == .qualityGates { for gate in QualityGate.allCases { values[gate.profileField] = String(self.gates[gate] == true) } }
         if kind == .beta {
             for field in [ProfileFormField.target, .rebase, .upload] {
-                guard let id = binding.parameter(field), let value = contract.fields[id]?.defaultValue else { return }; values[field] = value
+                guard let id = binding.parameter(field), let value = contract.fields[id]?.defaultValue else { return nil }; values[field] = value
             }
         }
-        let execution: ProfileExecution
-        do { execution = try snapshot.execution(role: kind.profileRole, values: values) } catch { self.message = "jenkins.error.contractChanged"; return }
+        return try? snapshot.execution(role: kind.profileRole, values: values)
+    }
+
+    func submit() {
+        guard self.canSubmit, let kind = self.selected, self.preferences.kinds.contains(kind),
+              let project = self.frozenProject, let contract = self.reviewedContract,
+              let jenkins = self.settings.connection, self.gitlabSettings.connection != nil else { return }
+        guard let execution = self.launchExecution, let action = execution.action else { self.message = "jenkins.error.contractChanged"; return }
+        let snapshot = execution.snapshot
         let requestID = self.requestID
         self.submitting = true; self.message = nil
         Task { [weak self] in
@@ -220,7 +234,16 @@ import MimicCore
             do {
                 guard self.snapshot() == snapshot, self.project() == project, self.preferences.kinds.contains(kind) else { throw ProfileError.revision }
                 try await self.validate(project)
-                _ = try await self.submitProfile(snapshot, action, execution.parameters, requestID, contract, project)
+                let run = try await self.submitProfile(snapshot, action, execution.parameters, requestID, contract, project)
+                guard self.selected == kind, self.requestID == requestID else { return }
+                if run.submissionUnconfirmed {
+                    self.message = "ci.launch.submissionUnknown"
+                    return
+                }
+                if run.status == "submissionFailed" {
+                    self.requestID = UUID(); self.message = "ci.launch.submissionRejected"
+                    return
+                }
                 self.close(preservingDraft: false)
             } catch JenkinsConnectionError.contractChanged {
                 do {

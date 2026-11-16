@@ -24,6 +24,17 @@ function fixture(decodeDelay=0,dequeueBeforeOutput=false){
 }
 const access={mode:'video',url:'ws://127.0.0.1:54321',token:'fixture-private-token'};
 {
+ const f=fixture();
+ await f.player.attach({...access,openCodeSocket:true});
+ f.sockets[0].onopen();
+ assert.deepEqual(JSON.parse(f.sockets[0].sent[0]),{token:access.token,interactive:true});
+ f.player.stop();
+ await f.player.attach(access);
+ f.sockets[1].onopen();
+ assert.deepEqual(JSON.parse(f.sockets[1].sent[0]),{token:access.token});
+ f.player.stop();
+}
+{
  const f=fixture(),controller=new AbortController(),pending=f.api.probeSecureVideoSocket(controller.signal);
  assert.equal(f.sockets[0].url,'wss://127.0.0.1:47931');f.sockets[0].onopen();f.sockets[0].onmessage({data:'mimic-wss-probe-v1'});
  const result=await pending;assert.equal(result.failure,null);assert.equal(result.stage,'message');assert.ok(f.sockets[0].closed);

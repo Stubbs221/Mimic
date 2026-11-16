@@ -3,6 +3,35 @@ import Foundation
 import MimicCore
 
 extension MimicIntegration {
+    /// The requesting checkout owns the page size. Desktop subscriptions and selection stay with their owner.
+    func panelCIFeed(threadID: String, parameters: [String: BridgeValue]) throws -> BridgeValue {
+        guard let limit = parameters["limit"]?.integer, (3...99).contains(limit),
+              let operation = parameters["operation"]?.string, ["read", "more", "retry"].contains(operation) else {
+            throw self.failure("arguments")
+        }
+        guard let project = self.project(threadID),
+              let connection = self.model.ciSettings.connection(forCheckout: project.path, services: self.model.activeProfile?.profile.services) else {
+            throw self.failure("context")
+        }
+        let context = CIContext(project: project, connection: connection)
+        _ = self.model.ciMonitor.heartbeatSummaries(threadID: threadID, context: context)
+        guard let state = self.model.ciMonitor.state(for: context) else { throw self.failure("notFound") }
+        if operation != "read" { state.requestPersonalHistory(limit: limit, retry: operation == "retry") }
+        let entries = state.personalEntries
+        let runs = entries.prefix(limit).compactMap { entry -> BridgeValue? in
+            guard var summary = state.compactSummary(for: entry, context: context) else { return nil }
+            summary.checkout = project.path
+            return Self.compactCI(summary)
+        }
+        return .object([
+            "runs": .array(runs), "loading": .bool(state.loading),
+            "hasMore": .bool(limit < 99 && (entries.count > limit || state.hasMorePersonalHistory)),
+            "error": state.error.map { .string(text($0.localizationKey)) } ?? .null,
+            "loadedAt": state.loadedAt.map { .string($0.ISO8601Format()) } ?? .null,
+            "tracked": .array(state.trackedUsers.map { .object(["name": .string($0.user.name), "username": .string($0.user.username)]) })
+        ])
+    }
+
     /// A panel may inspect only a personal entry in its current credential scope.
     /// The shared cache is read without touching desktop navigation or another chat's selection.
     func panelCIDetails(threadID: String, parameters: [String: BridgeValue]) throws -> BridgeValue {

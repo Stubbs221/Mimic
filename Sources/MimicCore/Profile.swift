@@ -20,6 +20,7 @@ public struct MimicProfile: Codable, Equatable, Sendable {
     public let services: ProfileServices?
     public let actions: [ActionDefinition]
     public let interface: ProfileInterface?
+    public var ciReproduction: CIReproductionProfile? = nil
     public var catalogueReuse: CatalogueReusePolicy? = nil
     public var sourceExclusions: [String]? = nil
     public var preparation: PreparationRequirement? = nil
@@ -209,6 +210,7 @@ public enum ProfileValidation {
         if let artifact = profile.services?.reportArtifactPath { guard relativePath(artifact) else { throw ProfileError.path } }
         if let pattern = profile.services?.branchOwnerPattern { _ = try NSRegularExpression(pattern: pattern.replacingOccurrences(of: "{username}", with: "username")) }
         guard profile.requiredFiles.allSatisfy(relativePath) else { throw ProfileError.path }
+        for job in profile.ciReproduction?.jobs ?? [] { try job.validate() }
         try profile.catalogueReuse?.validate()
         try SourceRevisionReader.validate(exclusions: profile.sourceExclusions ?? [])
         let buildResources = profile.buildResources ?? []

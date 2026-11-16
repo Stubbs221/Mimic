@@ -9,6 +9,11 @@ import MimicCore
 @testable import Mimic
 
 struct XcodeRunAutomationTests {
+    @Test func malformedIdleObservationCannotReleaseAnUnknownOperation() async throws {
+        let automation = XcodeRunAutomation { _ in .text("true") }
+        do { try await automation.requireIdle(target); Issue.record("Malformed idle observation was accepted") }
+        catch let failure as XcodeRunFailure { #expect(failure.code == .configuration) }
+    }
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_XCODE_SCRIPT_DICTIONARIES"] != nil))
     func generatedScriptsCompileAgainstSelectedXcodeDictionariesWithoutExecuting() async throws {
         let paths = try JSONDecoder().decode([String].self, from: Data(try #require(ProcessInfo.processInfo.environment["MIMIC_XCODE_SCRIPT_DICTIONARIES"]).utf8))

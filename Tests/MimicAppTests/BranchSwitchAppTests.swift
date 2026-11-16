@@ -9,20 +9,28 @@ import MimicCore
 
 private actor BranchInspectionGate {
     private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
     private(set) var started = false
     func wait() async {
+        guard !self.released else { return }
         await withCheckedContinuation { self.continuation = $0; self.started = true }
     }
-    func release() { self.continuation?.resume(); self.continuation = nil }
+    func release() { self.released = true; self.continuation?.resume(); self.continuation = nil }
 }
 
 private struct BranchSnapshotFixture: GitBranchService {
     var fails = false
+    var originGate: BranchInspectionGate?
     func inspect(_ project: ProjectContext) async throws -> GitCheckoutState {
         if self.fails { throw BranchError.command("fixture inspection failed") }
         return .init(project: project, summary: GitSummary(porcelain: ""), hasOperation: false)
     }
     func branches(_ project: ProjectContext) async throws -> [LocalBranch] { [.init(name: project.branch), .init(name: "target")] }
+    func originBranches(_ project: ProjectContext) async throws -> [LocalBranch] {
+        guard let originGate else { return [] }
+        await originGate.wait()
+        return [.init(name: "remote-target", isRemote: true)]
+    }
     func switchBranch(_ name: String, project: ProjectContext) async throws -> GitCheckoutState { throw BranchError.missing }
 }
 
@@ -36,6 +44,28 @@ private struct BranchSnapshotFixture: GitBranchService {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(condition(), "Branch fixture did not reach the expected state")
+    }
+
+    @Test func nativeLocalBranchesStaySelectableWhileOriginLoads() async throws {
+        let gate = BranchInspectionGate()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NativeBranch-" + UUID().uuidString)
+        let suite = directory.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            Task { await gate.release() }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let project = ProjectContext(path: directory.path, branch: "source", commit: "fixture")
+        let model = TaskCoordinator(directory: directory, simulatorServices: self.services(), branchService: BranchSnapshotFixture(originGate: gate), defaults: defaults)
+        model.projects = [project]; model.selectedProjectPath = project.path
+        model.loadBranches()
+        try await self.waitUntil { model.loadingOriginBranches && !model.loadingBranches }
+        #expect(model.localBranches.map(\.name) == ["source", "target"])
+        #expect(model.canSwitchBranch)
+        await gate.release()
+        try await self.waitUntil { !model.loadingOriginBranches }
+        #expect(model.localBranches.map(\.name) == ["source", "target", "remote-target"])
     }
 
     @Test func nativeSelectionStartsOneOperationAndUpdatesHeader() async throws {
@@ -53,7 +83,7 @@ private struct BranchSnapshotFixture: GitBranchService {
         try await self.waitUntil { !model.loadingBranches }
         #expect(model.canSwitchBranch)
         #expect(model.switchBranch("target"))
-        #expect(model.expandedSection != .branches && model.switchingBranch)
+        #expect(model.expandedSection == nil && model.switchingBranch)
         #expect(model.branchSwitch.operations.count == 1)
         #expect(!model.switchBranch("target"))
         #expect(model.branchSwitch.operations.count == 1)
@@ -65,6 +95,70 @@ private struct BranchSnapshotFixture: GitBranchService {
         #expect(model.project?.branch == "target")
         #expect(EnvironmentInspector.capture("/usr/bin/git", ["branch", "--show-current"], directory: checkout.path).1 == "target")
         try await self.waitUntil { !model.checking }
+    }
+
+    @Test func w2PickerUsesOneBoundedScrollDocumentInEveryTheme() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("W2-" + UUID().uuidString)
+        let suite = "W2-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let project = ProjectContext(path: directory.path, branch: "feature/payments-navigation-refactor", commit: "fixture")
+        let model = TaskCoordinator(directory: directory, simulatorServices: self.services(), defaults: defaults)
+        model.projects = [project]; model.selectedProjectPath = project.path
+        model.gitSummary = GitSummary(porcelain: "")
+        model.localBranches = [.init(name: project.branch)] + (1...11).map {
+            .init(name: "feature/checkout/payment-summary-\($0)")
+        }
+        model.expandedSection = .branches
+        _ = NSApplication.shared
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("light", .tileGrid, .light), ("dark", .tileGrid, .dark),
+            ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        for (name, appearance, scheme) in themes {
+            model.branchSearch = ""
+            let ink = Color(nsColor: MimicTheme.resolved(.ink, appearance: appearance, dark: scheme == .dark))
+            let surface = Color(nsColor: MimicTheme.resolved(.raised, appearance: appearance, dark: scheme == .dark))
+            let host = NSHostingView(rootView: BranchPicker(model: model)
+                .padding(16).frame(width: 360, height: 400, alignment: .top)
+                .foregroundStyle(ink).buttonStyle(MimicButtonStyle())
+                .background(surface).modifier(NativeRetroSurface())
+                .environment(\.mimicPanelAppearance, appearance).environment(\.colorScheme, scheme)
+                .environment(\.mimicTextScale, 1))
+            let window = NSWindow(contentRect: .init(x: -10000, y: -10000, width: 360, height: 400),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host; window.orderFront(nil)
+            defer { window.close() }
+            try await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
+            let scrolls = descendants(host).compactMap { $0 as? NSScrollView }.filter { $0.bounds.height > 100 }
+            #expect(scrolls.count == 1)
+            let scroll = try #require(scrolls.first)
+            let document = try #require(scroll.documentView)
+            #expect(scroll.bounds.height < 400 && document.bounds.height > scroll.contentView.bounds.height)
+            let rails = descendants(scroll).compactMap { $0 as? NativeRetroScrollbar }.filter { !$0.isHidden }
+            #expect(rails.count == (appearance.isRetro ? 1 : 0))
+            if let rail = rails.first {
+                let expected = max(17, (rail.bounds.height - 34) * scroll.contentView.bounds.height / document.bounds.height)
+                #expect(abs(rail.thumb.height - expected) < 1)
+            }
+            let bottom = document.bounds.height - scroll.contentView.bounds.height
+            scroll.contentView.scroll(to: .init(x: 0, y: bottom))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            #expect(abs(scroll.contentView.bounds.minY - bottom) < 1)
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+            if let output = ProcessInfo.processInfo.environment["MIMIC_W2_RENDER_DIR"] {
+                let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: image)
+                let data = try #require(image.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: output).appendingPathComponent("native-" + name + ".png"))
+            }
+            model.branchSearch = "нет-такой-ветки"
+            try await self.waitUntil { scroll.bounds.height < 260 }
+        }
     }
 
     @Test func rejectedSelectionRetainsPickerSearchAndReportsActualBlocker() async throws {

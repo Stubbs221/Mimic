@@ -13,11 +13,13 @@ private actor AppleSimulatorRPCFixture {
     let deviceID: UUID
     var physical = false
     var failure = false
+    var incompleteObservation: BridgeValue?
     var delayed = false
     var continuation: CheckedContinuation<Void, Never>?
     init(deviceID: UUID) { self.deviceID = deviceID }
     func setPhysical() { self.physical = true }
     func setFailure() { self.failure = true }
+    func respondWithIncompleteObservation(_ response: BridgeValue) { self.incompleteObservation = response }
     func delay() { self.delayed = true }
     func complete() { self.continuation?.resume(); self.continuation = nil }
     func call(_ name: String, _ arguments: [String: BridgeValue]) async throws -> BridgeValue {
@@ -28,6 +30,7 @@ private actor AppleSimulatorRPCFixture {
         }
         if name == "DeviceInteractionSynthesize" {
             if self.delayed { await withCheckedContinuation { self.continuation = $0 } }
+            if let incompleteObservation { return incompleteObservation }
             return .object(["applicationState": .string("Running"), "screenshotPath": .string("/private/tmp/fixture-screen.png"), "hierarchyPath": .string("/private/tmp/fixture-hierarchy.txt"), "logsPath": .string("/private/tmp/forbidden-console.txt")])
         }
         return .object(["userMessage": .string("Completed")])
@@ -164,6 +167,19 @@ struct AppleSimulatorTests {
         await #expect(throws: AppleSimulatorError.connectionLost) { try await session.perform(sessionID: descriptor.id, action: .home, observedRevision: image.revision) }
         await #expect(throws: AppleSimulatorError.connectionLost) { try await session.installAndRun(sessionID: descriptor.id) }
         #expect(await rpc.calls.count == count)
+    }
+    @Test(arguments: [false, true])
+    func acknowledgedInputWithoutFrameIsDistinguishedFromLostConnection(acknowledged: Bool) async throws {
+        let device = UUID(), rpc = AppleSimulatorRPCFixture(deviceID: device)
+        let session = AppleSimulatorSession { try await rpc.call($0, $1) }
+        let descriptor = try await session.start(deviceID: device)
+        let image = try await session.capture(sessionID: descriptor.id)
+        await rpc.respondWithIncompleteObservation(acknowledged ? .object(["applicationState": .string("Running")]) : .null)
+        let expected: AppleSimulatorError = acknowledged ? .observationUnavailable : .invalidResponse
+        await #expect(throws: expected) {
+            try await session.perform(sessionID: descriptor.id, action: .home, observedRevision: image.revision)
+        }
+        #expect(await session.connectionIsLost)
     }
     @Test func closeEndsSessionWithoutShuttingDownAndWorkspaceIsBound() async throws {
         let device = UUID(), rpc = AppleSimulatorRPCFixture(deviceID: device)

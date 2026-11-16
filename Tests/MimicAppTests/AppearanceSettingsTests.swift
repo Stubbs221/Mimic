@@ -10,8 +10,8 @@ import MimicCore
 @testable import Mimic
 
 @Suite(.serialized) @MainActor struct AppearanceSettingsTests {
-    /// Render both themes and large text using inert fixtures, without launching any work.
-    @Test func compactCardsRenderAtBothWidthsAndLargeText() async throws {
+    /// Render the appearance cards at standard text size using inert fixtures, without launching any work.
+    @Test func compactCardsRenderAtStandardTextSize() async throws {
         let suite = "AppearanceCards-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
@@ -22,29 +22,27 @@ import MimicCore
         for appearance in PanelAppearance.allCases {
             model.appearance.select(appearance)
             for dark in [false, true] {
-                for scale in [CGFloat(1), 2] {
-                    let width = appearance.panelWidth - 64
-                    let content = AppearanceSettingsContent(model: model).padding(16)
-                        .modifier(MimicAppearanceRoot(store: model.appearance))
-                        .environment(\.colorScheme, dark ? .dark : .light)
-                        .environment(\.mimicTextScale, scale).frame(width: width)
-                        .background(Color(nsColor: appearance == .tileGrid ? MimicTheme.native("paper", dark: dark) : .windowBackgroundColor))
-                    let host = NSHostingView(rootView: content)
-                    let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
-                    window.isReleasedWhenClosed = false
-                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                    window.contentView = host
-                    defer { window.close() }
-                    let size = host.fittingSize
-                    #expect(abs(size.width - width) < 1 && size.height > 350)
-                    window.setContentSize(size); host.frame = .init(origin: .zero, size: size)
-                    host.layoutSubtreeIfNeeded()
-                    try await Task.sleep(for: .milliseconds(80))
-                    host.layoutSubtreeIfNeeded()
-                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(appearance.rawValue)-\(dark ? "dark" : "light")-\(Int(scale)).png"))
-                }
+                let width = appearance.panelWidth - 64
+                let content = AppearanceSettingsContent(model: model).padding(16)
+                    .modifier(MimicAppearanceRoot(store: model.appearance))
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                    .frame(width: width)
+                    .background(Color(nsColor: appearance == .tileGrid ? MimicTheme.native("paper", dark: dark) : .windowBackgroundColor))
+                let host = NSHostingView(rootView: content)
+                let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                defer { window.close() }
+                let size = host.fittingSize
+                #expect(abs(size.width - width) < 1 && size.height > 350)
+                window.setContentSize(size); host.frame = .init(origin: .zero, size: size)
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(80))
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(appearance.rawValue)-\(dark ? "dark" : "light")-100.png"))
             }
         }
         #expect(model.records.isEmpty)

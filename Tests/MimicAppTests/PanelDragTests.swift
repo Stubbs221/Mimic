@@ -52,7 +52,7 @@ import MimicCore
                     model.records = [record]
                     if state == "blocked" { record.status = .queued; model.records = [record]; model.launchState = .blockedByXcode(record.id) }
                 }
-                for appearance in [PanelAppearance.legacy, .tileGrid] {
+                for appearance in [PanelAppearance.tileGrid, .tileGrid] {
                     let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: width, height: 160), styleMask: .borderless, backing: .buffered, defer: false)
                     window.isReleasedWhenClosed = false
                     let root = NSHostingView(rootView: BootstrapCard(model: model, mode: mode).environment(\.mimicPanelAppearance, appearance).frame(width: width, height: 160, alignment: .topLeading))

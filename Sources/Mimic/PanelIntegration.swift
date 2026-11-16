@@ -8,6 +8,40 @@ extension MimicIntegration {
     /// Private UI operations do not expose drafts or terminal traffic to model-visible results.
     func panelRequest(_ request: MimicBridgeRequest) async throws -> BridgeValue {
         guard let threadID = request.threadID else { throw failure("context") }
+        if request.method == "panel_macro_preview" {
+            let keys = Set(request.parameters.keys)
+            guard !threadID.hasPrefix(OpenCodeMimic.threadPrefix),
+                  keys == ["command"] || keys == ["command", "profileID", "checkout", "branch"],
+                  let value = request.parameters["command"]?.object else {
+                throw failure("arguments")
+            }
+            let source = self.project(threadID)
+            let preview: MacroPreviewModel
+            if keys == ["command"] {
+                guard model.macroPilotPreview(for: source) == nil, let demo = model.macroPreview else { throw failure("context") }
+                preview = demo
+            } else {
+                guard let source, source.path == request.parameters["checkout"]?.string,
+                      source.branch == request.parameters["branch"]?.string,
+                      let profile = model.activeProfile, profile.id == request.parameters["profileID"]?.string,
+                      let pilot = model.macroPilotPreview(for: source) else { throw failure("context") }
+                preview = pilot
+            }
+            let bytes = try JSONEncoder().encode(BridgeValue.object(value))
+            guard bytes.count <= 8192 else { throw failure("arguments") }
+            let command = try JSONDecoder().decode(MacroPreviewModel.Command.self, from: bytes)
+            // Earlier panels describe these controls as simulations, even when the native catalogue is live.
+            if preview.state.live, [.launch, .confirmPush, .resume].contains(command.operation), command.live != true {
+                var snapshot = preview.state
+                snapshot.message = "Переподключите Mimic в Codex, чтобы открыть обзор реального запуска."
+                return try BridgeValue.encode(snapshot)
+            }
+            if [.launch, .alwaysOn].contains(command.operation), command.macroID == MacroPreviewModel.profileMacroID,
+               preview.state.profileBootstrap, source == nil { throw failure("context") }
+            preview.apply(command, source: source)
+            return try BridgeValue.encode(preview.state)
+        }
+        if ["panel_prepare_ci_request", "panel_ci_delivery", "panel_ci_delivery_result", "panel_ci_control"].contains(request.method) { return try await panelCIRequest(request) }
         if request.method == "panel_profile_control" {
             guard Set(request.parameters.keys) == Set(["actionID", "parameters", "context", "requestID"]),
                   model.activeProfile?.profile.panel(forAction: request.parameters["actionID"]?.string ?? "") != nil else { throw failure("arguments") }
@@ -21,11 +55,12 @@ extension MimicIntegration {
             "panel_save_tools_preferences": ["favorites", "expectedRevision"],
             "panel_get_tool_configuration": ["actionID", "parameters", "context"],
             "panel_get_ci_details": ["identity", "refresh"],
+            "panel_get_ci_feed": ["limit", "operation"],
             "panel_get_workspace": [], "panel_save_workspace": ["workspace"], "panel_save_layout": ["layout", "expectedRevision"],
-            "panel_setup": ["operation"], "panel_branches": [], "panel_switch_branch": ["branch", "context", "requestID"],
+            "panel_setup": ["operation"], "panel_branches": ["origin"], "panel_switch_branch": ["branch", "context", "requestID"],
             "panel_preview_generator": ["actionID", "parameters", "context", "requestID"], "panel_generate": ["actionID", "parameters", "context", "requestID"], "panel_get_preview": ["taskID"],
-            "panel_terminal_open": ["taskID", "publicKey"], "panel_terminal_poll": ["channelID"], "panel_terminal_send": ["channelID", "packet"], "panel_terminal_close": ["channelID"], "panel_secret_input": ["taskID"], "panel_bootstrap_control": ["taskID", "operation"], "panel_cleanup_control": ["taskID", "operation"]]
-        guard let allowed = keys[request.method], Set(p.keys) == allowed else { throw failure("arguments") }
+            "panel_terminal_open": ["taskID", "publicKey"], "panel_terminal_poll": ["channelID"], "panel_terminal_send": ["channelID", "packet"], "panel_terminal_close": ["channelID"], "panel_secret_input": ["taskID"], "panel_bootstrap_control": ["taskID", "operation"], "panel_repeat_bootstrap": ["taskID", "context", "requestID"], "panel_cleanup_control": ["taskID", "operation"]]
+        guard let allowed = keys[request.method], Set(p.keys) == allowed || request.method == "panel_branches" && p.isEmpty else { throw failure("arguments") }
         switch request.method {
         case "panel_set_appearance":
             guard let raw = p["appearance"]?.string, let appearance = CodexPanelAppearance(rawValue: raw),
@@ -59,10 +94,13 @@ extension MimicIntegration {
             let tool = ProjectTool.allCases.first { $0.roles.contains(execution.binding!.role) }!
             return .object(["effectsKey": .string(tool.effectsKey(execution: execution)), "missing": try BridgeValue.encode(missing), "command": commands.map { .string($0.map(\.display).joined(separator: "\n")) } ?? .null])
         case "panel_get_ci_details": return try self.panelCIDetails(threadID: threadID, parameters: p)
+        case "panel_get_ci_feed": return try self.panelCIFeed(threadID: threadID, parameters: p)
         case "panel_get_workspace": return try BridgeValue.encode(workspaceStore.load(threadID))
         case "panel_save_workspace":
             var workspace = try JSONDecoder().decode(PanelWorkspace.self, from: JSONEncoder().encode(p["workspace"]!))
-            workspace.checkout = workspaceStore.load(threadID).checkout
+            let saved = workspaceStore.load(threadID)
+            workspace.checkout = saved.checkout
+            workspace.openCodeDirectory = saved.openCodeDirectory
             // Only named non-secret profile fields and build form fields may be persisted.
             let permitted = Dictionary(uniqueKeysWithValues: (model.activeProfile?.profile.actions ?? []).map { ($0.id, Set($0.parameters.map(\.id))) })
             for (action, fields) in workspace.drafts {
@@ -73,7 +111,10 @@ extension MimicIntegration {
         case "panel_save_layout":
             guard let revision = p["expectedRevision"]?.integer else { throw failure("arguments") }
             let layout = try JSONDecoder().decode(PanelLayout.self, from: JSONEncoder().encode(p["layout"]!))
-            do { return try BridgeValue.encode(layoutStore.save(layout, for: .codex, expectedRevision: revision)) }
+            let surface = OpenCodeMimic.panelSurface(threadID: threadID)
+            if layout.blocks.contains(.macros), !layoutStore.load(surface).blocks.contains(.macros),
+               model.macroPilotPreview(for: project(threadID)) == nil { throw failure("context") }
+            do { return try BridgeValue.encode(layoutStore.save(layout, for: surface, expectedRevision: revision)) }
             catch PanelLayoutError.conflict { throw failure("layoutConflict") }
         case "panel_setup":
             guard let operation = p["operation"]?.string else { throw failure("arguments") }
@@ -82,8 +123,21 @@ extension MimicIntegration {
                 defaults.set(granted, forKey: "setupNotifications")
                 return .object(["done": .bool(granted)])
             }
-            if operation == "credentials" { panelCredentials(project: project(threadID)); return .object(["done": .bool(true)]) }
+            if ["credentials", "ciGitLab", "ciJenkins"].contains(operation) {
+                guard let project = project(threadID), !model.admissionsClosed else { throw failure("context") }
+                let service = operation == "ciGitLab" ? "gitlab" : operation == "ciJenkins" ? "jenkins" : nil
+                try panelCredentials(project: project, service: service)
+                return .object(["done": .bool(true)])
+            }
             try await model.panelSetup(operation, project: project(threadID)); return .object(["done": .bool(true)])
+        case "panel_repeat_bootstrap":
+            guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)), let current = project(threadID),
+                  let source = model.records.first(where: { $0.id == id && $0.project.path == current.path }),
+                  let execution = self.bootstrapRepeatExecution(for: source) else { throw failure("notFound") }
+            // Reuse the ordinary request ledger with the selected history record's captured options.
+            return try await local(["actionID": .string(execution.actionID), "parameters": .object(execution.parameters.mapValues(BridgeValue.string)),
+                                    "context": p["context"] ?? .null, "requestID": p["requestID"] ?? .null],
+                                   threadID: threadID, repeatedBootstrap: source)
         case "panel_bootstrap_control", "panel_cleanup_control":
             guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)), let current = project(threadID),
                   let record = model.records.first(where: { $0.id == id && $0.project.path == current.path }),
@@ -97,7 +151,8 @@ extension MimicIntegration {
             return .object(["accepted": .bool(true)])
         case "panel_branches":
             guard let current = project(threadID) else { throw failure("context") }
-            let branches = try await model.panelBranches(current)
+            guard case let .bool(origin) = p["origin"] ?? .bool(false) else { throw failure("arguments") }
+            let branches = try await model.panelBranches(current, origin: origin)
             return .object(["branches": .array(branches.map { .string($0.id) }),
                             "branchChoices": .array(branches.map { .object(["id": .string($0.id), "name": .string($0.name), "isRemote": .bool($0.isRemote)]) })])
         case "panel_switch_branch":
@@ -128,23 +183,44 @@ extension MimicIntegration {
         }
     }
 
-    /// Credentials enter Keychain directly from secure native fields, never HTML/MCP arguments.
-    private func panelCredentials(project: ProjectContext?) {
-        guard !model.admissionsClosed, self.credentialSettings?.checking != true, let project else { return }
-        let settings = CISettingsModel(store: DefaultsCIConfigurationStore(defaults: defaults))
+    /// The panel receives only display states and keeps the credential entry in macOS.
+    func ciConnectionPresentation(gitlab: GitLabConnection?) -> BridgeValue {
+        func status(_ id: UUID?, in session: CICredentialSession) -> BridgeValue {
+            guard let id else { return .object(["configured": .bool(false)]) }
+            return .object(["configured": .bool(true),
+                            "error": session.failures[id].map { .string(text($0.localizationKey)) } ?? .null])
+        }
+        return .object(["gitlab": status(gitlab?.id, in: model.ciSettings.credentialSession),
+                        "jenkins": status(model.jenkinsSettings.connection?.id, in: model.jenkinsSettings.credentialSession)])
+    }
+
+    /// Credentials enter Keychain directly from secure native fields.
+    private func panelCredentials(project: ProjectContext, service: String?) throws {
+        if credentialsWindow?.isVisible == true {
+            guard credentialCheckout == project.path else { throw failure("busy") }
+            credentialsWindow?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return
+        }
+        guard credentialSettings?.checking != true else { throw failure("busy") }
+        let settings = CISettingsModel(store: DefaultsCIConfigurationStore(defaults: defaults), credentialSession: model.ciSettings.credentialSession)
         self.credentialSettings = settings
+        self.credentialCheckout = project.path
         settings.selectCheckout(project.path)
+        settings.onConnectionChange = model.ciSettings.onConnectionChange
         settings.address = model.activeProfile?.profile.services?.gitLabURL ?? settings.address
         settings.projectPath = model.activeProfile?.profile.services?.gitLabProject ?? settings.projectPath
-        let content = ScrollView { VStack(spacing: 16) {
-            JenkinsSettingsView(settings: model.jenkinsSettings)
-            CISettingsView(settings: settings, hasCheckout: true)
-        }.padding(16) }.frame(width: 440, height: 600)
+        let content = ScrollViewReader { scroll in
+            ScrollView {
+                CIConnectionSettings(gitlab: settings, jenkins: self.model.jenkinsSettings, hasCheckout: true)
+                    .padding(MimicMetrics.documentInset)
+            }.onAppear { if let service { scroll.scrollTo(service, anchor: .top) } }
+        }.frame(width: 408, height: 600)
             .mimicFont(.body).buttonStyle(MimicAuxiliaryButtonStyle()).mimicWindowChrome()
             .modifier(MimicAppearanceRoot(store: model.appearance))
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.title = text("panel.credentials.title"); window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false; window.center(); window.makeKeyAndOrderFront(nil)
+        window.isReleasedWhenClosed = false; window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate()
         credentialsWindow = window
     }
 }

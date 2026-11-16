@@ -58,17 +58,34 @@ struct GitLabMark: View {
 /// This independent control never forwards its click to a run's disclosure action.
 struct CIGitLabButton: View {
     let url: URL
+    var compact = false
+    @Environment(\.openURL) private var openURL
     @Environment(\.mimicTextScale) private var textScale
+    private var theme = MimicTheme()
+
     var body: some View {
-        Button {
-            guard ["http", "https"].contains(self.url.scheme?.lowercased() ?? "") else { return }
-            NSWorkspace.shared.open(self.url)
-        } label: {
-            GitLabMark().foregroundStyle(.secondary).frame(width: 18 * self.textScale, height: 18 * self.textScale).frame(width: 28 * self.textScale, height: 28 * self.textScale)
-        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
-            .background(PanelControlRegion())
+        Group {
+            if self.compact && self.theme.retro {
+                self.button.buttonStyle(NativeRetroPrimitiveButtonStyle(height: 28, horizontalPadding: 0))
+            } else if self.compact {
+                self.button.buttonStyle(TileGridButtonStyle(height: 28 * self.textScale, horizontalPadding: 0))
+            } else {
+                self.button.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
+            }
+        }.background(PanelControlRegion())
             .mimicIconHelp(text("ci.open.gitlab"))
             .accessibilityLabel(text("ci.open.gitlab"))
             .accessibilityIdentifier("ci.gitlab")
+    }
+
+    private var button: some View {
+        Button {
+            guard ["http", "https"].contains(self.url.scheme?.lowercased() ?? "") else { return }
+            self.openURL(self.url)
+        } label: {
+            let glyph = (self.compact ? 16 : 18) * self.textScale
+            GitLabMark().foregroundStyle(self.theme.color(self.compact ? .ink : .muted))
+                .frame(width: glyph, height: glyph).frame(width: 28 * self.textScale, height: 28 * self.textScale)
+        }
     }
 }

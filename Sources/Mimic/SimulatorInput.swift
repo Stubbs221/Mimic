@@ -13,7 +13,8 @@ import MimicCore
     var onFailure: (() -> Void)? { get set }
     var stopped: Bool { get }
     func start(device: UUID, developer: String) async throws
-    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double, timestamp: Double) async throws
+    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double,
+              timestamp: Double, leadingMove: CGPoint?) async throws
     func stop() async
 }
 
@@ -68,10 +69,12 @@ import MimicCore
         do { try await wait(timeout: .seconds(6)) } catch { await stop(); throw error }
     }
 
-    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double, timestamp: Double) async throws {
+    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double,
+              timestamp: Double, leadingMove: CGPoint?) async throws {
         guard ready, !retiring, process?.isRunning == true, pending == nil else { throw AppleSimulatorError.connectionLost }
         sequence += 1
-        let value: [String: Any] = ["phase": phase.rawValue, "gesture": gesture.uuidString, "sequence": sequence, "epoch": 1, "x": x, "y": y, "timestamp": timestamp]
+        var value: [String: Any] = ["phase": phase.rawValue, "gesture": gesture.uuidString, "sequence": sequence, "epoch": 1, "x": x, "y": y, "timestamp": timestamp]
+        if let leadingMove { value["leadingMove"] = ["x": leadingMove.x, "y": leadingMove.y] }
         let data = try JSONSerialization.data(withJSONObject: value) + Data([10])
         do {
             try await withCheckedThrowingContinuation { continuation in

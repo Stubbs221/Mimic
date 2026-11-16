@@ -5,7 +5,12 @@
 //  Created by Василий Маслов on 04.10.2026.
 import Foundation
 
-public enum BuildOperation: String, Codable, Sendable, CaseIterable { case build, test }
+/// Compilation of test targets is distinct from selecting and executing tests.
+public enum BuildOperation: String, Codable, Sendable, CaseIterable {
+    case build, test
+    case buildForTesting = "build-for-testing"
+    public var usesTestPlan: Bool { self != .build }
+}
 public enum BuildBackend: String, Codable, Sendable, CaseIterable { case cli, xcodeMCP }
 public enum BuildTracking: String, Codable, Sendable { case live, unavailable, lost }
 public enum BuildStatus: String, Codable, Sendable {
@@ -33,6 +38,7 @@ public struct BuildParameters: Codable, Equatable, Sendable {
         self.destinationID = destinationID; self.platform = platform; self.testPlan = testPlan; self.testIdentifiers = testIdentifiers; self.workspaceTab = workspaceTab
     }
     public func validate() throws {
+        if operation == .buildForTesting, backend != .cli { throw BuildError.unsupported }
         if intent != nil, operation != .build || backend != .cli && intent != .run { throw BuildError.arguments }
         let fields = [scheme, configuration, destinationID, testPlan, workspaceTab] + testIdentifiers + [testTarget].compactMap { $0 }
         guard fields.allSatisfy({ $0.utf8.count <= 1024 && !$0.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) }), testIdentifiers.count <= WorkflowContract.maximumMethods else { throw BuildError.arguments }
@@ -48,7 +54,7 @@ public struct BuildParameters: Codable, Equatable, Sendable {
                 let parts = value.split(separator: "/", omittingEmptySubsequences: false)
                 return (2...3).contains(parts.count) && parts.allSatisfy { !$0.isEmpty && !$0.contains("*") && !$0.hasPrefix("-") }
             }) else { throw BuildError.testsRequired }
-        } else if testTarget != nil || !testIdentifiers.isEmpty || (!testPlan.isEmpty && intent != .catalogue) { throw BuildError.arguments }
+        } else if testTarget != nil || !testIdentifiers.isEmpty || (!testPlan.isEmpty && intent != .catalogue && operation != .buildForTesting) { throw BuildError.arguments }
     }
     public func command(project: ProjectContext, resultBundlePath: String? = nil, derivedDataPath: String? = nil, enumerationPath: String? = nil) throws -> CommandSpec {
         try validate(); guard backend == .cli else { throw BuildError.unsupported }
@@ -71,6 +77,7 @@ public struct BuildParameters: Codable, Equatable, Sendable {
 }
 
 public enum BuildError: String, Error, Sendable {
+    case runUnconfirmed, debuggerVerificationFailed
     case selectionTooLargeForToolchain, busy, xcodeAccess, xcodeAutomationAccess, xcodeDebuggerAccess, xcodeConnection, xcodeBusy, debuggerUnavailable, sourceChanged, sourceUnavailable, preparationRequired, resourcesRequired, selectionExpired, arguments, testsRequired, context, unavailable, unsupported, catalogue, catalogueTimeout, catalogueProcess, catalogueResponse, configuration, duplicate, capacity, notFound, diagnostic, stopped
 }
 
@@ -114,6 +121,11 @@ public struct BuildActivity: Codable, Identifiable, Sendable {
     /// Present only after the native Xcode debug action was accepted and verified.
     public var debuggerProcessID: Int?
     public var debuggerAttached: Bool?
+    /// Absent in older histories; a missing launch reply is not a debugger failure.
+    public var runDiagnostic: XcodeRunDiagnostic?
+    public var xcodeRecovery: XcodeRecoveryObservation?
+    /// Presentation only; the coordinator never persists in-flight checks.
+    public var xcodeCheckInProgress: Bool?
     /// Sending MCP cancellation does not confirm that Xcode's operation has terminated.
     public var xcodeCancellationRequested: Bool?
     public let id: UUID
@@ -264,7 +276,7 @@ public struct BuildCatalogue: Codable, Sendable {
         if let target = parameters.testTarget {
             guard testTargets?.contains(where: { $0.name == target && $0.testPlan == parameters.testPlan }) == true else { throw BuildError.configuration }
         }
-        guard schemes.contains(parameters.scheme), configurations.contains(parameters.configuration), destinations.contains(where: { $0.id == parameters.destinationID && ($0.platform ?? .ios) == (parameters.platform ?? .ios) }), parameters.testPlan.isEmpty || testPlans.contains(parameters.testPlan), parameters.operation != .test && parameters.intent != .catalogue || testPlans.count <= 1 || !parameters.testPlan.isEmpty else { throw BuildError.configuration }
+        guard schemes.contains(parameters.scheme), configurations.contains(parameters.configuration), destinations.contains(where: { $0.id == parameters.destinationID && ($0.platform ?? .ios) == (parameters.platform ?? .ios) }), parameters.testPlan.isEmpty || testPlans.contains(parameters.testPlan), !parameters.operation.usesTestPlan && parameters.intent != .catalogue || testPlans.count <= 1 || !parameters.testPlan.isEmpty else { throw BuildError.configuration }
     }
 }
 

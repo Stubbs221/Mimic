@@ -8,9 +8,16 @@ struct BootstrapIconButton: View {
     let label: String
     let action: () -> Void
     var inControlBar = false
+    var compact = false
     var body: some View {
         Group {
-            if self.inControlBar && theme.retro {
+            if self.compact && theme.retro {
+                Button(action: self.action) { self.symbolView.frame(width: 28, height: 28) }
+                    .buttonStyle(NativeRetroPrimitiveButtonStyle(height: 28, horizontalPadding: 0))
+            } else if self.compact {
+                Button(action: self.action) { self.symbolView.frame(width: 28, height: 28) }
+                    .buttonStyle(MimicAuxiliaryButtonStyle(height: 28, horizontalPadding: 0))
+            } else if self.inControlBar && theme.retro {
                 Button(action: action) { symbolView.frame(width: theme.appearance == .windowsXP ? 21 : 16, height: theme.appearance == .windowsXP ? 21 : 14) }
                     .buttonStyle(NativeRetroPrimitiveButtonStyle(height: theme.appearance == .windowsXP ? 21 : 14, caption: symbol == "xmark" ? "close" : "action"))
             } else if self.inControlBar {
@@ -20,7 +27,7 @@ struct BootstrapIconButton: View {
                 Button(action: self.action) { self.symbolView.frame(width: 24, height: 24) }
                     .buttonStyle(MimicButtonStyle(icon: true))
             }
-        }.mimicHelp(self.label).accessibilityLabel(self.label)
+        }.mimicIconHelp(self.label).accessibilityLabel(self.label)
     }
 
     private var symbolView: some View {
@@ -35,39 +42,48 @@ struct QuickBootstrapView: View {
     let showMimic: () -> Void
     var framed = true
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let activity = model.quickBootstrapActivity {
                 let record = activity.record(in: self.model.records)
-                MimicChrome { HStack(spacing: MimicMetrics.medium) {
+                HStack(spacing: MimicMetrics.medium) {
                     Text(text("quick.bootstrap." + record.options.platform.rawValue)).mimicFont(.heading).allowsHitTesting(false)
                     Spacer(minLength: 0)
-                    BootstrapIconButton(symbol: "terminal", label: text("terminal.show"), action: { self.model.showHistory(id: record.id, focusTerminal: true) }, inControlBar: true)
+                    BootstrapIconButton(symbol: "terminal", label: text("terminal.show"), action: { self.model.showHistory(id: record.id, focusTerminal: true) }, compact: true)
                         .disabled(!self.model.records.contains { $0.id == record.id })
                     if self.model.mintRecoveryRecord == nil, activity.error == nil, record.status == .queued || record.status == .running {
-                        BootstrapIconButton(symbol: "stop.fill", label: text("stop"), action: { self.model.cancelQuickBootstrap(id: record.id) }, inControlBar: true)
+                        BootstrapIconButton(symbol: "stop.fill", label: text(record.status == .running ? "stop" : "bootstrap.cancel"), action: { self.model.cancelQuickBootstrap(id: record.id) }, compact: true)
                     }
-                } }
+                }
                 if self.model.mintRecoveryRecord != nil {
                     BootstrapMintRecoveryView(model: self.model)
                 } else {
                     HStack {
-                        BootstrapStateText(model: self.model, record: record)
+                        BootstrapStateText(model: self.model, record: record, compact: true)
                         Spacer(minLength: 4)
-                        MimicActivityClock(running: record.status == .running && record.startedAt != nil) { _ in
-                            Text(record.startedAt == nil ? "" : duration(record)).font(MimicMetrics.secondary.monospacedDigit()).foregroundStyle(.secondary)
-                        }.mimicImmediate()
+                        if record.status == .running, record.startedAt != nil {
+                            MimicActivityClock(running: true) { _ in
+                                Text(duration(record)).mimicFont(.caption).monospacedDigit().mimicForeground(.muted)
+                            }.fixedSize().mimicImmediate()
+                        }
                     }.allowsHitTesting(false)
                     if let error = activity.error {
-                        Text(error).mimicFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).mimicStatus(error).allowsHitTesting(false)
-                    } else if activity.isPreparing(in: self.model.records) {
-                        BootstrapFillBar(value: 0)
+                        Text(error).mimicFont(.caption).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true).mimicStatus(error).allowsHitTesting(false)
                     } else if record.status == .queued {
-                        BootstrapPreparationView(model: self.model, record: record, showCancel: false, showState: false)
-                        BootstrapFillBar(value: 0)
+                        if self.model.launchState == .blockedByXcode(record.id) {
+                            Text(text("bootstrap.xcode.recovery.guidance")).mimicFont(.caption).mimicForeground(.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                            BootstrapFillBar(value: nil)
+                            VStack(alignment: .leading, spacing: 8) {
+                                BootstrapPreparationView(model: self.model, record: record).retryActions
+                            }
+                        } else {
+                            BootstrapPreparationView(model: self.model, record: record, showCancel: false, showState: false)
+                            BootstrapFillBar(value: nil)
+                        }
                     } else if record.status == .running {
-                        BootstrapExecutionProgress(model: self.model, record: record, compact: true, showState: false).allowsHitTesting(false)
+                        BootstrapExecutionProgress(model: self.model, record: record, compact: true, showState: false, showCount: true).allowsHitTesting(false)
                     } else if let error = record.error {
-                        Text(error).mimicFont(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true).mimicStatus(error).allowsHitTesting(false)
+                        Text(error).mimicFont(.caption).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true).mimicStatus(error).allowsHitTesting(false)
                     }
                 }
             }
@@ -122,10 +138,10 @@ struct CardMouseSurface: NSViewRepresentable {
 
 /// Equal, evidence-based segments; zero has no visible fill and only real progress values are interpolated.
 struct BootstrapFillBar: View {
-    let value: Double
-    var color: Color = .indigo
+    private var theme = MimicTheme()
+    let value: Double?
     var body: some View {
-        MimicProgressBar(value: self.value, color: self.color, label: text("bootstrap.progress"))
+        MimicProgressBar(value: self.value, color: theme.color(.progress), label: text("bootstrap.progress"))
     }
 }
 
@@ -134,6 +150,7 @@ struct MimicProgressBar: View {
     let value: Double?
     let color: Color
     let label: String
+    var trackColor: Color? = nil
     @Environment(\.colorSchemeContrast)
     private var contrast
     private var motion = MimicMotion()
@@ -143,11 +160,13 @@ struct MimicProgressBar: View {
             ZStack(alignment: .leading) {
                 if theme.retro { NativeRetroArtwork(appearance: theme.appearance, kind: .progress(value)) }
                 else {
-                Capsule().fill(Color.primary.opacity(0.06))
+                Capsule().fill(self.trackColor ?? Color.primary.opacity(0.06))
                 Capsule().fill(self.color).frame(width: proxy.size.width)
                     .scaleEffect(x: min(1, max(0, self.value ?? 0)), y: 1, anchor: .leading)
                     .animation(self.motion.policy(.automatic).animation(.progress), value: self.value)
-                Capsule().stroke(Color.primary.opacity(self.contrast == .increased ? 0.6 : 0.15), lineWidth: 0.5)
+                if self.trackColor == nil || self.contrast == .increased {
+                    Capsule().stroke(Color.primary.opacity(self.contrast == .increased ? 0.6 : 0.15), lineWidth: 0.5)
+                }
                 }
             }
         }.frame(height: theme.retro ? 13 : 6).accessibilityElement().accessibilityLabel(self.label)

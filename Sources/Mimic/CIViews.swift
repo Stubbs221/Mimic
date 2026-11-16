@@ -9,7 +9,15 @@ import MimicCore
 
 struct CIStatusBadge: View {
     let status: String
-    private var color: Color { FooterCIStatus.pipelineColor(self.status) }
+    private var theme = MimicTheme()
+    private var color: Color {
+        switch self.status {
+        case "success": self.theme.color(.success)
+        case "failed", "error", "submissionFailed": self.theme.color(.error)
+        case "running", "pending", "preparing", "waiting_for_resource", "created": self.theme.color(.accent)
+        default: self.theme.color(.muted)
+        }
+    }
     private var symbol: String { FooterCIStatus.pipelineSymbol(self.status) }
 
     var body: some View {
@@ -20,6 +28,7 @@ struct CIStatusBadge: View {
 
 /// One bounded history combines personal and subscribed pipelines; launch preferences never filter it.
 struct CISection: View {
+    var model: TaskCoordinator? = nil
     @ObservedObject var state: CIState
     @ObservedObject var settings: CISettingsModel
     var launch: CILaunchModel? = nil
@@ -47,39 +56,19 @@ struct CISection: View {
                         CICredentialAccessView(session: jenkins.credentialSession, id: connection.id, service: "Jenkins", openSettings: self.openSettings) { await jenkins.requestCredentialAccess() }
                     }
 
-                    if let launch { CILaunchActions(launch: launch, preferences: launch.preferences, presented: self.presented) }
-                    if let error = self.state.error, error != .credential, self.settings.connection.flatMap({ self.settings.credentialSession.failures[$0.id] }) == nil {
-                        Text(text(error.localizationKey)).mimicFont(.caption).foregroundStyle(.orange)
-                        Button(text("ci.details.retry")) { self.state.refresh(manual: true) }.disabled(self.state.loading)
-                    }
-                    if self.state.error != nil, let date = self.state.loadedAt {
-                        Text(text("ci.stale") + " · " + date.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(text("ci.feed.title")).mimicFont(.caption, weight: .semibold).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                    if self.state.visibleEntries.isEmpty, self.state.error == nil {
-                        if self.state.loading { CISkeleton(presented: self.presented) }
-                        else { Text(text("ci.empty")).mimicFont(.caption).foregroundStyle(.secondary) }
-                    }
-                    ForEach(self.state.visibleEntries) { entry in
-                        CIPipelineCard(state: self.state, entry: entry, presented: self.presented)
-                    }
-                    if self.state.historyIncomplete { Text(text("ci.history.incomplete")).mimicFont(.caption).foregroundStyle(.secondary) }
-                    if self.state.canShowMore {
-                        Button(text("ci.feed.more")) { self.state.showMore() }.buttonStyle(RowButtonStyle())
-                            .disabled(self.state.loading).accessibilityIdentifier("ci.feed.more")
-                    }
-                    DisclosureGroup(text("ci.tracked.title")) {
+                    self.extendedContent
+                    if self.state.selectedPipelineID == nil { DisclosureGroup(text("ci.tracked.title")) {
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(self.state.trackedUsers) { group in
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(group.user.name).lineLimit(2).mimicHelp(group.user.name)
                                         Text("@" + group.user.username).foregroundStyle(.secondary).lineLimit(1).mimicHelp(group.user.username)
-                                        if let error = group.error, error != .credential, error != .authentication { Text(text(error.localizationKey)).foregroundStyle(.orange) }
+                                        if let error = group.error, error != .credential, error != .authentication { Text(text(error.localizationKey)).mimicForeground(.warning) }
                                     }
                                     Spacer(minLength: 4)
                                     Button { self.state.untrack(group.id) } label: { Image(systemName: "person.badge.minus") }
-                                        .buttonStyle(RowButtonStyle()).mimicHelp(text("ci.tracking.stop"))
+                                        .buttonStyle(RowButtonStyle()).mimicActionHelp(text("ci.tracking.stop"), describing: true)
                                         .accessibilityLabel(text("ci.tracking.stop") + " · " + group.user.name)
                                 }
                             }
@@ -87,7 +76,7 @@ struct CISection: View {
                                 .disabled(self.state.user == nil).accessibilityIdentifier("ci.tracking.add")
                             if self.showingSearch { self.memberSearch }
                         }.padding(.top, 6)
-                    }.mimicFont(.caption)
+                    }.mimicFont(.caption) }
                 }
             }
             .onAppear { self.state.setFeedPresented(self.expanded && self.presented, preserveSelection: self.expanded && !self.presented) }
@@ -101,13 +90,80 @@ struct CISection: View {
         }
     }
 
+    @ViewBuilder private var extendedContent: some View {
+        if let pipelineID = self.state.selectedPipelineID,
+           let entry = self.state.visibleEntries.first(where: { ($0.pipeline?.id ?? $0.run?.pipelineID) == pipelineID }) {
+            self.heading("GitLab")
+            CIPipelineCard(state: self.state, entry: entry, model: self.model, presented: self.presented)
+            Button(text("ci.feed.title")) { self.state.clearDetails() }.buttonStyle(MimicAuxiliaryButtonStyle())
+                .accessibilityIdentifier("ci.feed.back")
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                self.heading("GitLab")
+                if let owner = self.state.user { Text("@" + owner.username).mimicFont(.caption).mimicForeground(.muted).mimicHelp(owner.name) }
+            }
+            if let launch {
+                VStack(alignment: .leading, spacing: 6) {
+                    self.heading("Jenkins")
+                    CILaunchActions(launch: launch, preferences: launch.preferences, presented: self.presented)
+                    if let run = self.state.personalEntries.compactMap(\.run).first(where: {
+                        $0.status == "queued" && $0.checkout.path == (self.model?.ciInspection?.checkout ?? self.state.context?.checkout)
+                    }) { CIQueuedRun(branch: run.branch, url: run.queueURL) }
+                }
+            }
+            self.recentRuns
+        }
+    }
+
+    private var recentRuns: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            self.heading(text("ci.feed.title"))
+            if let error = self.state.error, error != .credential,
+               self.settings.connection.flatMap({ self.settings.credentialSession.failures[$0.id] }) == nil {
+                self.heading(text("ci.feed.error")).mimicForeground(.warning)
+                Text(text(error.localizationKey)).mimicFont(.caption).mimicForeground(.muted)
+                if let date = self.state.loadedAt {
+                    Text(text("ci.feed.cached") + " · " + ciDate(date)).mimicFont(.caption).mimicForeground(.muted)
+                }
+                Button(text("ci.feed.retry")) { self.state.refresh(manual: true) }
+                    .buttonStyle(MimicAuxiliaryButtonStyle()).disabled(self.state.loading)
+            }
+            if self.state.visibleEntries.isEmpty, self.state.error == nil {
+                if self.state.loading { CISkeleton(presented: self.presented) }
+                else { Text(text("ci.empty")).mimicFont(.caption).mimicForeground(.muted) }
+            }
+            ForEach(self.state.visibleEntries) { entry in
+                if let id = entry.pipeline?.id ?? entry.run?.pipelineID {
+                    Button { self.state.revealPipeline(id) } label: {
+                        HStack(spacing: 6) {
+                            Text("#\(id)").mimicFont(.caption)
+                            CIStatusBadge(status: entry.status)
+                        }.padding(.vertical, 3).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
+                        .mimicActionHelp(entry.branch, describing: true).accessibilityIdentifier("ci.feed.run." + entry.id)
+                } else if entry.status != "queued" {
+                    CIPipelineCard(state: self.state, entry: entry, model: self.model, presented: self.presented)
+                }
+            }
+            if self.state.historyIncomplete { Text(text("ci.history.incomplete")).mimicFont(.caption).mimicForeground(.muted) }
+            if self.state.canShowMore {
+                Button(text("ci.feed.more")) { self.state.showMore() }.buttonStyle(MimicAuxiliaryButtonStyle())
+                    .disabled(self.state.loading).accessibilityIdentifier("ci.feed.more")
+            }
+        }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+    }
+
     private var memberSearch: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(text("ci.tracking.search"), text: self.$userQuery).textFieldStyle(.roundedBorder).mimicInput()
                 .accessibilityLabel(text("ci.tracking.search")).accessibilityIdentifier("ci.tracking.search")
                 .onChange(of: self.userQuery) { _, query in self.state.searchUsers(query) }
             if self.state.searching { ProgressView().controlSize(.small) }
-            if let error = self.state.searchError { Text(text(error.localizationKey)).foregroundStyle(.orange) }
+            if let error = self.state.searchError { Text(text(error.localizationKey)).mimicForeground(.warning) }
             if !self.userQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !self.state.searching, self.state.searchError == nil, self.state.searchResults.isEmpty {
                 Text(text("ci.tracking.noResults")).foregroundStyle(.secondary)
             }
@@ -119,7 +175,7 @@ struct CISection: View {
                                 Text(user.name).lineLimit(2)
                                 Text("@" + user.username).foregroundStyle(.secondary).lineLimit(1)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(RowButtonStyle()).mimicHelp(user.name + " · @" + user.username)
+                        }.buttonStyle(RowButtonStyle()).mimicActionHelp(user.name + " · @" + user.username, describing: true)
                             .accessibilityLabel(text("ci.tracking.add") + " · " + user.name + " · @" + user.username)
                     }
                 }
@@ -142,6 +198,7 @@ struct CIPipelineDetailsView: View {
         VStack(alignment: .leading, spacing: 6) {
             if self.state.loadingDetails, self.state.details == nil { CISkeleton(presented: self.presented && self.state.visible) }
             if let details = state.details {
+                if !details.jobs.isEmpty { Text(text("ci.checks.title")).mimicFont(.heading).accessibilityAddTraits(.isHeader) }
                 ForEach(self.stages, id: \.self) { stage in
                     Text(stage).mimicFont(.caption, weight: .semibold).foregroundStyle(.secondary)
                     ForEach(details.jobs.filter { $0.stage == stage }.sorted { $0.id < $1.id }) { job in
@@ -155,7 +212,7 @@ struct CIPipelineDetailsView: View {
                         if job.allowFailure, job.status == "failed" { Text(text("ci.job.allowedFailure")).foregroundStyle(.secondary) }
                     }
                 }
-                if !details.bridges.isEmpty { Text(text("ci.children")).mimicFont(.caption, weight: .semibold).foregroundStyle(.secondary) }
+                if !details.bridges.isEmpty { Text(text("ci.children")).mimicFont(.heading).accessibilityAddTraits(.isHeader) }
                 ForEach(details.bridges) { bridge in
                     HStack {
                         Text(bridge.name).lineLimit(1).truncationMode(.middle)
@@ -164,19 +221,45 @@ struct CIPipelineDetailsView: View {
                         CIWebButton(url: bridge.downstreamPipeline?.webURL ?? bridge.webURL)
                     }
                 }
-                if let error = details.bridgeError { Text(text("ci.children.error") + " " + text(error.localizationKey)).foregroundStyle(.orange) }
+                if let error = details.bridgeError { Text(text("ci.children.error") + " " + text(error.localizationKey)).mimicForeground(.warning) }
                 if details.jobs.isEmpty, details.bridges.isEmpty, details.bridgeError == nil { Text(text("ci.jobs.empty")).foregroundStyle(.secondary) }
             }
-        }.mimicFont(.caption).padding(.leading, 10)
+        }.mimicFont(.caption)
     }
 }
 
 struct CIWebButton: View {
     let url: URL
+    var title: String? = nil
+    @Environment(\.openURL) private var openURL
     var body: some View {
-        Button { if self.url.scheme == "https" || self.url.scheme == "http" { NSWorkspace.shared.open(self.url) } } label: { Image(systemName: "arrow.up.right.square") }
-            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(text("ci.open.browser"))
-            .background(PanelControlRegion())
+        Group {
+            if let title {
+                Button(title, action: self.open).buttonStyle(MimicAuxiliaryButtonStyle())
+            } else {
+                Button(action: self.open) { Image(systemName: "arrow.up.right.square") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(text("ci.open.browser"))
+                    .mimicIconHelp(text("ci.open.browser"))
+            }
+        }.background(PanelControlRegion())
+    }
+    private func open() {
+        if ["https", "http"].contains(self.url.scheme?.lowercased() ?? "") { self.openURL(self.url) }
+    }
+}
+
+/// The queue link and waiting message belong to a run Jenkins has admitted.
+struct CIQueuedRun: View {
+    let branch: String
+    let url: URL?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text("ci.status.queued")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+            Text(text("ci.queue.accepted")).mimicFont(.body).mimicForeground(.accent)
+            Text(self.branch).mimicFont(.caption).mimicForeground(.muted).mimicHelp(self.branch)
+            Text(text("ci.queue.waiting")).mimicFont(.caption).mimicForeground(.muted)
+            if let url { CIWebButton(url: url, title: text("ci.open.jenkins")) }
+        }.accessibilityIdentifier("ci.queue.confirmed")
     }
 }
 
@@ -193,13 +276,13 @@ struct CISettingsView: View {
                              unavailable: self.hasCheckout ? nil : text("settings.connection.checkout"),
                              check: self.settings.check, save: self.settings.save, disconnect: self.settings.disconnect,
                              identifier: "gitlab") {
-                SettingsField(title: text("settings.field.server")) {
+                SettingsField(title: text("settings.field.server"), connectionControl: true) {
                     TextField("https://gitlab.example.com", text: self.$settings.address).mimicInput().accessibilityIdentifier("gitlab.address")
                 }
-                SettingsField(title: text("ci.project")) {
+                SettingsField(title: text("ci.project"), connectionControl: true) {
                     TextField("team/mobile", text: self.$settings.projectPath).mimicInput().accessibilityIdentifier("gitlab.project")
                 }
-                SettingsField(title: text("ci.token")) {
+                SettingsField(title: text("ci.token"), connectionControl: true) {
                     SecureField(text(self.settings.connection == nil ? "settings.token.placeholder" : "ci.token.replace"), text: self.$settings.enteredToken)
                         .mimicInput().accessibilityIdentifier("gitlab.token")
                 }

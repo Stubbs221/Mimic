@@ -14,6 +14,7 @@ import MimicCore
     }
     static let usage = """
     MimicCLI build --scheme NAME --configuration Debug --destination UUID [--platform ios|tvos] [--checkout PATH] [--request-id UUID] [--detach]
+    MimicCLI build-for-testing --scheme NAME --configuration Debug --destination UUID [--test-plan NAME] [--detach]
     MimicCLI test --scheme NAME --configuration Debug --destination UUID --only-testing Target/Class[/method] [--test-plan NAME] [--detach]
     MimicCLI status|logs|cancel ID
     MimicCLI workflow METHOD --arguments /absolute/path/request.json
@@ -41,7 +42,7 @@ import MimicCore
             let value = try await call(verb == "status" ? "get_build_activity" : "cancel_build_activity", ["activityID": .string(id.uuidString)])
             printJSON(value); return
         }
-        guard ["build", "test"].contains(verb) else { throw CLIError.arguments }
+        guard ["build", "build-for-testing", "test"].contains(verb) else { throw CLIError.arguments }
         var options: [String: String] = [:], tests: [String] = [], detach = false, confirmed = false, enqueue = false
         let allowed = Set(["--scheme", "--configuration", "--destination", "--checkout", "--request-id", "--backend", "--workspace-tab", "--only-testing", "--test-plan", "--platform", "--workflow-id"])
         while !args.isEmpty {
@@ -55,7 +56,7 @@ import MimicCore
         }
         guard let backend = BuildBackend(rawValue: options["--backend"] ?? "cli") else { throw CLIError.arguments }
         if let platform = options["--platform"], BootstrapPlatform(rawValue: platform) == nil { throw CLIError.arguments }
-        let parameters = BuildParameters(operation: verb == "build" ? .build : .test, backend: backend, scheme: options["--scheme"] ?? "", configuration: options["--configuration"] ?? "", destinationID: options["--destination"] ?? "", platform: options["--platform"].flatMap(BootstrapPlatform.init(rawValue:)), testPlan: options["--test-plan"] ?? "", testIdentifiers: tests, workspaceTab: options["--workspace-tab"] ?? "")
+        let parameters = BuildParameters(operation: BuildOperation(rawValue: verb)!, backend: backend, scheme: options["--scheme"] ?? "", configuration: options["--configuration"] ?? "", destinationID: options["--destination"] ?? "", platform: options["--platform"].flatMap(BootstrapPlatform.init(rawValue:)), testPlan: options["--test-plan"] ?? "", testIdentifiers: tests, workspaceTab: options["--workspace-tab"] ?? "")
         try parameters.validate()
         guard backend == .xcodeMCP ? confirmed : !confirmed else { throw CLIError.arguments }
         let id: UUID
@@ -67,7 +68,7 @@ import MimicCore
         var payload = try BridgeValue.encode(parameters).object ?? [:]; payload["operation"] = nil
         var admission: [String: BridgeValue] = ["requestID": .string(id.uuidString), "context": context, "parameters": .object(payload), "simulatorConfirmed": .bool(confirmed), "enqueue": .bool(enqueue)]
         if let workflow = options["--workflow-id"] { guard UUID(uuidString: workflow) != nil else { throw CLIError.arguments }; admission["workflowID"] = .string(workflow) }
-        let value = try await call(verb == "build" ? "cli_build_project" : "cli_run_selected_tests", admission)
+        let value = try await call(verb == "build" ? "cli_build_project" : verb == "build-for-testing" ? "cli_build_for_testing" : "cli_run_selected_tests", admission)
         guard let activityID = value["id"].string.flatMap(UUID.init(uuidString:)) else { throw CLIError.bridge("invalid reply") }
         if detach { print(activityID.uuidString); return }
         FileHandle.standardError.write(Data((activityID.uuidString + "\n").utf8))

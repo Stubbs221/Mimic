@@ -8,6 +8,8 @@ import Foundation
 /// Failures of the constrained Apple device-interaction adapter. No raw server response is exposed.
 public enum AppleSimulatorError: Error, Sendable, Equatable {
     case arguments, unsupported, occupied, noSession, wrongDevice, invalidResponse, connectionLost
+    /// Xcode acknowledged the action, but its returned frame could not be read.
+    case observationUnavailable
 }
 
 /// Capability of the selected Xcode only; other installed Xcodes never enable device controls.
@@ -204,9 +206,13 @@ public actor AppleSimulatorSession {
         let result = try await self.invoke("DeviceInteractionSynthesize", arguments)
         // Any completed call invalidates the previous image, even if the response cannot be decoded.
         self.revision += 1
-        guard let state = result["applicationState"].string, let screenshot = Self.artifact(result["screenshotPath"].string), let hierarchy = Self.artifact(result["hierarchyPath"].string) else {
+        guard let state = result["applicationState"].string, !state.isEmpty else {
             self.lost = true
             throw AppleSimulatorError.invalidResponse
+        }
+        guard let screenshot = Self.artifact(result["screenshotPath"].string), let hierarchy = Self.artifact(result["hierarchyPath"].string) else {
+            self.lost = true
+            throw action == nil ? AppleSimulatorError.invalidResponse : AppleSimulatorError.observationUnavailable
         }
         return AppleSimulatorObservation(sessionID: current.descriptor.id, revision: self.revision, applicationState: state, screenshot: screenshot, hierarchy: hierarchy)
     }
@@ -218,6 +224,7 @@ public actor AppleSimulatorSession {
     }
     private func invoke(_ name: String, _ arguments: [String: BridgeValue]) async throws -> BridgeValue {
         do { return try await self.call(name, arguments) }
+        catch let diagnostic as SimulatorConnectionDiagnostic { self.lost = true; throw diagnostic }
         catch { self.lost = true; throw AppleSimulatorError.connectionLost }
     }
     private static func artifact(_ path: String?) -> URL? {

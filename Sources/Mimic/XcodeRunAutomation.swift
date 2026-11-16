@@ -19,7 +19,12 @@ struct XcodeRunFailure: Error, Sendable, Equatable {
         self.detail = String(DiagnosticText.clean(detail).replacingOccurrences(of: "\n", with: " ").prefix(480))
         self.issues = DiagnosticText.bounded(issues, limit: 256 * 1024).text
     }
-    var summary: String { "Xcode Run failed at \(step) [\(code.rawValue)]: \(detail)" }
+    var summary: String { "Xcode Run \(buildFailed ? "failed" : "was not confirmed") at \(step) [\(code.rawValue)]; Xcode diagnostic: \(detail)" }
+    var diagnostic: XcodeRunDiagnostic {
+        let category: XcodeRunDiagnostic.Category = buildFailed ? .build : code == .xcodeConnection ? .connection :
+            code == .debuggerVerificationFailed ? .debugger : code == .runUnconfirmed || code == .debuggerUnavailable ? .launch : .context
+        return .init(category: category, step: step, message: detail)
+    }
 }
 
 /// Xcode's documented scripting dictionary supplies the 26.5 debug action and exact device selection.
@@ -40,21 +45,45 @@ actor XcodeRunAutomation {
         guard !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw BuildError.arguments }
         return "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
-    /// `file` must be resolved before `POSIX path` (Xcode 27 rejects the nested reference with -1700),
-    /// and Xcode reports the workspace package with a trailing slash.
+    /// Xcode can expose the workspace through either its document path or its file reference.
+    /// Resolve the reference before coercion and compare both spellings of the pinned path.
     private func workspace(_ target: Target) throws -> String {
         let original = try literal(target.workspace)
         let canonical = try literal(URL(fileURLWithPath: target.workspace).resolvingSymlinksInPath().path)
         return """
+        set expectedWorkspacePaths to {\(original), \(canonical)}
+        set expectedWorkspaceAlias to missing value
+        try
+            set expectedWorkspaceAlias to (POSIX file \(canonical)) as alias
+        end try
         set matchingWorkspaces to {}
         repeat with candidate in workspace documents
-            set candidateFile to file of candidate
-            if candidateFile is not missing value then
-                set candidatePath to POSIX path of candidateFile
+            set matchedWorkspace to false
+            try
+                set candidatePath to path of candidate
                 if candidatePath ends with "/" then set candidatePath to text 1 thru -2 of candidatePath
-                if candidatePath is \(original) or candidatePath is \(canonical) then set end of matchingWorkspaces to contents of candidate
+                considering case
+                    set matchedWorkspace to candidatePath is in expectedWorkspacePaths
+                end considering
+            end try
+            if not matchedWorkspace then
+                set candidateFile to file of candidate
+                if candidateFile is not missing value then
+                    set candidatePath to POSIX path of candidateFile
+                    if candidatePath ends with "/" then set candidatePath to text 1 thru -2 of candidatePath
+                    considering case
+                        set matchedWorkspace to candidatePath is in expectedWorkspacePaths
+                    end considering
+                    if not matchedWorkspace and expectedWorkspaceAlias is not missing value then
+                        try
+                            set matchedWorkspace to (candidateFile as alias) is expectedWorkspaceAlias
+                        end try
+                    end if
+                end if
             end if
+            if matchedWorkspace then set end of matchingWorkspaces to contents of candidate
         end repeat
+        if (count matchingWorkspaces) is 0 then error "Workspace is closed" number -2700
         if (count matchingWorkspaces) is not 1 then error "Workspace identity changed" number -2700
         set selectedWorkspace to item 1 of matchingWorkspaces
         if loaded of selectedWorkspace is false then error "Workspace is loading" number -2700
@@ -146,7 +175,8 @@ actor XcodeRunAutomation {
         end try
         """)
         guard case .flag(true) = result else {
-            throw XcodeRunFailure(step: "automation.requireIdle", code: .xcodeBusy, detail: { if case .flag(false) = result { return "Xcode reports an unfinished scheme action" }; return "Unexpected reply \(result)" }())
+            if case .flag(false) = result { throw XcodeRunFailure(step: "automation.requireIdle", code: .xcodeBusy, detail: "Xcode reports an unfinished scheme action") }
+            throw XcodeRunFailure(step: "automation.requireIdle", code: .configuration, detail: "Unexpected reply \(result)")
         }
     }
     func stopOwnedDebug(_ target: Target, actionID: String) throws {

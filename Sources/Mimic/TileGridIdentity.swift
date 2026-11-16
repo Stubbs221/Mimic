@@ -8,6 +8,7 @@ struct TileGridIdentity: View {
     @ObservedObject var model: TaskCoordinator
     @ObservedObject var layout: PanelLayoutController
     @Environment(\.mimicTextScale) private var textScale
+    @FocusState private var branchFocused: Bool
     init(model: TaskCoordinator) { self.model = model; self.layout = model.panelLayout }
     private var projectName: String { model.project.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? "Mimic" }
     var body: some View {
@@ -28,6 +29,7 @@ struct TileGridIdentity: View {
                         Image(systemName: "chevron.down").font(.system(size: 9 * textScale))
                     }.frame(minHeight: max(32, 24 * textScale)).contentShape(Rectangle())
                 }.buttonStyle(.plain).mimicFont(.caption).foregroundStyle(.secondary)
+                    .focusable().focused($branchFocused)
                     .frame(minWidth: 0, maxWidth: 288 * textScale, alignment: .leading).layoutPriority(-1)
                     .disabled(model.project == nil || model.switchingBranch)
                     .accessibilityIdentifier("branch.toggle").accessibilityLabel(text("branch.choose"))
@@ -50,6 +52,8 @@ struct TileGridIdentity: View {
             if let operation = model.branchStatusOperation {
                 BranchSwitchStatus(model: model, operation: operation)
             }
+        }.onChange(of: model.expandedSection) { previous, next in
+            if previous == .branches, next == nil, model.panelVisible, !model.switchingBranch { branchFocused = true }
         }
     }
 }
@@ -95,9 +99,9 @@ private struct MimicChromeArtworkStyle: ButtonStyle {
         configuration.label
             .padding(.horizontal, iconOnly ? 0 : 8)
             .frame(width: iconOnly ? max(32, 20 * textScale + 12) : nil, height: max(32, 24 * textScale))
-            .foregroundStyle(theme.color("ink"))
-            .background(theme.color(configuration.isPressed ? "line" : "accentSoft").opacity(hovered || selected || configuration.isPressed ? 1 : 0), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.color("accent").opacity(selected || focused || accessibility.increasedContrast ? 1 : 0), lineWidth: 1))
+            .foregroundStyle(theme.color(.ink))
+            .background(theme.color(configuration.isPressed ? .line : .accentSoft).opacity(hovered || selected || configuration.isPressed ? 1 : 0), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.color(.accent).opacity(selected || focused || accessibility.increasedContrast ? 1 : 0), lineWidth: 1))
             .opacity(enabled ? 1 : 0.35).scaleEffect(configuration.isPressed ? 0.97 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 10)).onHover { hovered = $0 }
     }
@@ -140,7 +144,7 @@ struct PanelTileCatalog: View {
                     }
                 }.frame(maxHeight: 280).scrollIndicators(.hidden)
             }
-            if !layout.message.isEmpty { Text(layout.message).mimicFont(.caption).foregroundStyle(.orange) }
+            if !layout.message.isEmpty { Text(layout.message).mimicFont(.caption).mimicForeground(.warning) }
         }
         .accessibilityIdentifier("panel.catalog")
     }

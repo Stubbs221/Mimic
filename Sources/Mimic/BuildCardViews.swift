@@ -8,6 +8,7 @@ struct BuildCardView: View {
     @ObservedObject var builds: BuildCoordinator
     var full = false
     var extended = false
+    private var theme = MimicTheme()
     @Environment(\.mimicTextScale) private var textScale
     @State private var popup = ""
     @State private var action = "run"
@@ -46,7 +47,7 @@ struct BuildCardView: View {
                    configuration: model.project?.appleTarget?.configurationProject, profile: model.activeProfile?.id, revision: model.activeProfile?.revision, platform: resourcePlatform.rawValue)
     }
 
-    private var targets: [BuildTestTarget] { builds.catalogue.testTargets ?? [] }
+    private var targets: [BuildTestTarget] { builds.panelTestTargets }
     private var destination: String { builds.catalogue.destinations.first { $0.id == builds.draft.destinationID }?.name ?? text("build.chooseDevice") }
     private var targetSelection: Binding<String> {
         Binding(get: { builds.draft.testTarget ?? "" }, set: { value in
@@ -58,7 +59,7 @@ struct BuildCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: extended ? 12 : 4) {
             if (resourceBusy || resourceFailure), let project = model.project {
-                BuildResourceRecoveryView(model: model, project: project, platform: resourcePlatform, state: resources, record: resourceActivity)
+                BuildResourceRecoveryView(model: model, project: project, platform: resourcePlatform, state: resources, record: resourceActivity, compact: !extended)
             } else if extended {
                 Picker(text("build.action"), selection: $action) {
                     Text(text("build.tab.build")).tag("build"); Text(text("build.tab.run")).tag("run"); Text(text("build.tab.tests")).tag("tests")
@@ -82,7 +83,7 @@ struct BuildCardView: View {
                 BuildInlineStatus(builds: builds, record: record, chooseProduct: { popup = "products" })
             }
 
-            if !builds.message.isEmpty, !resources.blocking, !resourceBusy { Text(builds.message).mimicFont(.caption).foregroundStyle(.orange).lineLimit(extended ? nil : 1).mimicHelp(builds.message) }
+            if !builds.message.isEmpty, !resources.blocking, !resourceBusy { Text(builds.message).mimicFont(.caption).mimicForeground(.warning).lineLimit(extended ? nil : 1).mimicHelp(builds.message) }
         }.frame(maxWidth: .infinity, maxHeight: extended ? nil : .infinity, alignment: .topLeading)
             .background(PanelControlRegion())
             .mimicPopover(isPresented: presented) {
@@ -121,31 +122,39 @@ struct BuildCardView: View {
 
     @ViewBuilder private var compactControls: some View {
         if full {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(spacing: 4) { selections.labelsHidden(); targetPicker.labelsHidden() }.frame(maxWidth: .infinity)
-                VStack(spacing: 4) {
-                    if let check = resources.blocker, let project = model.project {
-                        BuildResourceReason(check: check)
-                        BuildResourceRestoreButton(model: model, project: project, platform: resourcePlatform, check: check)
-                    } else {
-                        launch("tests", primary: true); launch("run"); launch("build")
-                    }
-                }.frame(maxWidth: .infinity)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(spacing: 12) { selections.labelsHidden(); targetPicker.labelsHidden() }.frame(maxWidth: .infinity)
+                VStack(spacing: resources.blocking ? 8 : 12) { compactActions }.frame(maxWidth: .infinity)
             }
-
+            .frame(maxHeight: .infinity, alignment: .bottomLeading)
         } else {
-            Button { popup = "settings" } label: {
-                Text((builds.draft.scheme.isEmpty ? text("build.chooseScheme") : builds.draft.scheme) + " · " + destination + " ⌄")
-                    .mimicFont(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityIdentifier("build.parameters")
-            targetPicker.labelsHidden()
-            if let check = resources.blocker, let project = model.project {
-                BuildResourceReason(check: check)
-                BuildResourceRestoreButton(model: model, project: project, platform: resourcePlatform, check: check)
-            } else {
-                launch("tests", primary: true)
-                HStack(spacing: 8) { launch("run"); launch("build") }
-            }
+            VStack(alignment: .leading, spacing: 5) {
+                VStack(spacing: 2) {
+                    Button { popup = "settings" } label: {
+                        HStack(spacing: 6) {
+                            Text(parameterSummary).mimicFont(.caption, weight: .medium)
+                                .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.down").font(.system(size: 9)).accessibilityHidden(true)
+                        }
+                    }.buttonStyle(MimicAuxiliaryButtonStyle(height: compactControlHeight, horizontalPadding: 8))
+                        .accessibilityIdentifier("build.parameters").mimicHelp(parameterSummary)
+                    targetPicker.labelsHidden()
+                }
+                VStack(spacing: resources.blocking ? 8 : 2) { compactActions }
+            }.frame(maxHeight: .infinity, alignment: .bottomLeading)
+        }
+    }
+    private var parameterSummary: String {
+        (builds.draft.scheme.isEmpty ? text("build.chooseScheme") : builds.draft.scheme) + " · " + destination
+    }
+    private var compactControlHeight: CGFloat { theme.retro ? 24 : full ? 28 : 26 }
+    @ViewBuilder private var compactActions: some View {
+        if let check = resources.blocker, let project = model.project {
+            BuildResourceReason(check: check, compact: true)
+            BuildResourceRestoreButton(model: model, project: project, platform: resourcePlatform, check: check, height: compactControlHeight)
+        } else {
+            launch("tests", primary: true)
+            launch("run")
         }
     }
     private func launch(_ value: String, primary: Bool = false) -> some View {
@@ -153,13 +162,19 @@ struct BuildCardView: View {
             if value == "tests" { builds.perform(.test) }
             else if !builds.draftCompatible { popup = "settings" }
             else { builds.perform(intent: value == "run" ? .run : nil) }
-        } label: { Text(text(value == "tests" ? "build.tests.runTarget" : value == "run" && !extended ? "build.action.runShort" : "build.action." + value)).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity) }
-            .buttonStyle(MimicAuxiliaryButtonStyle(primary: primary, height: (extended ? 32 : 28) * textScale, horizontalPadding: 8))
+        } label: {
+            Text(text(value == "tests" ? "build.tests.runTarget" : value == "run" && !extended ? "build.action.run.compact" : "build.action." + value))
+                .mimicFont(extended ? .body : .caption, weight: .medium)
+                .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+        }
+            .buttonStyle(MimicAuxiliaryButtonStyle(primary: primary, height: (extended ? 32 : compactControlHeight) * textScale, horizontalPadding: 8))
             .disabled(builds.panelBusy || model.project == nil || resources.blocking || resourceBusy || value == "tests" && !builds.testsCompatible)
             .accessibilityIdentifier("build.action." + value)
     }
     private var selections: some View {
-        VStack(alignment: .leading, spacing: extended ? 8 : 4) {
+        VStack(alignment: .leading, spacing: extended ? 8 : 12) {
             selection(text("build.scheme"), binding: parameter(\.scheme), values: builds.catalogue.schemes.map { .init($0, $0) })
                 .accessibilityIdentifier("build.scheme")
             selection(text("build.destination"), binding: parameter(\.destinationID), values: builds.catalogue.destinations.map { .init($0.name, $0.id) })
@@ -167,25 +182,37 @@ struct BuildCardView: View {
         }.disabled(builds.panelBusy)
     }
     private func selection(_ label: String, binding: Binding<String>, values: [MimicSelectionOption<String>]) -> some View {
-        let empty = text(label == text("build.tests.target") && values.isEmpty ? "build.tests.noTargets" : "build.choose")
+        let empty = text(label == text("build.tests.target") && values.isEmpty && !builds.loading ? "build.tests.noTargets.short" : "build.choose")
         let options = [MimicSelectionOption(empty, "")] + values
-        return HStack(spacing: 12) {
-            if (extended || !popup.isEmpty) && label != text("build.tests.target") { Text(label).mimicFont(.caption).foregroundStyle(.secondary).frame(width: 88, alignment: .leading) }
-            BuildSelectionPopup(title: label, selection: binding, options: options, height: extended || !popup.isEmpty ? 32 : full ? 28 : 24)
+        let height: CGFloat = extended || !popup.isEmpty ? 32 : compactControlHeight
+        return VStack(alignment: .leading, spacing: 4) {
+            if (extended || !popup.isEmpty) && label != text("build.tests.target") {
+                Text(label).mimicFont(.caption).mimicForeground(theme.retro ? .ink : .muted)
+            }
+            BuildSelectionPopup(title: label, selection: binding, options: options, height: height)
+                .padding(.horizontal, theme.retro ? 0 : 6)
                 .mimicSelection(label, selection: binding, options: options, labelsHidden: true)
                 .accessibilityLabel(label)
                 .frame(maxWidth: .infinity)
+                .frame(height: height * textScale)
+                .background {
+                    if !theme.retro {
+                        RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius))
+                            .fill(theme.color(.raised))
+                            .overlay { RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)).strokeBorder(theme.color(.line)) }
+                    }
+                }
         }
     }
     private var targetPicker: some View {
         selection(text("build.tests.target"), binding: targetSelection, values: targets.map { .init($0.name, $0.name) })
-            .disabled(builds.panelBusy || targets.isEmpty).accessibilityIdentifier("build.tests.target")
+            .disabled(builds.panelBusy || builds.loading || targets.isEmpty).accessibilityIdentifier("build.tests.target")
     }
     private var targetSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider(); Text(text("build.tests.target")).mimicFont(.heading)
             targetPicker
-            if targets.isEmpty { Text(text("build.tests.noTargets")).mimicFont(.caption).foregroundStyle(.secondary) }
+            if targets.isEmpty, !builds.loading { Text(text("build.tests.noTargets")).mimicFont(.caption).foregroundStyle(.secondary) }
         }
     }
     private var settings: some View {
@@ -198,7 +225,7 @@ struct BuildCardView: View {
             Button(text("build.refreshSettings")) { Task { if let project = model.project { await builds.refreshCatalogue(project: project, includeTestPlans: true, force: true) } } }
                 .buttonStyle(MimicAuxiliaryButtonStyle()).disabled(builds.loading || builds.panelBusy)
             if builds.loading, let progress = builds.catalogueProgress { BuildCatalogueProgressView(progress: progress) }
-            if !builds.message.isEmpty { Text(builds.message).mimicFont(.caption).foregroundStyle(.orange) }
+            if !builds.message.isEmpty { Text(builds.message).mimicFont(.caption).mimicForeground(.warning) }
         }
     }
     private var products: some View {
@@ -274,9 +301,12 @@ struct BuildInlineStatus: View {
         VStack(alignment: .leading, spacing: compact ? 3 : 6) {
             Text(identity).mimicFont(.caption).lineLimit(compact ? 1 : nil).truncationMode(.middle).mimicHelp(identity)
             if !context.isEmpty { Text(context).mimicFont(.caption).foregroundStyle(.secondary).lineLimit(compact ? 1 : nil).truncationMode(.middle).mimicHelp(context).accessibilityIdentifier("build.workflow.context") }
-            Text(record.errorCode.map { text("build.error." + $0) } ?? text(record.phase)).mimicFont(.caption).foregroundStyle(buildColor(record)).lineLimit(compact ? 1 : nil).mimicHelp(record.errorCode.map { text("build.error." + $0) } ?? text(record.phase))
+            Text(record.errorCode.map { text("build.error." + $0) } ?? text(record.phase)).mimicFont(.caption).foregroundStyle(buildColor(record)).fixedSize(horizontal: false, vertical: true)
+            if let diagnostic = record.runDiagnostic, !diagnostic.message.isEmpty {
+                Text(text("build.diagnostic.source") + diagnostic.message).mimicFont(.caption).foregroundStyle(.secondary).lineLimit(compact ? 3 : nil).mimicHelp(diagnostic.message)
+            }
             BuildProgressView(record: record)
-            if !compact, let error = record.errorCode { Text(text("build.error." + error)).mimicFont(.caption).foregroundStyle(.orange) }
+            BuildXcodeRecoveryView(builds: builds, record: record)
         }
     }
     private var actions: some View {
@@ -293,7 +323,9 @@ struct BuildInlineStatus: View {
                 Button(text(buildStopLabel(record))) { builds.cancel(record.id) }.buttonStyle(MimicAuxiliaryButtonStyle(height: 28)).accessibilityIdentifier("build.cancel")
             } else {
                 Button(text("build.output")) { builds.showResult(record.id) }.buttonStyle(MimicAuxiliaryButtonStyle(height: 28)).accessibilityIdentifier("build.error.open")
+                if record.status != .unknown { Button(text("build.recovery.dismiss")) { builds.markResultViewed(record.id) }.buttonStyle(MimicAuxiliaryButtonStyle(height: 28)) }
             }
+            Button(text("build.overlay.show")) { builds.showOverlay(record.id) }.buttonStyle(MimicAuxiliaryButtonStyle(height: 28))
         }
     }
 }
@@ -303,7 +335,11 @@ struct BuildProgressView: View {
     let record: BuildActivity
     var body: some View {
         Group {
-            if let value = record.progressFraction { MimicProgressBar(value: value, color: buildColor(record), label: text("build.progress")) }
+            if record.status == .unknown {
+                Text(record.completedStages.map { $0 > 0 ? String(format: text("build.progress.confirmedStages"), $0) : text("build.progress.noStages") } ?? text("build.progress.noStages"))
+                    .mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            else if let value = record.progressFraction { MimicProgressBar(value: value, color: buildColor(record), label: text("build.progress")) }
             else if record.status.isPending && theme.retro { MimicProgressBar(value: nil, color: buildColor(record), label: text("build.progress.active")) }
             else if record.status.isPending { ProgressView().progressViewStyle(.linear).tint(.accentColor).frame(height: 6).accessibilityLabel(text("build.progress.active")) }
             else { MimicProgressBar(value: 0, color: buildColor(record), label: text("build.progress")) }

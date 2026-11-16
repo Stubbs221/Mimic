@@ -7,10 +7,15 @@ import Foundation
 
 /// Launch and debugger replies must identify the same process; console text is never evidence.
 public enum XcodeRunVerification {
+    /// Only compiler issues returned by this Run identify a known build failure.
+    public static func launchDiagnostic(_ result: BridgeValue, text: String) -> XcodeRunDiagnostic {
+        let buildFailed = (result["buildErrors"].array ?? []).contains { $0["classification"].string?.lowercased() == "error" }
+        return .init(category: buildFailed ? .build : .launch, step: "mcp.runProject", message: result["runResult"].string ?? result["data"].string ?? text)
+    }
     public static func launchedProcess(_ result: BridgeValue, isError: Bool) throws -> Int {
         guard !isError, result["runResult"].string?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == "the app was launched successfully.",
               let errors = result["buildErrors"].array, errors.isEmpty,
-              let process = result["processIdentifier"].integer, process > 0 else { throw BuildError.debuggerUnavailable }
+              let process = result["processIdentifier"].integer, process > 0 else { throw BuildError.runUnconfirmed }
         return process
     }
     public static func debuggerMatches(_ result: BridgeValue, process: Int, isError: Bool) -> Bool {

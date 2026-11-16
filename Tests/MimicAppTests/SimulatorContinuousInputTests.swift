@@ -13,12 +13,20 @@ import Testing
     var onFailure: (() -> Void)?
     var stopped = true
     var fail = false
+    var failPhase: SimulatorTouchEvent.Phase?
     var delayStop = false
+    var delayLeadingMove = false
     var phases: [SimulatorTouchEvent.Phase] = []
+    var leadingMoves: [CGPoint] = []
     func start(device: UUID, developer: String) async throws { stopped = false }
-    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double, timestamp: Double) async throws {
+    func send(phase: SimulatorTouchEvent.Phase, gesture: UUID, x: Double, y: Double,
+              timestamp: Double, leadingMove: CGPoint?) async throws {
         phases.append(phase)
-        if fail { throw AppleSimulatorError.connectionLost }
+        if let leadingMove {
+            leadingMoves.append(leadingMove)
+            while delayLeadingMove && !stopped { try await Task.sleep(for: .milliseconds(2)) }
+        }
+        if fail || phase == failPhase { throw AppleSimulatorError.connectionLost }
     }
     func stop() async { while delayStop { try? await Task.sleep(for: .milliseconds(5)) }; stopped = true }
 }
@@ -58,8 +66,12 @@ import Testing
         let access = try await owner.inputAccess(viewer, thread: "fixture")
         return (owner, input, apple, project, viewer, access, path)
     }
-    private func event(_ access: BridgeValue, _ phase: String, _ sequence: Int, gesture: UUID, x: Double = 100, y: Double = 200) throws -> SimulatorTouchEvent {
-        try SimulatorTouchEvent(.object(["sessionID": access["sessionID"], "generation": access["generation"], "gestureID": .string(gesture.uuidString), "phase": .string(phase), "sequence": .number(Double(sequence)), "x": .number(x), "y": .number(y), "timestamp": .number(123)]))
+    private func event(_ access: BridgeValue, _ phase: String, _ sequence: Int, gesture: UUID, x: Double = 100, y: Double = 200, firstMoveY: Double? = nil) throws -> SimulatorTouchEvent {
+        var fields: [String: BridgeValue] = ["sessionID": access["sessionID"], "generation": access["generation"], "gestureID": .string(gesture.uuidString), "phase": .string(phase), "sequence": .number(Double(sequence)), "x": .number(x), "y": .number(y), "timestamp": .number(123)]
+        if let firstMoveY {
+            fields["firstMove"] = .object(["x": .number(x), "y": .number(firstMoveY)])
+        }
+        return try SimulatorTouchEvent(.object(fields))
     }
     @Test func touchOwnsFIFOAndRejectsAppleAndOutOfOrderEvents() async throws {
         let (owner, input, apple, project, viewer, access, path) = try await fixture()
@@ -75,6 +87,51 @@ import Testing
         #expect(!owner.busy && apple.performed == 0)
         #expect(input.phases == [.down, .move, .up])
         #expect(owner.frame == nil, "HID changes invalidate the old Apple observation")
+    }
+
+    @Test func leadingWheelMoveIsOrderedAndValidatedBeforeSubmission() async throws {
+        let (owner, input, _, _, viewer, access, path) = try await fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let gesture = UUID()
+        await #expect(throws: AppleSimulatorError.arguments) {
+            try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "down", 1, gesture: gesture, firstMoveY: 900))
+        }
+        #expect(!owner.busy && input.phases.isEmpty)
+        let reply = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "down", 1, gesture: gesture, firstMoveY: 180))
+        #expect(reply["sequence"].integer == 1)
+        #expect(input.phases == [.down])
+        #expect(input.leadingMoves == [CGPoint(x: 100, y: 180)])
+        _ = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "up", 2, gesture: gesture, y: 180))
+        #expect(input.phases == [.down, .up] && !owner.busy)
+
+        let longWheel = UUID()
+        _ = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "down", 1, gesture: longWheel, firstMoveY: 375))
+        #expect(input.phases == [.down, .up, .down])
+        #expect(input.leadingMoves.last == CGPoint(x: 100, y: 375))
+        _ = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "up", 2, gesture: longWheel, y: 375))
+
+        input.failPhase = .down
+        let uncertain = try event(access, "down", 1, gesture: UUID(), firstMoveY: 180)
+        await #expect(throws: AppleSimulatorError.connectionLost) {
+            try await owner.inputEvent(viewer, thread: "fixture", event: uncertain)
+        }
+        await #expect(throws: AppleSimulatorError.noSession) {
+            try await owner.inputEvent(viewer, thread: "fixture", event: uncertain)
+        }
+        #expect(input.phases.suffix(2).elementsEqual([.up, .down]))
+    }
+
+    @Test func hidingViewerDuringWheelPacingSuppressesRemainingMoves() async throws {
+        let (owner, input, _, _, viewer, access, path) = try await fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        input.delayLeadingMove = true
+        let leading = try event(access, "down", 1, gesture: UUID(), firstMoveY: 375)
+        let sending = Task { try await owner.inputEvent(viewer, thread: "fixture", event: leading) }
+        for _ in 0..<100 where input.phases.isEmpty { await Task.yield() }
+        try #require(input.phases == [.down])
+        _ = try owner.viewerHeartbeat(viewer, thread: "fixture", visible: false)
+        await #expect(throws: AppleSimulatorError.connectionLost) { try await sending.value }
+        #expect(input.phases == [.down])
     }
     @Test func hiddenViewerKeepsQueueUntilHelperExitAndInvalidatesGrant() async throws {
         let (owner, input, _, _, viewer, access, path) = try await fixture()
@@ -107,6 +164,45 @@ import Testing
         #expect(renewed["generation"] == access["generation"])
         #expect(owner.viewerMetadata(thread: "fixture", project: project)["session"]["ready"] == .bool(false))
         await #expect(throws: AppleSimulatorError.noSession) { _ = try owner.viewerAction(viewer, thread: "fixture", request: UUID(), action: .home, revision: 101) }
+    }
+
+    @Test func agentReusesChatViewerAndRefreshesAfterManualTouch() async throws {
+        let (owner, _, apple, project, viewer, access, path) = try await fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let session = try #require(owner.descriptor?.id)
+        let changedCheckout = ProjectContext(path: project.path + "/another", branch: project.branch, commit: project.commit)
+        #expect(owner.agentViewerSessions(thread: "other-chat", project: project).isEmpty)
+        #expect(owner.agentViewerSessions(thread: "fixture", project: changedCheckout).isEmpty)
+        #expect(!owner.sessionAllowed(session, thread: "fixture", project: changedCheckout))
+
+        let gesture = UUID()
+        _ = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "down", 1, gesture: gesture))
+        _ = try await owner.inputEvent(viewer, thread: "fixture", event: event(access, "up", 2, gesture: gesture))
+        let viewerState = try #require(owner.agentViewerSessions(thread: "fixture", project: project).first)
+        #expect(viewerState["id"].string == session.uuidString)
+        #expect(viewerState["revision"] == .null)
+        await #expect(throws: AppleSimulatorError.connectionLost) {
+            try await owner.submit(id: UUID(), kind: .action, project: project, device: apple.device, sessionID: session, action: .key(.backspace), revision: 1)
+        }
+
+        let refresh = try await owner.submit(id: UUID(), kind: .refresh, project: project, device: apple.device, sessionID: session)
+        owner.start(refresh)
+        for _ in 0..<200 {
+            if owner.activity(refresh.id)?.status == .succeeded { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(owner.activity(refresh.id)?.status == .succeeded)
+        let revision = try #require(try owner.observation(sessionID: session)["revision"].integer)
+        #expect(revision == 2)
+
+        let action = try await owner.submit(id: UUID(), kind: .action, project: project, device: apple.device, sessionID: session, action: .key(.backspace), revision: UInt64(revision))
+        owner.start(action)
+        for _ in 0..<200 {
+            if owner.activity(action.id)?.status == .succeeded { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(owner.activity(action.id)?.status == .succeeded)
+        #expect(apple.performed == 1)
     }
     @Test func uncertainSendIsNotReplayedAndRetiresHelper() async throws {
         let (owner, input, _, _, viewer, access, path) = try await fixture()

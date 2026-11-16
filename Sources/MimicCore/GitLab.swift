@@ -17,7 +17,9 @@ public struct GitLabConnection: Codable, Equatable, Sendable {
 }
 
 public enum CIError: Error, Equatable, Sendable {
+    case boundedRetrievalUnavailable
     case invalidConfiguration
+    case invalidRequest
     case authentication
     case forbidden
     case notFound
@@ -28,7 +30,9 @@ public enum CIError: Error, Equatable, Sendable {
     case credential
     public var localizationKey: String {
         switch self {
+        case .boundedRetrievalUnavailable: "ci.error.response"
         case .invalidConfiguration: "ci.error.configuration"
+        case .invalidRequest: "ci.error.request"
         case .authentication: "ci.error.authentication"
         case .forbidden: "ci.error.forbidden"
         case .notFound: "ci.error.notFound"
@@ -143,6 +147,12 @@ public struct CIHTTPResponse: Sendable {
 /// Enables deterministic HTTP fixtures without access to a live GitLab or token.
 public protocol CIHTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> CIHTTPResponse
+    /// Implementations must stop reading at maximumBytes, never buffer an unbounded trace.
+    func sendBounded(_ request: URLRequest, maximumBytes: Int) async throws -> CIHTTPResponse
+}
+
+extension CIHTTPTransport {
+    public func sendBounded(_ request: URLRequest, maximumBytes: Int) async throws -> CIHTTPResponse { throw CIError.boundedRetrievalUnavailable }
 }
 
 /// Credentials are never forwarded through redirects, even to an authentication page.
@@ -154,6 +164,24 @@ private final class NoCIRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 
 public struct URLSessionCITransport: CIHTTPTransport {
     public init() { }
+    public func sendBounded(_ request: URLRequest, maximumBytes: Int) async throws -> CIHTTPResponse {
+        guard (1...2 * 1024 * 1024).contains(maximumBytes) else { throw CIError.boundedRetrievalUnavailable }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 15; configuration.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: configuration, delegate: NoCIRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let response = response as? HTTPURLResponse else { throw CIError.invalidResponse }
+        // Do not consume error bodies, authentication redirects or partial ranges with unknown offsets.
+        guard response.statusCode == 200 else { return .init(data: Data(), status: response.statusCode) }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if data.count == maximumBytes { return .init(data: data, status: 200, moreData: true) }
+            data.append(byte)
+        }
+        return .init(data: data, status: 200)
+    }
     public func send(_ request: URLRequest) async throws -> CIHTTPResponse {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
@@ -238,6 +266,8 @@ public struct GitLabClient: GitLabService {
 
     /// Existence checks use the encoded branch endpoint, independent of search pagination or regular expressions.
     public func branchExists(connection: GitLabConnection, branch: String, token: String) async throws -> Bool {
+        // Git reports detached checkouts as HEAD; it is not a remote branch to verify.
+        guard branch != "HEAD" else { return false }
         guard !branch.isEmpty, branch.utf8.count <= 1024, let encoded = branch.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) else { throw CIError.invalidConfiguration }
         do {
             let response = try await request(baseURL: connection.baseURL, credentialID: connection.id, path: "projects/\(connection.projectID)/repository/branches/" + encoded, token: token)
@@ -285,7 +315,7 @@ public struct GitLabClient: GitLabService {
         return result
     }
 
-    func request(baseURL: URL, credentialID: UUID? = nil, path: String, query: [URLQueryItem] = [], token: String) async throws -> CIHTTPResponse {
+    func request(baseURL: URL, credentialID: UUID? = nil, path: String, query: [URLQueryItem] = [], token: String, maximumBytes: Int? = nil) async throws -> CIHTTPResponse {
         guard !token.isEmpty, !token.contains("\n"), !token.contains("\r"),
               var components = try URLComponents(url: Self.baseURL(baseURL.absoluteString), resolvingAgainstBaseURL: false) else { throw CIError.invalidConfiguration }
         components.percentEncodedPath += "/api/v4/" + path
@@ -295,12 +325,16 @@ public struct GitLabClient: GitLabService {
         request.httpMethod = "GET"; request.setValue(token, forHTTPHeaderField: "PRIVATE-TOKEN")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let response: CIHTTPResponse
-        do { response = try await CICredentialRequestContext.$connectionID.withValue(credentialID ?? CICredentialRequestContext.connectionID) { try await self.transport.send(request) } }
+        do { response = try await CICredentialRequestContext.$connectionID.withValue(credentialID ?? CICredentialRequestContext.connectionID) {
+            if let maximumBytes { return try await self.transport.sendBounded(request, maximumBytes: maximumBytes) }
+            return try await self.transport.send(request)
+        } }
         catch { if Task.isCancelled || error is CancellationError { throw CancellationError() }; throw error as? CIError ?? CIError.network }
         switch response.status {
         case 200 ... 299: return response
         case 301 ... 399,
              401: throw CIError.authentication
+        case 400: throw CIError.invalidRequest
         case 403: throw CIError.forbidden
         case 404: throw CIError.notFound
         case 429: throw CIError.rateLimited(max(1, response.retryAfter ?? 30))

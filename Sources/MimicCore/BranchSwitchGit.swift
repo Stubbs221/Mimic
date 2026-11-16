@@ -15,26 +15,48 @@ actor BranchSwitchGit {
         guard op.source.branch != "(detached)", try self.optionalGit(op.source.path, ["symbolic-ref", "-q", "HEAD"]) != nil else { throw BranchSwitchError.detached }
         guard self.capture(op.source.path, ["check-ref-format", "--branch", op.target]).0 == 0 else { throw BranchSwitchError.missing }
         let localSHA = try self.optionalGit(op.source.path, ["show-ref", "--verify", "--hash", "refs/heads/" + op.target])
+        var fetchedTarget = false
         if let remote = op.originRef {
             guard op.target != "HEAD",
-                  try self.optionalGit(op.source.path, ["symbolic-ref", "-q", remote]) == nil,
-                  let remoteSHA = try self.optionalGit(op.source.path, ["show-ref", "--verify", "--hash", remote]) else { throw BranchSwitchError.missing }
+                  try self.optionalGit(op.source.path, ["symbolic-ref", "-q", remote]) == nil else { throw BranchSwitchError.missing }
+            if op.fetchFromOrigin == true, localSHA == nil {
+                op.phase = .fetching; try await update(op)
+                // An explicit refmap bypasses the clone's configured subset and updates only the selected remote ref.
+                try self.git(op.source.path, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                                               "--refmap=", "origin", "+refs/heads/" + op.target + ":" + remote], timeout: 120)
+                try self.verifySource(op)
+                fetchedTarget = true
+            }
+            let remoteSHA = try self.optionalGit(op.source.path, ["show-ref", "--verify", "--hash", remote])
+            guard op.fetchFromOrigin == true || remoteSHA != nil, let targetSHA = localSHA ?? remoteSHA else {
+                throw BranchSwitchError.missing
+            }
             op.createsTrackingBranch = localSHA == nil
-            op.targetSHA = localSHA ?? remoteSHA
+            op.targetSHA = targetSHA
         } else {
             guard let localSHA else { throw BranchSwitchError.missing }
             op.targetSHA = localSHA
         }
         guard op.target != op.source.branch else { op.phase = .succeeded; try await update(op); return op }
-        try self.verifyUnoccupied(op)
+        if op.worktreeRelease?.released == true {
+            guard localSHA == initial.targetSHA else { throw BranchSwitchError.releaseChanged }
+            try self.verifyUnoccupied(op)
+        } else if let release = try BranchWorktreeGit.inspect(source: op.source.path, branch: op.target) {
+            op.worktreeRelease = release; op.phase = .awaitingWorktreeRelease
+            try await update(op); return op
+        }
         if try op.rebase || !self.git(op.source.path, ["status", "--porcelain=v1", "-z"]).isEmpty {
             try self.verifyIdentity(op.source.path)
         }
         try await update(op)
         if op.rebase {
-            op.phase = .fetching; try await update(op)
-            try self.git(op.source.path, ["fetch", "--no-tags", "--no-recurse-submodules", "origin", "+refs/heads/develop:refs/remotes/origin/develop"], timeout: 120)
-            op.developSHA = try self.git(op.source.path, ["rev-parse", "--verify", "refs/remotes/origin/develop^{commit}"])
+            if op.target == "develop" && fetchedTarget {
+                op.developSHA = op.targetSHA
+            } else {
+                op.phase = .fetching; try await update(op)
+                try self.git(op.source.path, ["fetch", "--no-tags", "--no-recurse-submodules", "origin", "+refs/heads/develop:refs/remotes/origin/develop"], timeout: 120)
+                op.developSHA = try self.git(op.source.path, ["rev-parse", "--verify", "refs/remotes/origin/develop^{commit}"])
+            }
             if op.target == "develop" {
                 guard try self.isAncestor(op.targetSHA!, op.developSHA!, path: op.source.path) else { throw BranchSwitchError.diverged }
                 op.resultSHA = op.developSHA; try await update(op)
@@ -54,7 +76,7 @@ actor BranchSwitchGit {
                     try self.git(op.worktree!, ["rebase", "--abort"], cancellable: false)
                     guard try !self.hasOperation(op.worktree!), try self.git(op.worktree!, ["rev-parse", "HEAD"]) == op.targetSHA,
                           try self.git(op.worktree!, ["status", "--porcelain=v1", "-z"]).isEmpty else { throw BranchSwitchError.review }
-                    op.phase = .awaitingAgent; try await update(op); return op
+                    op.phase = .rebaseConflict; try await update(op); return op
                 }
                 op.resultSHA = try self.git(op.worktree!, ["rev-parse", "HEAD"]); try await update(op)
             }
@@ -97,7 +119,15 @@ actor BranchSwitchGit {
         try self.git(op.source.path, ["update-ref", "-m", "Mimic branch switch " + op.id.uuidString, "refs/heads/" + op.target, result, op.createsTrackingBranch == true ? "" : old])
         op.refUpdated = true; try await update(op)
         if op.createsTrackingBranch == true, let remote = op.originRef {
-            try self.git(op.source.path, ["branch", "--set-upstream-to=" + remote, "--", op.target])
+            let track = ["branch", "--set-upstream-to=" + remote, "--", op.target]
+            do { try self.git(op.source.path, track) }
+            catch let error as BranchSwitchError {
+                // A single-branch clone needs a mapping for the newly selected upstream.
+                guard op.fetchFromOrigin == true, case .command(let output) = error,
+                      output.contains("starting point") && output.contains("not a branch") else { throw error }
+                try self.git(op.source.path, ["remote", "set-branches", "--add", "origin", op.target])
+                try self.git(op.source.path, track)
+            }
         }
         try self.git(op.source.path, ["switch", "--no-guess", "--no-overwrite-ignore", "--", op.target], timeout: 60)
         op.didSwitch = true; op.phase = .restoring; try await update(op)
@@ -117,10 +147,51 @@ actor BranchSwitchGit {
 
     // MARK: - Failure and cancellation
 
+    func verifyPausedRebase(_ op: BranchSwitchOperation, verifySource: Bool) throws {
+        guard op.hasPausedRebase, let worktree = op.worktree,
+              try self.git(worktree, ["rev-parse", "HEAD"]) == op.targetSHA,
+              try self.optionalGit(worktree, ["symbolic-ref", "-q", "HEAD"]) == nil,
+              try self.git(worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) ==
+                self.git(op.source.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+              try !self.hasOperation(worktree),
+              try self.git(worktree, ["status", "--porcelain=v1", "-z"]).isEmpty else { throw BranchSwitchError.review }
+        if verifySource { try self.verifySource(op) }
+    }
+
+    /// Confirmation is valid only for the exact preview. Journal intent before touching another checkout's HEAD.
+    func release(_ initial: BranchSwitchOperation, token: UUID, confirmed: Bool, update: Update) async throws -> BranchSwitchOperation {
+        var op = initial
+        guard confirmed else { throw BranchSwitchError.releaseConfirmation }
+        guard op.phase == .awaitingWorktreeRelease, var release = op.worktreeRelease,
+              release.token == token, release.blockers.isEmpty, release.released != true else { throw BranchSwitchError.releaseChanged }
+        try self.verifySource(op)
+        guard try self.git(op.source.path, ["rev-parse", "refs/heads/" + op.target]) == op.targetSHA else { throw BranchSwitchError.releaseChanged }
+        try BranchWorktreeGit.verify(release, source: op.source.path)
+        release.backupRef = "refs/mimic/worktree-release/" + op.id.uuidString
+        op.worktreeRelease = release; op.phase = .releasingWorktree; try await update(op)
+        try BranchWorktreeGit.detach(release, source: op.source.path)
+        release.released = true; op.worktreeRelease = release; try await update(op)
+        return try await self.prepare(op, update: update)
+    }
+
+    func archiveReleasedWorktree(_ op: BranchSwitchOperation) throws {
+        guard op.phase == .succeeded, let release = op.worktreeRelease, release.released == true,
+              release.mimicOwned == true, release.archived != true else { throw BranchSwitchError.ownership }
+        try BranchWorktreeGit.remove(release, source: op.source.path)
+    }
+
     /// Never reset user files. Failed finalization restores a stash only onto a verified clean original checkout.
     func recover(_ initial: BranchSwitchOperation, cancelled: Bool, update: Update) async -> BranchSwitchOperation {
         var op = initial
         do {
+            if var release = op.worktreeRelease, release.backupRef != nil, release.released != true {
+                if (try? BranchWorktreeGit.verifyDetached(release, source: op.source.path)) != nil {
+                    release.released = true; op.worktreeRelease = release
+                } else {
+                    // A lost detach reply is not permission to switch or reattach an externally changed tree.
+                    try BranchWorktreeGit.verify(release, source: op.source.path)
+                }
+            }
             if let worktree = op.worktree, FileManager.default.fileExists(atPath: worktree) {
                 if try self.hasOperation(worktree) {
                     guard op.ownerThreadID == nil else { throw BranchSwitchError.review }
@@ -155,6 +226,14 @@ actor BranchSwitchGit {
     /// A claimed agent must first stop its processes and leave both trees outside any Git operation.
     func cancel(_ initial: BranchSwitchOperation, update: Update) async throws -> BranchSwitchOperation {
         var op = initial
+        if op.phase == .rebaseConflict {
+            try self.verifyPausedRebase(op, verifySource: false)
+            try self.removeWorktree(op)
+            op.phase = .cancelled; try await update(op); return op
+        }
+        if op.phase == .awaitingWorktreeRelease {
+            op.phase = .cancelled; try await update(op); return op
+        }
         guard try !self.hasOperation(op.source.path), try self.conflicts(op.source.path).isEmpty else { throw BranchSwitchError.review }
         if let worktree = op.worktree, FileManager.default.fileExists(atPath: worktree) {
             guard try !self.hasOperation(worktree), try self.conflicts(worktree).isEmpty,

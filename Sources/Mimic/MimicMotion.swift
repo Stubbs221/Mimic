@@ -63,12 +63,12 @@ struct MimicMotionPolicy: Equatable {
 
     func duration(_ kind: Kind) -> Double {
         guard !retro, self.source != .keyboard else { return 0 }
-        if self.reduceMotion { return kind == .geometry || kind == .dragGeometry || kind == .progress ? 0 : 0.125 * self.multiplier }
+        if self.reduceMotion { return kind == .geometry || kind == .dragGeometry || kind == .progress ? 0 : PanelDesignTokens.shared.motion.reducedMS / 1000 * self.multiplier }
         let duration: Double = switch kind {
-        case .disclosure, .geometry, .progress: 0.2
-        case .dragGeometry: PanelDesignTokens.shared.metrics["dragGeometryMS"]! / 1000
-        case .status, .enter: 0.15
-        case .exit, .feedback: 0.125
+        case .disclosure, .geometry, .progress: PanelDesignTokens.shared.motion.disclosureMS / 1000
+        case .dragGeometry: PanelDesignTokens.shared.metric(.dragGeometryMS) / 1000
+        case .status, .enter: PanelDesignTokens.shared.motion.statusMS / 1000
+        case .exit, .feedback: PanelDesignTokens.shared.motion.feedbackMS / 1000
         }
         return duration * self.multiplier
     }
@@ -216,14 +216,16 @@ struct MimicDisclosure<Label: View, Content: View>: View {
     @State private var localExpanded = false
     @State private var source = MimicMotionSource.automatic
     private let usesLocal: Bool
+    private let help: String
     let label: Label
     let content: Content
-    init(isExpanded: Binding<Bool>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
+    init(isExpanded: Binding<Bool>, help: String, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self._expanded = isExpanded; self.usesLocal = false; self.content = content(); self.label = label()
+        self.help = help
     }
     init(_ title: String, isExpanded: Binding<Bool>? = nil, @ViewBuilder content: () -> Content) where Label == Text {
         self._expanded = isExpanded ?? .constant(false); self.usesLocal = isExpanded == nil
-        self.label = Text(title); self.content = content()
+        self.label = Text(title); self.content = content(); self.help = title
     }
     private var isExpanded: Bool { self.usesLocal ? self.localExpanded : self.expanded }
     var body: some View {
@@ -237,7 +239,7 @@ struct MimicDisclosure<Label: View, Content: View>: View {
                     self.label
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
-            }.buttonStyle(RowButtonStyle()).accessibilityValue(disclosureValue(self.isExpanded))
+            }.buttonStyle(RowButtonStyle()).accessibilityValue(disclosureValue(self.isExpanded)).mimicActionHelp(self.help)
             MimicCollapse(expanded: self.isExpanded, source: self.source) { self.content.padding(.top, 8) }
         }
     }

@@ -47,7 +47,9 @@ private struct CIBranchLayout: Layout {
 struct CIPipelineCard: View {
     @ObservedObject var state: CIState
     let entry: CIFeedEntry
+    var model: TaskCoordinator? = nil
     var presented = true
+    private var theme = MimicTheme()
     private var pipelineID: Int? { self.entry.pipeline?.id ?? self.entry.run?.pipelineID }
     private var summary: CIProgressSummary? { self.pipelineID.flatMap { self.state.summaries[$0] } }
     private var isExpanded: Bool { self.pipelineID != nil && self.state.selectedPipelineID == self.pipelineID }
@@ -94,16 +96,20 @@ struct CIPipelineCard: View {
                     if let user = self.entry.participant { Text("@" + user.username).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).mimicHelp("@" + user.username + " · " + user.name) }
                 }
             }
-            self.timing
             if self.entry.status == "running", let summary = self.summary { self.progress(summary) }
             else if self.entry.status == "running" { Text(text("ci.progress.unavailable")).foregroundStyle(.secondary) }
-            else if ["manual", "blocked"].contains(self.entry.status) { Text(text("ci.checks.manual")).foregroundStyle(.orange) }
-            if self.entry.status == "failed", let failed = self.summary?.failed.first {
-                Text(text("ci.checks.failed") + " " + failed.name).foregroundStyle(.red).lineLimit(2).mimicHelp(failed.name)
+            else if ["manual", "blocked"].contains(self.entry.status) { Text(text("ci.checks.manual")).mimicForeground(.warning) }
+            if self.isExpanded, let url = self.entry.pipeline?.webURL ?? self.entry.run?.pipelineURL {
+                CIWebButton(url: url, title: text("ci.open.gitlab"))
             }
-            if let error = self.entry.run?.error, !["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(error) { Text(text(error)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            self.timing
+            if self.entry.status == "failed", let failed = self.summary?.failed.first {
+                Text(text("ci.checks.failed") + " " + failed.name).mimicForeground(.error).lineLimit(2).mimicHelp(failed.name)
+            }
+            if let error = self.entry.run?.error, !["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(error) { Text(text(error)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true) }
             if self.isExpanded { self.details }
-        }.mimicFont(.caption).padding(8).modifier(CIRunSurface()).accessibilityElement(children: .contain)
+        }.mimicFont(.caption).padding(self.isExpanded ? 0 : 8)
+            .modifier(CIRunSurface(inset: !self.isExpanded)).accessibilityElement(children: .contain)
     }
 
     private var startLabel: String? {
@@ -141,7 +147,7 @@ struct CIPipelineCard: View {
     // MARK: - Active checks and disclosure
 
     @ViewBuilder private func progress(_ summary: CIProgressSummary) -> some View {
-        if summary.waitingForManual { Text(text("ci.checks.manual")).foregroundStyle(.orange) }
+        if summary.waitingForManual { Text(text("ci.checks.manual")).mimicForeground(.warning) }
         else {
             if summary.running.count == 1, let job = summary.running.first {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -151,9 +157,10 @@ struct CIPipelineCard: View {
                 }
             } else if summary.running.count > 1 { Text(String(format: text("ci.checks.parallel"), summary.running.count)).mimicHelp(summary.running.map(\.name).joined(separator: "\n")) }
             if summary.complete, summary.total > 0 {
-                MimicProgressBar(value: Double(summary.completed) / Double(summary.total), color: FooterCIStatus.pipelineColor(self.entry.status), label: text("ci.checks.progress"))
-                    .accessibilityValue(String(format: text("ci.checks.completed"), summary.completed, summary.total))
                 Text(String(format: text("ci.checks.completed"), summary.completed, summary.total)).foregroundStyle(.secondary).monospacedDigit()
+                MimicProgressBar(value: Double(summary.completed) / Double(summary.total), color: self.theme.color(.progress), label: text("ci.checks.progress"),
+                                 trackColor: self.theme.color(.line))
+                    .accessibilityValue(String(format: text("ci.checks.completed"), summary.completed, summary.total))
             } else { Text(text("ci.progress.unavailable")).foregroundStyle(.secondary) }
         }
     }
@@ -162,8 +169,16 @@ struct CIPipelineCard: View {
         VStack(alignment: .leading, spacing: 6) {
             if self.incomplete || self.detailError != nil, let id = self.pipelineID {
                 Text(text(self.detailError?.localizationKey ?? self.state.enrichmentErrors[id]?.localizationKey ?? "ci.checks.incomplete")).foregroundStyle(.secondary)
-                Button(text("ci.details.retry")) { self.state.retryDetails(id) }
-                    .background(PanelControlRegion())
+                Button(text("ci.feed.retry")) { self.state.retryDetails(id) }.buttonStyle(MimicAuxiliaryButtonStyle())
+                    .background(PanelControlRegion()).mimicIconHelp(text("ci.details.retry"))
+            }
+            if let model = self.model, var summary = self.state.compactSummary(for: self.entry) {
+                let checkout = model.ciInspection?.checkout ?? summary.checkout
+                let _ = (summary.checkout = checkout)
+                if !(summary.failedChecks ?? []).isEmpty || model.ciRepair.latest(for: summary) != nil {
+                    CIRepairOptions(model: model, coordinator: model.ciRepair, summary: summary)
+                        .id(checkout + "\0" + summary.identity)
+                }
             }
             CIPipelineDetailsView(presented: self.presented, state: self.state)
             if let summary = self.summary {
@@ -189,16 +204,15 @@ struct CIPipelineCard: View {
                 if let finished = self.entry.pipeline?.finishedAt { Text(text("ci.time.finished") + " " + ciFullDate(finished)) }
                 if let sha = self.entry.sha {
                     Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(sha, forType: .string) } label: { Image(systemName: "doc.on.doc").frame(width: 28, height: 28) }
-                        .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).accessibilityLabel(text("copy"))
+                        .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).accessibilityLabel(text("copy")).mimicIconHelp(text("copy"))
                 }
             }
             HStack(spacing: 12) {
                 if let url = self.entry.run?.buildURL ?? self.entry.run?.queueURL { self.link("Jenkins", url: url) }
                 if let url = self.entry.run?.allureURL { self.link("Allure", url: url) }
                 Spacer(minLength: 0)
-                if let url = self.entry.pipeline?.webURL ?? self.entry.run?.pipelineURL { CIGitLabButton(url: url) }
             }
-        }.padding(.leading, 8)
+        }
     }
     private func link(_ title: String, url: URL) -> some View { HStack(spacing: 3) { Text(title); CIWebButton(url: url) } }
 }

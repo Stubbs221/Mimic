@@ -1,0 +1,38 @@
+/* Created by Василий Маслов on 29.10.2026. */
+[data-ui=button]:disabled{opacity:var(--mimic-disabledOpacity)}
+:root[data-appearance=tileGrid] [data-ui=button]:focus-visible,
+:root[data-appearance=tileGrid] [data-ui=input]:focus-visible,
+:root[data-appearance=tileGrid] [data-ui=select]:focus-visible,
+:root[data-appearance=tileGrid] [data-ui=textarea]:focus-visible{outline:var(--mimic-focusWidth) solid var(--mimic-accent);outline-offset:2px}
+.ui-field{display:flex;flex-direction:column;gap:var(--mimic-spaceSmall);min-width:0}
+.ui-field-error{color:var(--mimic-error);font-size:var(--mimic-caption)}
+.ui-surface{min-width:0;overflow-wrap:anywhere}
+
+/* Tooltips are drawn in the top layer, even inside scrolling cards and dialogs. */
+.mimic-tooltip {
+ position: fixed;
+ inset: auto;
+ margin: 0;
+ box-sizing: border-box;
+ width: max-content;
+ max-width: min(var(--mimic-tooltipMaxWidth), calc(100vw - 2 * var(--mimic-spaceMedium)));
+ max-height: calc(100vh - 2 * var(--mimic-spaceMedium));
+ padding: var(--mimic-tooltipPaddingY) var(--mimic-tooltipPaddingX);
+ border: 0;
+ box-shadow: inset 0 0 0 var(--mimic-borderWidth) var(--mimic-tooltipBorder);
+ border-radius: var(--mimic-tooltipRadius);
+ background: var(--mimic-tooltipBackground);
+ color: var(--mimic-tooltipForeground);
+ font: 400 var(--mimic-body)/var(--mimic-tooltipLineHeight) -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+ overflow: hidden;
+ pointer-events: none;
+}
+:root[data-retro=true] .mimic-tooltip {
+ border-radius: 0;
+ padding: 4px 5px;
+ font: 400 var(--mimic-caption)/14px var(--tooltip-retro-font);
+}
+:root[data-appearance=windows95] { --tooltip-retro-font: 'Mimic Win95'; }
+:root[data-appearance=windowsXP] { --tooltip-retro-font: 'Mimic Tahoma', sans-serif; }

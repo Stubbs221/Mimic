@@ -78,18 +78,17 @@ struct PanelLayoutTests {
         #expect(migrated.rows.map(\.slots) == [[nil, .cleanup], [nil, .builds], [.ci]])
         #expect(store.load(.desktop) == migrated)
         #expect(store.prepareForPresentation(.codex).rows == [PanelLayoutRow(id: codex[0].id, slots: [.cleanup, nil])])
-        defaults.removeObject(forKey: "panelLayout." + PanelSurface.codex.rawValue)
-        #expect(!store.load(.codex).blocks.contains(.cleanup))
+        #expect(!store.load(.openCode).blocks.contains(.cleanup))
 
-        var layout = store.load(.codex)
+        var layout = store.load(.openCode)
         try layout.add(.cleanup)
         #expect(layout.size(of: .cleanup) == .mini)
         #expect(throws: PanelLayoutError.invalid) { try layout.resize(.cleanup, to: .full) }
-        var replacement = store.load(.codex)
+        var replacement = store.load(.openCode)
         try replacement.replace(.bootstrap, with: .cleanup)
         #expect(replacement.rows.first?.slots == [.cleanup, nil])
         var drag = PanelDragTransaction(origin: layout, block: .cleanup)
-        let accepted = drag.propose(.boundary(before: layout.rows.first?.id), size: .full, miniSlot: 1, surface: .codex)
+        let accepted = drag.propose(.boundary(before: layout.rows.first?.id), size: .full, miniSlot: 1, surface: .openCode)
         #expect(accepted)
         #expect(drag.preview.rows.first?.slots[1] == .cleanup)
     }

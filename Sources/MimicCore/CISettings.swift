@@ -56,13 +56,61 @@ public struct KeychainCICredentialStore: CICredentialStore {
     }
 }
 
-/// Multiple checkouts may share a connection; the mapping contains only UUID references.
+/// Repository mappings survive worktree moves/removal; legacy checkout mappings remain readable.
+/// All mappings contain only UUID references, never credentials.
 public struct CIConfiguration: Codable, Sendable {
     public var connections: [GitLabConnection] = []
     public var checkouts: [String: UUID] = [:]
+    public var repositories: [String: UUID] = [:]
     public init() { }
+
+    private enum CodingKeys: String, CodingKey { case connections, checkouts, repositories }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.connections = try container.decodeIfPresent([GitLabConnection].self, forKey: .connections) ?? []
+        self.checkouts = try container.decodeIfPresent([String: UUID].self, forKey: .checkouts) ?? [:]
+        self.repositories = try container.decodeIfPresent([String: UUID].self, forKey: .repositories) ?? [:]
+    }
+
+    /// Exact legacy bindings take precedence; ambiguous legacy worktree accounts are not guessed.
     public func connection(for path: String) -> GitLabConnection? {
-        self.connections.first { $0.id == self.checkouts[path] }
+        if let connection = self.connections.first(where: { $0.id == self.checkouts[path] }) { return connection }
+        guard let repository = GitRepositoryIdentity.commonDirectory(for: path) else { return nil }
+        if let connection = self.connections.first(where: { $0.id == self.repositories[repository] }) { return connection }
+        let ids = Set(self.repositoryCheckouts(path).compactMap { self.checkouts[$0] })
+        guard ids.count == 1, let id = ids.first else { return nil }
+        return self.connections.first { $0.id == id }
+    }
+
+    // MARK: - Repository-scoped mutations
+
+    func sharedOutsideRepository(_ id: UUID, checkout: String) -> Bool {
+        let paths = self.repositoryCheckouts(checkout)
+        let repository = GitRepositoryIdentity.commonDirectory(for: checkout)
+        return self.checkouts.contains { $0.value == id && !paths.contains($0.key) }
+            || self.repositories.contains { $0.value == id && $0.key != repository }
+    }
+
+    mutating func bind(_ id: UUID, replacing previous: UUID?, checkout: String) {
+        let repository = GitRepositoryIdentity.commonDirectory(for: checkout)
+        for path in self.repositoryCheckouts(checkout) where self.checkouts[path] == previous {
+            self.checkouts[path] = nil
+        }
+        if let repository { self.repositories[repository] = id }
+        else { self.checkouts[checkout] = id }
+    }
+
+    mutating func unbind(_ id: UUID, checkout: String) {
+        for path in self.repositoryCheckouts(checkout) where self.checkouts[path] == id { self.checkouts[path] = nil }
+        if let repository = GitRepositoryIdentity.commonDirectory(for: checkout), self.repositories[repository] == id {
+            self.repositories[repository] = nil
+        }
+    }
+
+    private func repositoryCheckouts(_ checkout: String) -> Set<String> {
+        guard let repository = GitRepositoryIdentity.commonDirectory(for: checkout) else { return [checkout] }
+        return Set(self.checkouts.keys.filter { GitRepositoryIdentity.commonDirectory(for: $0) == repository }).union([checkout])
     }
 }
 
@@ -117,14 +165,16 @@ public final class CISettingsModel: ObservableObject {
     private var checkedUser: CIUser?
     private var checkedToken = ""
 
-    public init(credentials: any CICredentialStore = KeychainCICredentialStore(), store: any CIConfigurationStore = DefaultsCIConfigurationStore(), client: (any GitLabService)? = nil) {
-        let session = CICredentialSession(store: credentials)
+    public init(credentials: any CICredentialStore = KeychainCICredentialStore(), store: any CIConfigurationStore = DefaultsCIConfigurationStore(), client: (any GitLabService)? = nil, credentialSession: CICredentialSession? = nil) {
+        let session = credentialSession ?? CICredentialSession(store: credentials)
         self.credentialSession = session; self.store = store; self.client = client ?? GitLabClient(transport: CredentialCIHTTPTransport(session: session)); self.configuration = store.load()
     }
 
     public func selectCheckout(_ path: String) {
-        guard self.checkout != path else { return }
-        self.invalidate(); self.user = nil; self.checkout = path; self.connection = self.configuration.connection(for: path)
+        self.configuration = self.store.load()
+        let connection = self.configuration.connection(for: path)
+        guard self.checkout != path || self.connection != connection else { return }
+        self.invalidate(); self.user = nil; self.checkout = path; self.connection = connection
         self.address = self.connection?.baseURL.absoluteString ?? ""
         self.projectPath = self.connection?.projectPath ?? ""; self.enteredToken = ""
     }
@@ -134,7 +184,7 @@ public final class CISettingsModel: ObservableObject {
         self.checking = false; self.verified = false; self.checkedConnection = nil; self.checkedUser = nil; self.checkedToken = ""; self.error = nil
     }
 
-    /// Reads a checkout-scoped connection without changing the native settings form.
+    /// Uses the same repository lookup as desktop settings without changing their selected checkout.
     public func connection(forCheckout path: String, services: ProfileServices? = nil) -> GitLabConnection? {
         let configuration = store.load()
         if let connection = configuration.connection(for: path) { return connection }
@@ -156,9 +206,9 @@ public final class CISettingsModel: ObservableObject {
         do {
             let base = try GitLabClient.baseURL(self.address)
             let path = self.projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Each checkout gets its own reference on Save; another checkout's token is never replaced.
+            // Worktrees share an account; a different repository's token is never replaced.
             if self.enteredToken.isEmpty, self.connection?.baseURL != base { throw CIError.invalidConfiguration }
-            let shared = self.connection.map { existing in self.configuration.checkouts.contains { $0.key != self.checkout && $0.value == existing.id } } ?? false
+            let shared = self.connection.map { self.configuration.sharedOutsideRepository($0.id, checkout: self.checkout) } ?? false
             let id = shared ? UUID() : self.connection?.id ?? UUID()
             let token: String
             if self.enteredToken.isEmpty, let existing = connection { token = try self.credentialSession.token(for: existing.id) }
@@ -188,7 +238,8 @@ public final class CISettingsModel: ObservableObject {
         do {
             try self.credentialSession.save(self.checkedToken, for: checkedConnection.id)
             self.configuration.connections.removeAll { $0.id == checkedConnection.id }
-            self.configuration.connections.append(checkedConnection); self.configuration.checkouts[self.checkout] = checkedConnection.id
+            self.configuration.connections.append(checkedConnection)
+            self.configuration.bind(checkedConnection.id, replacing: self.connection?.id, checkout: self.checkout)
             self.store.save(self.configuration); self.connection = checkedConnection; self.user = self.checkedUser
             self.address = checkedConnection.baseURL.absoluteString; self.projectPath = checkedConnection.projectPath
             self.enteredToken = ""; self.invalidate(); self.onConnectionChange?()
@@ -198,10 +249,10 @@ public final class CISettingsModel: ObservableObject {
     public func disconnect() {
         guard let connection else { return }
         do {
-            let shared = self.configuration.checkouts.contains { $0.key != self.checkout && $0.value == connection.id }
+            let shared = self.configuration.sharedOutsideRepository(connection.id, checkout: self.checkout)
             if !shared { try self.credentialSession.remove(connection.id); self.configuration.connections.removeAll { $0.id == connection.id } }
             self.credentialSession.forget(connection.id)
-            self.configuration.checkouts.removeValue(forKey: self.checkout); self.store.save(self.configuration)
+            self.configuration.unbind(connection.id, checkout: self.checkout); self.store.save(self.configuration)
             self.invalidate(); self.connection = nil; self.user = nil; self.enteredToken = ""; self.onConnectionChange?()
         } catch { self.error = .credential }
     }

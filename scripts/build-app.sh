@@ -96,6 +96,13 @@ cp "$PRODUCTS/SimulatorVideoHost" "$APP/Contents/Helpers/SimulatorVideoHost"
 cp "$PRODUCTS/SimulatorInputHost" "$APP/Contents/Helpers/SimulatorInputHost"
 # SwiftPM may leave deleted resources in an incremental product bundle. Stage our declared files only.
 python3 "$PWD/scripts/check-packaged-resources.py" --sources "$PWD" --stage-products "$PRODUCTS" --destination "$APP/Contents/Resources"
+# Ship a self-contained OpenCode package that can be registered by absolute path.
+OPEN_CODE_PLUGIN="$APP/Contents/Resources/OpenCodePlugin"
+OPEN_CODE_ASSETS="$APP/Contents/Resources/Mimic_MimicMCP.bundle"
+mkdir -p "$OPEN_CODE_PLUGIN"
+cp "$OPEN_CODE_ASSETS/open-code-package.json" "$OPEN_CODE_PLUGIN/package.json"
+cp "$OPEN_CODE_ASSETS/open-code-gui.cjs" "$OPEN_CODE_PLUGIN/gui.cjs"
+cp "$OPEN_CODE_ASSETS/open-code-server.mjs" "$OPEN_CODE_PLUGIN/server.mjs"
 for resource_name in SwiftTerm_SwiftTerm ZIPFoundation_ZIPFoundation; do
   resource="$PRODUCTS/$resource_name.bundle"
   [ -d "$resource" ] || continue

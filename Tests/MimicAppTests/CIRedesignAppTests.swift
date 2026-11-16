@@ -22,7 +22,11 @@ private actor LaunchHTTP: CIHTTPTransport {
     private(set) var posts = 0
     private(set) var submittedBranches: [String] = []
     private var qualityDenied = false
+    private var branchSearchStatus = 200
+    private var submissionStatus: Int?
     func denyQualityGates() { self.qualityDenied = true }
+    func setBranchSearchStatus(_ status: Int) { self.branchSearchStatus = status }
+    func setSubmissionStatus(_ status: Int) { self.submissionStatus = status }
     func send(_ request: URLRequest) async throws -> CIHTTPResponse {
         let path = request.url!.path; self.paths.append(path)
         if path.hasSuffix("/whoAmI/api/json") { return CIHTTPResponse(data: Data(#"{"authenticated":true,"anonymous":false}"#.utf8), status: 200) }
@@ -32,10 +36,12 @@ private actor LaunchHTTP: CIHTTPTransport {
             let branch = items?.first { $0.name == "BRANCH" }?.value ?? ""
             self.submittedBranches.append(branch)
             // The production Git Parameter definition rejects the unqualified GitLab branch.
-            return CIHTTPResponse(data: Data(), status: branch == "origin/develop" ? 201 : 400, location: "/queue/item/7/")
+            return CIHTTPResponse(data: Data(), status: self.submissionStatus ?? (branch == "origin/develop" ? 201 : 400), location: "/queue/item/7/")
         }
         if path.contains("/queue/item/") { return CIHTTPResponse(data: Data(#"{"why":"Waiting for executor"}"#.utf8), status: 200) }
         if path.hasSuffix("/repository/branches/develop") { return CIHTTPResponse(data: Data(#"{"name":"develop"}"#.utf8), status: 200) }
+        if path.hasSuffix("/repository/branches/HEAD") { return CIHTTPResponse(data: Data(), status: 400) }
+        if path.hasSuffix("/repository/branches"), self.branchSearchStatus != 200 { return CIHTTPResponse(data: Data(), status: self.branchSearchStatus) }
         if path.hasSuffix("/repository/branches") { return CIHTTPResponse(data: Data(#"[{"name":"develop"},{"name":"feature/vmaslov/APP-00001-synthetic-navigation-and-interface-layout-fixturexxxxx"}]"#.utf8), status: 200) }
         if self.qualityDenied, path.contains("ios_launch_qualitygates") { return CIHTTPResponse(data: Data(), status: 403) }
         var definitions: [[String: Any]] = []
@@ -96,7 +102,10 @@ private actor CIAppClient: GitLabService {
             var value = value; value["status"] = "success"; return value
         }))
     }
-    func project(baseURL _: URL, path: String, token _: String) async throws -> CIProject { throw CIError.invalidResponse }
+    func project(baseURL _: URL, path: String, token _: String) async throws -> CIProject {
+        guard self.mode == "connection", path == "team/mobile" else { throw CIError.invalidResponse }
+        return try JSONDecoder().decode(CIProject.self, from: Data(#"{"id":272,"path_with_namespace":"team/mobile"}"#.utf8))
+    }
     func currentUser(connection _: GitLabConnection, token _: String) async throws -> CIUser { CIUser(id: 1, username: "vmaslov-extremely-long-colleague-username", name: "Василий Маслов") }
     func users(connection _: GitLabConnection, search _: String, token _: String) async throws -> [CIUser] { [] }
     func pipelines(connection _: GitLabConnection, branch _: String, token _: String) async throws -> [CIPipeline] { self.values }
@@ -110,6 +119,50 @@ private actor CIAppClient: GitLabService {
     private func wait(_ label: String = "fixture state", until condition: () -> Bool) async throws {
         for _ in 0 ..< 500 { if condition() { return }; try await Task.sleep(for: .milliseconds(5)) }
         try #require(condition(), "Timed out waiting for \(label)")
+    }
+
+    @Test(arguments: ["HEAD", ""])
+    func detachedCheckoutLoadsRemoteBranchesAndRecoversAfterSearchFailure(branch: String) async throws {
+        let suite = "CILaunchBranches-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = URL(fileURLWithPath: "/private/tmp/" + suite)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let connection = GitLabConnection(baseURL: URL(string: "https://gitlab.example.invalid")!, projectID: 272, projectPath: "team/mobile")
+        let store = DefaultsCIConfigurationStore(defaults: defaults)
+        var config = CIConfiguration(); config.connections = [connection]; config.checkouts["/fixture"] = connection.id; store.save(config)
+        let credentials = LaunchCredentials(); try credentials.save("fixture", for: connection.id)
+        let settings = CISettingsModel(credentials: credentials, store: store); settings.selectCheckout("/fixture")
+        let http = LaunchHTTP(), client = JenkinsClient(transport: http)
+        let jenkins = JenkinsSettings(defaults: defaults, credentials: credentials, client: client)
+        jenkins.address = "https://jenkins.example.invalid"; jenkins.username = "me"; jenkins.enteredToken = "fixture"; jenkins.check()
+        try await self.wait { !jenkins.checking }; try #require(jenkins.verified); jenkins.save()
+        let owner = ProfileRemoteCoordinator(directory: directory, jenkins: client, gitlab: GitLabClient(transport: http), jenkinsToken: { try jenkins.token(for: $0) }, gitlabToken: { try settings.token(for: $0) })
+        defer { owner.stop() }
+        let project = ProjectContext(path: "/fixture", branch: branch)
+        let launch = CILaunchModel(preferences: CILaunchPreferences(defaults: defaults), settings: jenkins, gitlabSettings: settings, coordinator: owner,
+            snapshot: { try? Profile11Fixture.snapshot(directory: directory, legacyCI: true) },
+            submitProfile: { _, _, _, _, _, _ in throw CIError.invalidConfiguration },
+            client: client, gitlab: GitLabClient(transport: http), project: { project }, validate: { _ in })
+        launch.setVisible(true); defer { launch.setVisible(false) }
+        try await self.wait { launch.checking.isEmpty }
+        try #require(launch.contracts[.uiTests] != nil)
+        launch.open(.uiTests)
+        try await self.wait("remote branches") { !launch.branches.isEmpty && !launch.searchingBranches }
+        #expect(launch.branch.isEmpty && !launch.canSubmit && launch.message == nil)
+        #expect(await http.paths.allSatisfy { !$0.hasSuffix("/repository/branches/HEAD") })
+
+        await http.setBranchSearchStatus(400)
+        launch.searchBranches("")
+        try await self.wait { !launch.searchingBranches }
+        #expect(launch.branchError == "ci.error.request" && launch.branches.isEmpty && !launch.canSubmit)
+        await http.setBranchSearchStatus(200)
+        launch.searchBranches("")
+        #expect(launch.branchError == nil)
+        try await self.wait { !launch.searchingBranches }
+        try #require(launch.branches.contains("develop"))
+        launch.chooseBranch("develop")
+        #expect(launch.branch == "develop" && launch.canSubmit && launch.message == nil)
+        #expect(await http.posts == 0)
+        #expect(owner.runs.isEmpty)
     }
 
     @Test func optionalCapabilitiesAndFormsDoNotFilterOrSubmitUntilExplicitAction() async throws {
@@ -167,7 +220,25 @@ private actor CIAppClient: GitLabService {
         #expect(owner.runs.first?.execution.binding?.role == .uiTests)
         #expect(owner.runs.first?.branch == "develop" && owner.runs.first?.status == "queued")
         #expect(await http.submittedBranches == ["origin/develop"])
-        launch.setVisible(false); #expect(owner.runs.count == 1)
+        await http.setSubmissionStatus(500)
+        launch.open(.uiTests); try await self.wait { launch.canSubmit }
+        launch.submit(); try await self.wait { !launch.submitting && owner.runs.count == 2 }
+        #expect(owner.runs.first?.status == "unknown")
+        #expect(launch.selected == .uiTests && launch.message == "ci.launch.submissionUnknown" && !launch.canSubmit)
+        launch.close(); launch.open(.uiTests); launch.submit()
+        #expect(launch.message == "ci.launch.submissionUnknown" && !launch.canSubmit)
+        launch.plan = .functional; #expect(launch.canSubmit)
+        launch.plan = .smoke; #expect(!launch.canSubmit)
+        #expect(await http.posts == 2)
+        let unresolved = try #require(owner.runs.first)
+        let restored = ProfileRemoteCoordinator(directory: directory, jenkins: client, gitlab: GitLabClient(transport: http),
+                                                jenkinsToken: { try jenkins.token(for: $0) }, gitlabToken: { try settings.token(for: $0) })
+        defer { restored.stop() }
+        let replay = try await restored.submit(id: UUID(), checkout: project, execution: unresolved.execution,
+                                               jenkins: unresolved.jenkins, gitlab: unresolved.gitlab, validate: {})
+        #expect(replay.id == unresolved.id && replay.status == "unknown")
+        #expect(await http.posts == 2)
+        launch.setVisible(false); #expect(owner.runs.count == 2)
     }
 
     @Test func nativeEdgeCardsAndCredentialBanners() async throws {
@@ -209,7 +280,7 @@ private actor CIAppClient: GitLabService {
         }
     }
 
-    @Test func nativeCardsFitLongDataInLightDarkAndContrast() async throws {
+    @Test func extendedLaunchAndQueueRenderInFourThemes() async throws {
         let suite = "CIRenderApp-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let connection = GitLabConnection(baseURL: URL(string: "https://gitlab.example.invalid")!, projectID: 272, projectPath: "team/mobile")
@@ -236,43 +307,129 @@ private actor CIAppClient: GitLabService {
         state.select(CIContext(project: ProjectContext(path: "/fixture", branch: "develop", commit: "other"), connection: connection))
         state.setFeedPresented(true); state.setVisible(true); defer { state.setVisible(false) }
         try await self.wait { state.metadataStates.count == 3 && state.metadataStates.values.allSatisfy { $0 == .loaded } && state.summaries.count == 2 }
-        let output = URL(fileURLWithPath: "/private/tmp/MimicCIRedesign-20261005")
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for width: CGFloat in [320, 408, 440] {
-            for dark in [false, true] {
-                for contrast in [false, true] {
-                    launch.setVisible(true); try await self.wait { launch.checking.isEmpty }
-                    state.setFeedPresented(true)
-                    let view = Surface { CISection(state: state, settings: settings, launch: launch, expanded: .constant(true)) }
-                        .environment(\.colorScheme, dark ? .dark : .light).environment(MimicAppearancePreview(increasedContrast: contrast)).frame(width: width)
-                    let host = NSHostingView(rootView: view), size = host.fittingSize
-                    #expect(abs(size.width - width) < 1 && size.height < 1100)
-                    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-                    window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                    window.contentView = host; host.frame = NSRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()
-                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
-                    try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("ci-\(Int(width))-\(dark ? "dark" : "light")-\(contrast ? "contrast" : "normal").png"))
-                    window.contentView = nil; window.close()
-                    try await Task.sleep(for: .milliseconds(25))
-                }
-            }
-        }
-        launch.setVisible(true); preferences.beta = true; preferences.qualityGates = true
+        let output = ProcessInfo.processInfo.environment["MIMIC_CI_EXTENDED_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("light", .tileGrid, .light), ("dark", .tileGrid, .dark),
+            ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        preferences.beta = true; preferences.qualityGates = true
         try await self.wait("all form capabilities") { launch.contracts.count == 3 && launch.checking.isEmpty }
-        for kind in RemoteCIKind.allCases {
-            launch.open(kind); try await self.wait("branch for " + kind.rawValue) { launch.branch == "develop" }
-            let view = Surface { CILaunchActions(launch: launch, preferences: preferences) }.frame(width: 320)
-            let host = NSHostingView(rootView: view), size = host.fittingSize
-            #expect(size.width == 320 && size.height < 800)
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.contentView = host; host.frame = NSRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()
-            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
-            try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("form-" + kind.rawValue + ".png"))
-            window.contentView = nil; window.close(); launch.close()
-            try await Task.sleep(for: .milliseconds(25))
-            launch.setVisible(true); try await self.wait { launch.checking.isEmpty }
+        for (name, appearance, scheme) in themes {
+            state.setFeedPresented(true); state.clearDetails()
+            let panel = Surface { CISection(state: state, settings: settings, launch: launch, presented: false, expanded: .constant(true)) }
+            try render(panel, width: 408, name: "native-" + name + "-history", output: output, appearance: appearance, scheme: scheme)
+            state.setFeedPresented(true); state.revealPipeline(5)
+            try await self.wait { state.checkStates[5] == .loaded && state.details?.jobs.isEmpty == false }
+            try render(panel, width: 320, name: "native-" + name + "-details", output: output, appearance: appearance, scheme: scheme)
+            for kind in RemoteCIKind.allCases {
+                launch.setVisible(true); try await self.wait { launch.checking.isEmpty }
+                launch.open(kind); try await self.wait("branch for " + kind.rawValue) { launch.branch == "develop" }
+                let form = Surface { CILaunchActions(launch: launch, preferences: preferences, presented: false) }
+                try render(form, width: 320, name: "native-" + name + "-" + kind.rawValue, output: output, appearance: appearance, scheme: scheme)
+                launch.close()
+            }
+            let queue = Surface { CIQueuedRun(branch: state.visibleEntries[0].branch, url: URL(string: "https://jenkins.example.invalid/queue/item/7/")) }
+            try render(queue, width: 320, name: "native-" + name + "-queue", output: output, appearance: appearance, scheme: scheme)
         }
         #expect(state.visibleEntries.count == 3 && state.canShowMore)
         #expect(ciElapsed(-10) == "0:00" && ciElapsed(.nan) == "—" && ciElapsed(3661) == "1:01:01")
+    }
+
+    @Test func connectionsAndRepairRenderInFourThemes() async throws {
+        let suite = "CIConnections-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let credentials = LaunchCredentials(), config = DefaultsCIConfigurationStore(defaults: defaults)
+        let client = try CIAppClient(mode: "connection"), http = LaunchHTTP()
+        let gitlab = CISettingsModel(credentials: credentials, store: config, client: client)
+        let jenkins = JenkinsSettings(defaults: defaults, credentials: credentials, client: JenkinsClient(transport: http))
+        let model = TaskCoordinator(directory: root, helperURL: URL(fileURLWithPath: "/missing"), defaults: defaults,
+                                    ciClient: client, ciSettings: gitlab, jenkinsSettings: jenkins)
+        defer { model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+
+        let project = ProjectContext(path: root.path)
+        model.projects = [project]
+        model.selectedProjectPath = project.path
+        let source = GitLabConnection(baseURL: URL(string: "https://gitlab.example.invalid")!, projectID: 272, projectPath: "team/mobile")
+        let pipelines = client.values
+        let extra = try JSONDecoder().decode(CIJob.self, from: Data(#"{"id":82,"name":"Проверка навигации на iPad после обновления приложения","status":"failed","stage":"test","web_url":"https://gitlab.example.invalid/jobs/82","allow_failure":false}"#.utf8))
+        let failedJobs = client.failedJobs + [extra]
+        let summary = CICompactSummary(entry: CIFeedEntry(pipeline: pipelines[3]),
+                                       context: CIContext(project: project, connection: source), accountID: 1,
+                                       checks: .init(jobs: failedJobs), updatedAt: nil, stale: false)
+        let other = CICompactSummary(entry: CIFeedEntry(pipeline: pipelines[4]),
+                                     context: CIContext(project: project, connection: source), accountID: 1,
+                                     checks: .init(jobs: failedJobs), updatedAt: nil, stale: false)
+        let jobs = try #require(summary.failedChecks)
+        let snapshot = CIAnalysisSnapshot(summary: summary, mode: .repairAndPush)
+        var session = CIRepairSession(snapshot: snapshot, mode: .repairAndPush, jobs: jobs, profileRevision: nil, owner: "fixture")
+        gitlab.selectCheckout(project.path)
+
+        let output = ProcessInfo.processInfo.environment["MIMIC_CI_REPAIR_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("light", .tileGrid, .light), ("dark", .tileGrid, .dark), ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        let form = Surface { CIConnectionSettings(gitlab: gitlab, jenkins: jenkins, hasCheckout: true) }
+        for (name, appearance, scheme) in themes {
+            try render(form, width: 408, name: "native-" + name + "-configure", output: output, appearance: appearance, scheme: scheme)
+        }
+        gitlab.address = source.baseURL.absoluteString; gitlab.projectPath = source.projectPath; gitlab.enteredToken = "fixture"
+        jenkins.address = "https://jenkins.example.invalid"; jenkins.username = "ci"; jenkins.enteredToken = "fixture"
+        gitlab.check(); jenkins.check()
+        try await wait("both service checks") { gitlab.verified && jenkins.verified }
+        #expect(gitlab.connection == nil && jenkins.connection == nil)
+        for (name, appearance, scheme) in themes {
+            try render(form, width: 408, name: "native-" + name + "-verified", output: output, appearance: appearance, scheme: scheme)
+        }
+        gitlab.save(); jenkins.save()
+        let savedGitLab = try #require(gitlab.connection), savedJenkins = try #require(jenkins.connection)
+        gitlab.credentialSession.forget(savedGitLab.id)
+        jenkins.credentialSession.forget(savedJenkins.id)
+        credentials.denied = true
+        _ = try? gitlab.token(for: savedGitLab)
+        _ = try? jenkins.credentialSession.token(for: savedJenkins.id)
+        #expect(gitlab.credentialSession.failures[savedGitLab.id] == .accessRequired)
+        #expect(jenkins.credentialSession.failures[savedJenkins.id] == .accessRequired)
+        for (name, appearance, scheme) in themes {
+            try render(form, width: 408, name: "native-" + name + "-credential-error", output: output, appearance: appearance, scheme: scheme)
+            let options = Surface { CIRepairOptions(model: model, coordinator: model.ciRepair, summary: other) }
+            try render(options, width: 320, name: "native-" + name + "-selection", output: output, appearance: appearance, scheme: scheme)
+            for scene in ["sending", "delivery-error", "verification", "blocked", "pushed"] {
+                session.delivery = scene == "sending" ? "sending" : "sent"
+                session.stage = scene == "sending" ? "created" : scene == "delivery-error" ? "interrupted" : scene
+                session.blockerCode = scene == "delivery-error" ? "delivery" : nil
+                session.error = scene == "blocked" ? "Исходная ветка изменилась. Прогресс сохранён." : nil
+                session.commitSHA = scene == "pushed" ? "34ab56cd" : nil
+                session.verifications = ["verification", "blocked", "pushed"].contains(scene)
+                    ? [.init(jobID: jobs[0].id, activityIDs: [], fingerprint: "fixture", developer: "/Xcode", destinationID: "fixture", passed: 24)] : []
+                try model.ciRepair.save(session)
+                let progress = Surface { CIRepairOptions(model: model, coordinator: model.ciRepair, summary: summary) }
+                try render(progress, width: 320, name: "native-" + name + "-" + scene, output: output, appearance: appearance, scheme: scheme)
+                #expect(model.ciRepair.latest(for: other) == nil)
+                var otherCheckout = summary; otherCheckout.checkout += "-other"
+                #expect(model.ciRepair.latest(for: otherCheckout) == nil)
+            }
+        }
+        #expect(model.builds.records.isEmpty)
+        #expect(await http.posts == 0)
+    }
+
+    private func render<V: View>(_ view: V, width: CGFloat, name: String, output: URL?, appearance: PanelAppearance, scheme: ColorScheme) throws {
+        let host = NSHostingView(rootView: view.frame(width: width)
+            .foregroundStyle(Color(nsColor: MimicTheme.resolved(.ink, appearance: appearance, dark: scheme == .dark)))
+            .background(Color(nsColor: MimicTheme.resolved(.surface, appearance: appearance, dark: scheme == .dark)))
+            .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, 1)
+            .environment(\.colorScheme, scheme))
+        let size = host.fittingSize
+        #expect(abs(size.width - width) < 1 && size.height < 1100)
+        let window = NSWindow(contentRect: NSRect(origin: .init(x: -10000, y: -10000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.contentView = host; host.frame = NSRect(origin: .zero, size: size); host.layoutSubtreeIfNeeded()
+        defer { window.contentView = nil; window.close() }
+        if let output {
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent(name + ".png"))
+        }
     }
 }

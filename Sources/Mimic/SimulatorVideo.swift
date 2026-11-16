@@ -11,7 +11,11 @@ import MimicCore
     private static var stopping: [ObjectIdentifier: Process] = [:]
     static var canExit: Bool { stopping.values.allSatisfy { !$0.isRunning } }
     var onExit: @MainActor @Sendable () -> Void = {}
-    var recording: SimulatorRecording?
+    var recording: SimulatorRecording? {
+        didSet {
+            if (oldValue == nil) != (recording == nil) { send(["recording": recording != nil]) }
+        }
+    }
     private var process: Process?
     private var input: FileHandle?
     private var output: FileHandle?

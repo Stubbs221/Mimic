@@ -52,7 +52,7 @@ struct MimicSystemOptionsView: View {
             SettingsSwitch(title: text("setup.notify"), detail: text(options.notifications),
                            isOn: Binding(get: { options.notifications == "setup.enabled" }, set: { enabled in Task { await options.setNotifications(enabled) } }),
                            identifier: "settings.notifications")
-            if let error = options.error { Text(text(error)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let error = options.error { Text(text(error)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true) }
             if options.login == "setup.approval" || options.notifications == "setup.denied" {
                 Button(text("setup.systemSettings")) {
                     if options.login == "setup.approval" { SMAppService.openSystemSettingsLoginItems() }

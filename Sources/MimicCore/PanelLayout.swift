@@ -6,7 +6,17 @@
 import Foundation
 
 /// Surface-specific layouts share placement rules, but never copy unavailable blocks between surfaces.
-public enum PanelSurface: String, Codable, Sendable { case desktop, codex }
+public enum PanelSurface: String, Codable, Sendable { case desktop, codex, openCode }
+
+/// Saved OpenCode chats share native task ownership with other clients but use their own workspace keys.
+public enum OpenCodeMimic {
+    public static let threadPrefix = "opencode:"
+    public static let clientName = "OpenCode"
+
+    public static func panelSurface(threadID: String?) -> PanelSurface {
+        threadID?.hasPrefix(self.threadPrefix) == true ? .openCode : .codex
+    }
+}
 
 /// Stable presentation identities; profile action identifiers remain independent of the layout.
 public struct PanelBlockKind: RawRepresentable, Codable, CaseIterable, Hashable, Sendable {
@@ -36,13 +46,15 @@ public struct PanelBlockKind: RawRepresentable, Codable, CaseIterable, Hashable,
     public static let uiTests = Self("uiTests")
     public static let qualityGates = Self("qualityGates")
     public static let beta = Self("beta")
-    private static let builtinNames = ["bootstrap", "utils", "builds", "ci", "simulators", "ai", "workItem", "generateUI", "generateModule", "generateFeature", "localization", "protocols", "format", "cleanup", "uiTests", "qualityGates", "beta"]
+    public static let macros = Self("macros")
+    private static let builtinNames = ["bootstrap", "utils", "builds", "ci", "simulators", "ai", "workItem", "generateUI", "generateModule", "generateFeature", "localization", "protocols", "format", "cleanup", "uiTests", "qualityGates", "beta", "macros"]
     private static let legacyCleanupNames: Set<String> = ["fullCleanup", "derivedDataCleanup"]
     public static let allCases = builtinNames.map(Self.init)
     public var isCustom: Bool { rawValue.hasPrefix("profile:") }
     var isLegacyCleanup: Bool { Self.legacyCleanupNames.contains(rawValue) }
     /// The cleanup tile remains a single mini slot through editing and presentation.
     public var isMiniOnly: Bool { self == .cleanup }
+    public var supportsExpansion: Bool { !isMiniOnly && self != .macros }
     public var titleKey: String { "panel.block." + rawValue }
     public var role: ProfileToolRole? { ProfileToolRole(rawValue: rawValue) }
     public init(from decoder: any Decoder) throws {
@@ -67,10 +79,13 @@ public struct PanelBlockKind: RawRepresentable, Codable, CaseIterable, Hashable,
         case .protocols: "arrow.triangle.branch"
         case .format: "text.alignleft"
         case .cleanup: "trash"
+        case .macros: "bolt.square"
         default: "slider.horizontal.3"
         }
     }
-    public static func catalog(for surface: PanelSurface) -> [Self] { allCases.filter { surface == .desktop || $0 != .ai } }
+    public static func catalog(for surface: PanelSurface) -> [Self] {
+        allCases.filter { (surface == .desktop || $0 != .ai) && (surface != .openCode || $0 != .macros) }
+    }
 }
 
 public enum PanelBlockSize: String, Codable, Sendable { case full, mini }

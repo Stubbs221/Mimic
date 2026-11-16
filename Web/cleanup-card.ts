@@ -1,10 +1,5 @@
 // Created by Василий Маслов on 15.11.2026.
-function node<K extends keyof HTMLElementTagNameMap>(tag:K,className:string,text=''):HTMLElementTagNameMap[K] {
- const element=document.createElement(tag);
- element.className=className;
- element.textContent=text;
- return element;
-}
+import {classifiedElement as node,setTooltip} from './ui-kit';
 
 export type CleanupTool = 'derivedDataCleanup' | 'fullCleanup';
 type Measurement = {unit:'entries'|'caches'|'steps';completed:number;total:number};
@@ -87,7 +82,7 @@ export class CleanupCard {
   this.lastResultID=result?.id;
   for(const [id,button]of this.launchers){
    button.disabled=unavailable||!launches[id].available;
-   button.title=launches[id].help;button.setAttribute('aria-description',launches[id].help);
+   setTooltip(button, launches[id].help);button.setAttribute('aria-description',launches[id].help);
   }
   if(this.activity)this.renderActivity(this.activity,unavailable);
   if(this.shownResult){

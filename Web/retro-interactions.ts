@@ -1,14 +1,14 @@
-import tokens from './themes/tokens.json';
+import designTokens from '../Sources/MimicCore/Resources/panel-design-tokens.json';
+const tokens=designTokens.retroMotion;
 // Created by Василий Маслов on 12.10.2026.
+import {panelIsHidden} from './panel-visibility';
 /** R1 timings are Mimic parameters, not measurements of an original Windows installation. */
 const enabled=()=>document.documentElement.dataset.retro==='true';
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 let keyboard=false;
 let press:{button:HTMLButtonElement;pointer:number|null;armed:boolean}|null=null;
 let suppressClick=false;
-let tooltipTimer:ReturnType<typeof setTimeout>|undefined;
-let tooltip:HTMLElement|null=null;
-let tooltipTarget:HTMLElement|null=null;
+let activatingPointer=false;
 const cancellers=new Set<()=>void>();
 
 /** State feedback never delays activation; incomplete fades are disposable decoration. */
@@ -17,39 +17,53 @@ export function fadePopup(host:HTMLElement){
  if(document.documentElement.dataset.appearance==='windowsXP'&&!keyboard&&!reduced())host.animate([{opacity:0},{opacity:1}],{duration:tokens.windowsXP.menuEnterMs,easing:'linear'});
 }
 
-function hideTooltip(){clearTimeout(tooltipTimer);tooltipTimer=undefined;tooltip?.getAnimations().forEach(a=>a.cancel());if(tooltip)tooltip.hidden=true;tooltipTarget=null;}
+/** An HTML popover opens after the browser completes pointer-up light dismissal. */
+export function afterRetroPointerRelease(present:()=>void){
+ if(activatingPointer)window.setTimeout(present,0);
+ else present();
+}
+
 function releasePress(){
  const old=press;press=null;if(!old)return;
  old.button.removeAttribute('data-pressed');
  if(old.pointer!==null&&old.button.hasPointerCapture(old.pointer))old.button.releasePointerCapture(old.pointer);
 }
-export function cancelRetroInteractions(){suppressClick=!!press||suppressClick;releasePress();hideTooltip();for(const cancel of cancellers)cancel();document.querySelectorAll('.chrome-popover,.retro-select-popup').forEach(n=>n.getAnimations().forEach(a=>a.cancel()));}
+export function cancelRetroInteractions(){suppressClick=!!press||suppressClick;releasePress();for(const cancel of cancellers)cancel();document.querySelectorAll('.chrome-popover,.retro-select-popup').forEach(n=>n.getAnimations().forEach(a=>a.cancel()));}
 
 export function installRetroInteractions(){
  document.addEventListener('pointerdown',event=>{
-  keyboard=false;suppressClick=false;hideTooltip();if(!enabled()||event.button!==0)return;
+  keyboard=false;suppressClick=false;if(!enabled()||event.button!==0)return;
   const button=(event.target as HTMLElement).closest<HTMLButtonElement>('button');
   if(!button||button.disabled||button.closest('.xterm')||button.classList.contains('block-title')||button.classList.contains('drag-handle'))return;
   button.focus({preventScroll:true});press={button,pointer:event.pointerId,armed:true};button.dataset.pressed='true';
   try{button.setPointerCapture(event.pointerId);}catch{releasePress();}
  },true);
  document.addEventListener('pointermove',event=>{if(!press||press.pointer!==event.pointerId)return;const rect=press.button.getBoundingClientRect();press.armed=event.clientX>=rect.left&&event.clientX<rect.right&&event.clientY>=rect.top&&event.clientY<rect.bottom&&!press.button.disabled;press.button.toggleAttribute('data-pressed',press.armed);},true);
- document.addEventListener('pointerup',event=>{if(!press||press.pointer!==event.pointerId)return;const {button,armed}=press;const rect=button.getBoundingClientRect();const activate=armed&&!button.disabled&&event.clientX>=rect.left&&event.clientX<rect.right&&event.clientY>=rect.top&&event.clientY<rect.bottom;releasePress();suppressClick=true;event.preventDefault();if(activate)button.click();},true);
+ document.addEventListener('pointerup',event=>{
+  if(!press||press.pointer!==event.pointerId)return;
+  const {button,armed}=press,rect=button.getBoundingClientRect();
+  const activate=armed&&!button.disabled&&event.clientX>=rect.left&&event.clientX<rect.right&&event.clientY>=rect.top&&event.clientY<rect.bottom;
+  releasePress();suppressClick=true;event.preventDefault();
+  if(activate){
+   activatingPointer=true;
+   try{button.click();}finally{activatingPointer=false;}
+  }
+ },true);
  document.addEventListener('click',event=>{if(suppressClick&&event.detail!==0){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();}},true);
  document.addEventListener('keydown',event=>{
   keyboard=true;if(event.key==='Escape'){cancelRetroInteractions();return;}if(!enabled())return;
   const button=event.target instanceof HTMLButtonElement?event.target:null;
-  if(event.key===' '&&button&&!button.disabled){event.preventDefault();if(!event.repeat&&!press){hideTooltip();press={button,pointer:null,armed:true};button.dataset.pressed='true';}}
-  if(event.key==='Enter'&&button&&!button.disabled){event.preventDefault();hideTooltip();button.click();}
+  if(event.key===' '&&button&&!button.disabled){event.preventDefault();if(!event.repeat&&!press){press={button,pointer:null,armed:true};button.dataset.pressed='true';}}
+  if(event.key==='Enter'&&button&&!button.disabled){event.preventDefault();button.click();}
   const tab=(event.target as HTMLElement).closest<HTMLElement>('[role=tab]');
   if(tab&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){const tabs=Array.from(tab.parentElement!.querySelectorAll<HTMLButtonElement>('[role=tab]:not(:disabled)')),index=tabs.indexOf(tab as HTMLButtonElement);if(index>=0){event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length;tabs.forEach((n,i)=>n.tabIndex=i===next?0:-1);tabs[next].focus();tabs[next].click();}}
  },true);
  document.addEventListener('keyup',event=>{if(event.key!==' '||press?.pointer!==null)return;event.preventDefault();const {button}=press,activate=document.activeElement===button&&!button.disabled;releasePress();if(activate)button.click();},true);
- document.addEventListener('focusout',()=>{if(press?.pointer===null)releasePress();hideTooltip();},true);
+ document.addEventListener('focusout',()=>{if(press?.pointer===null)releasePress();},true);
  document.addEventListener('pointercancel',cancelRetroInteractions,true);
  document.addEventListener('lostpointercapture',event=>{if(press?.pointer===event.pointerId)cancelRetroInteractions();},true);
  window.addEventListener('blur',cancelRetroInteractions);window.addEventListener('pagehide',cancelRetroInteractions);
- document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelRetroInteractions();});
+ document.addEventListener('visibilitychange',()=>{if(panelIsHidden())cancelRetroInteractions();});
  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',cancelRetroInteractions);
  const rails=new Map<HTMLElement,RetroScrollbar>();
  const discover=()=>{
@@ -65,18 +79,7 @@ export function installRetroInteractions(){
  new MutationObserver(discover).observe(document.documentElement,{attributes:true,attributeFilter:['data-appearance']});
  installRetroSelects();
 
- // Keep DOM controls and native editing, replacing only browser tooltip presentation in retro themes.
- const titles=new WeakMap<HTMLElement,string>();
- const remember=(node:HTMLElement)=>{if(node.title){titles.set(node,node.title);node.dataset.retroTooltip=node.title;if(enabled())node.removeAttribute('title');}};
- const schedule=(node:HTMLElement)=>{
-  if(!enabled()||node.closest('.xterm')||('disabled'in node&&node.disabled))return;
-  remember(node);const text=node.dataset.retroTooltip??titles.get(node);if(!text)return;hideTooltip();tooltipTarget=node;
-  tooltipTimer=setTimeout(()=>{if(tooltipTarget!==node||!node.isConnected||document.hidden||!enabled())return;if(!tooltip){tooltip=document.createElement('div');tooltip.className='retro-tooltip';tooltip.setAttribute('role','tooltip');tooltip.id='mimic-retro-tooltip';document.body.append(tooltip);}tooltip.textContent=text;tooltip.hidden=false;const rect=node.getBoundingClientRect();tooltip.style.left=Math.max(4,Math.min(innerWidth-tooltip.offsetWidth-4,rect.left))+'px';tooltip.style.top=Math.min(innerHeight-tooltip.offsetHeight-4,rect.bottom+4)+'px';fadePopup(tooltip);},tokens.windows95.tooltipDelayMs);
- };
- document.addEventListener('pointerover',event=>{const node=(event.target as HTMLElement).closest<HTMLElement>('[title],[data-retro-tooltip]');if(node&&!node.contains(event.relatedTarget as Node))schedule(node);});
- document.addEventListener('pointerout',event=>{if(tooltipTarget&&!tooltipTarget.contains(event.relatedTarget as Node))hideTooltip();});
- document.addEventListener('focusin',event=>{if(event.target instanceof HTMLElement)schedule(event.target);});
- new MutationObserver(records=>{for(const record of records){if(record.type==='attributes'&&record.target instanceof HTMLElement)remember(record.target);else for(const node of Array.from(record.addedNodes))if(node instanceof HTMLElement){remember(node);node.querySelectorAll<HTMLElement>('[title]').forEach(remember);}}}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['title']});
+
 }
 
 /** A native overflow container owns scrolling; the rail observes its real metrics and never handles wheel. */

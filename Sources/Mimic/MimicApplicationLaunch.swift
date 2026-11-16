@@ -8,7 +8,7 @@ import MimicCore
 
 /// Repeated launches request navigation from the owner without constructing a second task queue.
 enum MimicApplicationLaunch: String {
-    case panel, tasks, setup, uninstall, background
+    case panel, tasks, setup, uninstall, background, macroPreview
 
     static let notification = Notification.Name("local.vmaslov.Mimic.launch")
 
@@ -16,6 +16,7 @@ enum MimicApplicationLaunch: String {
         if arguments.contains("--uninstall-integration") { self = .uninstall }
         else if arguments.contains("--setup") { self = .setup }
         else if arguments.contains("--show-tasks") { self = .tasks }
+        else if arguments.contains("--macro-preview") { self = .macroPreview }
         else if arguments.contains("--mcp-background") { self = .background }
         else { self = .panel }
     }

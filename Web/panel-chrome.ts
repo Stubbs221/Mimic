@@ -1,15 +1,15 @@
-import {setTooltip} from './tooltip';
-import {fadePopup} from './retro-interactions';
+import {classifiedElement as node,setTooltip} from './ui-kit';
+import {fadePopup,RetroScrollbar} from './retro-interactions';
 import {MimicAbout,type MimicDelivery} from './about';
+import type {BranchOperation} from './branch-switch';
 // Created by Василий Маслов on 08.10.2026.
 type Context={checkoutId:string;branch:string;sha:string;xcode:string;profileID:string|null;profileRevision:string|null};
 type Activity={type:'task'|'build'|'run';id:string;title:string;status:string;needsInput?:boolean};
-type Presentation={tiled:boolean;retro?:boolean;delivery?:MimicDelivery;context:Context|null;busy:boolean;locked:boolean;stale:boolean;editing:boolean;rebase:boolean;catalogOpen:boolean;historyOpen:boolean;activity:Activity|null;progress?:string;needsBinding?:boolean};
-type Dependencies={t:(key:string)=>string;preference:HTMLElement;branches:()=>void;switchBranch:(branch:string)=>void;refresh:()=>void;newAction:()=>void;history:()=>void;edit:()=>void;setup:(operation:string)=>void;bind:()=>void;select:(activity:Activity)=>void};
+type Presentation={retro?:boolean;delivery?:MimicDelivery;context:Context|null;busy:boolean;locked:boolean;stale:boolean;editing:boolean;rebase:boolean;branchOperation?:BranchOperation|null;catalogOpen:boolean;historyOpen:boolean;activity:Activity|null;progress?:string;needsBinding?:boolean};
+type Dependencies={t:(key:string)=>string;preference:HTMLElement;branches:()=>void;retryBranches:()=>void;switchBranch:(branch:string)=>void;cancelBranch:()=>void;refresh:()=>void;newAction:()=>void;history:()=>void;edit:()=>void;setup:(operation:string)=>void;bind:()=>void;select:(activity:Activity)=>void};
 export type BranchChoice={id:string;name:string;isRemote:boolean};
 type Popup='branches'|'context'|'settings'|'menu'|'appearance';
 
-function node<K extends keyof HTMLElementTagNameMap>(tag:K,className='',text=''){const n=document.createElement(tag);n.className=className;n.textContent=text;return n;}
 function icon(name:string){const n=node('span','chrome-icon chrome-icon-'+name);n.setAttribute('aria-hidden','true');return n;}
 
 /** C1 owns presentation only. Existing panel handlers retain task, checkout and request identities. */
@@ -34,8 +34,16 @@ export class PanelChrome {
  private readonly search=node('input','chrome-branch-search');
  private readonly select=node('select');
  private readonly branchOptions=node('div','chrome-branch-options');
+ private readonly currentBranch=node('p','chrome-current-branch');
+ private readonly branchMessage=node('p','chrome-branch-message');
+ private readonly branchRetry:HTMLButtonElement;
+ private readonly branchCancel:HTMLButtonElement;
+ private readonly rebaseHelp=node('p','chrome-branch-rebase-help');
  private readonly switchButton:HTMLButtonElement;
  private readonly branchBody=node('div','chrome-branch-picker');
+ private readonly branchViewport=node('div','chrome-branch-viewport retro-native-scroll');
+ private readonly branchFrame=node('div','chrome-branch-frame retro-scroll-container');
+ private readonly branchRail=new RetroScrollbar(this.branchViewport);
  private readonly actionButton:HTMLButtonElement;
  private readonly historyButton:HTMLButtonElement;
  private readonly settingsButton:HTMLButtonElement;
@@ -44,8 +52,12 @@ export class PanelChrome {
  private state:Presentation|null=null;
  private opened:Popup|null=null;
  private trigger:HTMLButtonElement|null=null;
- private branchList:string[]=[];
  private branchChoices:BranchChoice[]=[];
+ private branchRevision=0;
+ private branchLoading=false;
+ private originLoading=false;
+ private branchError='';
+ private branchRequestError='';
  private contextSignature='';
  private branchContext='';
 
@@ -75,26 +87,36 @@ export class PanelChrome {
   close.classList.add('chrome-close','retro-close-control');close.dataset.caption='close';close.textContent='×';close.setAttribute('aria-label',t('chrome.close'));
   popupHeader.append(this.popupTitle,close);this.popup.append(popupHeader,this.popupBody);
   for(const button of [this.identity,this.branch,this.settingsButton,this.menuButton]){button.setAttribute('aria-controls',this.popup.id);button.setAttribute('aria-expanded','false');}
-  this.popup.addEventListener('keydown',event=>{if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key)||this.opened==='appearance'||!(event.target instanceof HTMLButtonElement))return;const options=Array.from(this.popupBody.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),index=options.indexOf(event.target);if(index<0)return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?options.length-1:(index+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options[next]?.focus();});
+  this.popup.addEventListener('keydown',event=>{if(event.isComposing||!['ArrowDown','ArrowUp','Home','End'].includes(event.key)||this.opened==='appearance'||!(event.target instanceof HTMLButtonElement))return;const container=this.opened==='branches'?this.branchOptions:this.popupBody;const options=Array.from(container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')),index=options.indexOf(event.target);if(index<0)return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?options.length-1:(index+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;options[next]?.focus();});
   this.host.append(row,this.projectRow,live,this.popup);this.host.hidden=true;
-  this.search.type='search';this.search.placeholder=t('search');this.search.setAttribute('aria-label',t('branch.search'));
+  this.search.type='search';this.search.placeholder=t('branch.picker.search');this.search.setAttribute('aria-label',t('branch.picker.search'));
   this.search.oninput=()=>this.renderBranches();this.select.setAttribute('aria-label',t('branch.local'));
   this.select.onchange=()=>this.updateSwitch();
   this.switchButton=this.textButton(t('branch.switch'),()=>dependencies.switchBranch(this.select.value));
   this.switchButton.className='primary';this.switchButton.dataset.action='branch-switch';
+  this.branchRetry=this.textButton(t('branch.picker.retry'),dependencies.retryBranches);this.branchRetry.hidden=true;
+  this.branchCancel=this.textButton(t('branch.picker.cancel'),dependencies.cancelBranch);this.branchCancel.hidden=true;
+  this.branchMessage.setAttribute('role','status');
+  this.rebaseHelp.textContent=t('branch.rebase.help');this.rebaseHelp.id='mimic-branch-rebase-help';
   this.select.hidden=true;this.branchOptions.setAttribute('role','listbox');this.branchOptions.setAttribute('aria-label',t('branch.choose'));
-  this.branchBody.append(this.search,this.select,this.branchOptions,dependencies.preference,this.switchButton);
+  this.branchBody.append(this.search,this.currentBranch,this.select,this.branchOptions,this.branchMessage,this.branchRetry,this.branchCancel,this.rebaseHelp,this.switchButton);
+  this.branchViewport.append(this.branchBody);
+  this.branchFrame.append(this.branchViewport,this.branchRail.rail);
+  this.search.addEventListener('keydown',event=>{if(event.key==='ArrowDown'&&!event.isComposing){const option=this.branchOptions.querySelector<HTMLButtonElement>('button:not(:disabled)');if(option){event.preventDefault();option.focus();}}});
+  window.addEventListener('resize',()=>this.fitBranchPopup(),{passive:true});
+  window.addEventListener('scroll',()=>this.fitBranchPopup(),{passive:true});
+  new ResizeObserver(()=>this.fitBranchPopup()).observe(this.row);
   // Capture Escape before the grid's window handler, preserving an active layout draft.
-  window.addEventListener('keydown',event=>{if(event.key==='Escape'&&this.opened){event.preventDefault();event.stopImmediatePropagation();this.close();}},true);
+  window.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&this.opened){event.preventDefault();event.stopImmediatePropagation();this.close();}},true);
   document.addEventListener('pointerdown',event=>{if(this.opened&&event.target instanceof Node&&!this.host.contains(event.target))this.close(false);});
  }
 
  update(state:Presentation){
-  const previous=this.state;this.state=state;this.host.hidden=!state.tiled&&!this.opened;
+  const previous=this.state;this.state=state;this.host.hidden=false;
   this.about.update(state.delivery);
   if(!!previous?.retro!==!!state.retro){
    const focused=document.activeElement as HTMLElement;
-   if(state.retro){this.projectRow.append(this.branch,this.rebaseControl,this.settingsButton);this.rebaseControl.append(this.dependencies.preference,this.rebaseButton);this.actions.replaceChildren(this.actionButton,this.historyButton,this.layoutButton,this.menuButton);}
+   if(state.retro){this.projectRow.append(this.branch,this.rebaseControl,this.settingsButton);if(this.opened!=='branches')this.rebaseControl.append(this.dependencies.preference);this.rebaseControl.append(this.rebaseButton);this.actions.replaceChildren(this.actionButton,this.historyButton,this.layoutButton,this.menuButton);}
    else{this.row.insertBefore(this.branch,this.actions);this.actions.replaceChildren(this.actionButton,this.historyButton,this.settingsButton,this.menuButton);}
    if(focused?.isConnected)focused.focus({preventScroll:true});
   }
@@ -104,14 +126,17 @@ export class PanelChrome {
   this.layoutButton.textContent=state.retro?this.dependencies.t('appearance.grid'):this.dependencies.t('layout.edit');
   this.actionButton.setAttribute('data-label',this.dependencies.t('appearance.newAction'));this.historyButton.setAttribute('data-label',this.dependencies.t('history'));
   this.layoutButton.disabled=state.editing;
-  this.host.classList.toggle('appearance-only',!state.tiled&&!!this.opened);this.host.hidden=!state.tiled&&!this.opened;
-  if(!state.tiled&&!this.opened){this.close(false);return;}
-  const branchContext=JSON.stringify([state.context?.checkoutId,state.context?.branch]);
+  this.host.hidden=false;
+  const branchContext=JSON.stringify([state.context?.checkoutId,state.context?.branch,state.context?.sha]);
   if(previous&&branchContext!==this.branchContext){
-   this.close(false);this.branchList=[];this.branchChoices=[];this.search.value='';this.select.value='';
+   const hadBranchPicker=this.opened==='branches';
+   this.close(false);this.branchChoices=[];this.search.value='';this.select.value='';
+   if(hadBranchPicker&&!state.locked)requestAnimationFrame(()=>{if(!this.opened&&!this.branch.disabled)this.branch.focus({preventScroll:true});});
   }
   this.branchContext=branchContext;
   if(state.editing&&!previous?.editing)this.close(false);
+  if(this.opened==='branches'&&state.branchOperation?.phase==='awaitingWorktreeRelease'&&
+     (previous?.branchOperation?.id!==state.branchOperation.id||previous?.branchOperation?.phase!==state.branchOperation.phase))this.close(false);
   const project=state.context?.checkoutId.split('/').filter(Boolean).at(-1)??this.dependencies.t('noCheckout');
   this.project.textContent='· '+project;setTooltip(this.project, state.context?.checkoutId);
   this.branchName.textContent=state.context?.branch??this.dependencies.t('branch.local');
@@ -127,6 +152,7 @@ export class PanelChrome {
   this.status.textContent=state.editing?this.dependencies.t('chrome.editing'):state.locked?this.dependencies.t('chrome.locked'):activity?activity.title+' · '+this.dependencies.t(activity.needsInput?'notification.input':activity.status):state.context?state.progress??this.dependencies.t('ready'):this.dependencies.t('chrome.noProject');
   setTooltip(this.status, this.status.textContent, this.status);
   this.updateSwitch();
+  if(this.opened==='branches')this.fitBranchPopup();
   if(this.opened==='context')this.renderContext();
   if(this.opened==='settings')for(const b of Array.from(this.popupBody.querySelectorAll<HTMLButtonElement>('[data-setup]')))b.disabled=b.dataset.setup==='appearance'?false:state.busy||!['profile','notifications'].includes(b.dataset.setup!)&&!state.context;
  }
@@ -134,21 +160,48 @@ export class PanelChrome {
  /** Moving the existing preference keeps its pending save and shared checkout setting intact. */
  toggleBranches(){
   const opened=this.toggle('branches',this.branch);
-  if(opened){if(!this.state?.retro)this.branchBody.insertBefore(this.dependencies.preference,this.switchButton);this.renderBranches();}
+  if(opened){
+   this.rebaseControl.hidden=true;
+   this.branchBody.insertBefore(this.dependencies.preference,this.rebaseHelp);
+   this.dependencies.preference.querySelector('input')?.setAttribute('aria-describedby',this.rebaseHelp.id);
+   this.branchViewport.scrollTop=0;this.renderBranches();this.fitBranchPopup();
+  }
   return opened;
  }
- setBranches(branches:string[],choices?:BranchChoice[]){
-  this.branchList=branches;this.branchChoices=choices??branches.map(id=>({id,name:id.replace(/^refs\/remotes\/origin\//,''),isRemote:id.startsWith('refs/remotes/origin/')}));
-  this.renderBranches();
+
+ /** A closed or reopened chooser does not receive an earlier list response. */
+ beginBranchLoad(){
+  this.branchLoading=true;this.originLoading=false;this.branchError='';this.branchRequestError='';this.updateSwitch();
+  return ++this.branchRevision;
  }
+ setBranches(revision:number,choices:BranchChoice[],error='',originLoading=false){
+  if(this.opened!=='branches'||revision!==this.branchRevision)return false;
+  const wasRetry=document.activeElement===this.branchRetry;
+  this.branchLoading=false;this.originLoading=originLoading;this.branchError=error;
+  this.branchChoices=choices;
+  this.renderBranches();
+  if(wasRetry)this.search.focus({preventScroll:true});
+  return true;
+ }
+ showBranchError(message:string){
+  if(this.opened!=='branches')return false;
+  this.branchRequestError=message;this.updateSwitch();return true;
+ }
+ closeBranches(){if(this.opened==='branches')this.close();}
  close(restoreFocus=true){
   if(!this.opened)return;
-  const trigger=this.trigger;this.opened=null;this.popup.getAnimations().forEach(a=>a.cancel());this.popup.hidden=true;this.host.classList.remove('appearance-only');this.host.hidden=!this.state?.tiled;trigger?.setAttribute('aria-expanded','false');
-  if(restoreFocus&&trigger&&!trigger.disabled)trigger.focus();
+  if(this.opened==='branches'){
+   this.branchRevision++;this.branchLoading=false;this.originLoading=false;this.branchError='';this.branchRequestError='';
+   this.rebaseControl.hidden=false;
+   this.dependencies.preference.querySelector('input')?.removeAttribute('aria-describedby');
+   if(this.state?.retro)this.rebaseControl.prepend(this.dependencies.preference);
+  }
+  const trigger=this.trigger;this.opened=null;this.popup.getAnimations().forEach(a=>a.cancel());this.popup.hidden=true;this.host.classList.remove('appearance-only');this.host.hidden=false;trigger?.setAttribute('aria-expanded','false');
+  if(restoreFocus&&trigger&&!trigger.disabled)trigger.focus({preventScroll:true});
  }
 
  showAppearance(host:HTMLElement){
-  this.opened='appearance';this.trigger=this.settingsButton;this.popup.hidden=false;this.host.hidden=false;this.host.classList.toggle('appearance-only',!this.state?.tiled);
+  this.opened='appearance';this.trigger=this.settingsButton;this.popup.hidden=false;this.host.hidden=false;
   this.popupTitle.textContent=this.dependencies.t('setup.appearance');this.popupBody.replaceChildren(host);fadePopup(this.popup);(host.querySelector('[tabindex="0"]') as HTMLElement|null)?.focus();
  }
  private iconButton(name:string|null,label:string,action:()=>void){const b=this.textButton(label,action);b.className='chrome-icon-button';b.setAttribute('aria-label',label);setTooltip(b, label);if(name)b.replaceChildren(icon(name));return b;}
@@ -156,9 +209,10 @@ export class PanelChrome {
  private toggle(kind:Popup,trigger:HTMLButtonElement){
   if(this.opened===kind){this.close();return false;}
   this.close(false);this.opened=kind;this.trigger=trigger;this.popup.hidden=false;trigger.setAttribute('aria-expanded','true');
-  const title=this.dependencies.t(kind==='branches'?'branch.choose':kind==='context'?'context.details':kind==='settings'?'settings':'chrome.menu');
+  this.popup.dataset.popup=kind;
+  const title=this.dependencies.t(kind==='branches'?'branch.picker.title':kind==='context'?'context.details':kind==='settings'?'settings':'chrome.menu');
   this.popupTitle.textContent=title;this.popup.setAttribute('aria-label',title);this.popupBody.replaceChildren();fadePopup(this.popup);
-  if(kind==='branches')this.popupBody.append(this.branchBody);
+  if(kind==='branches')this.popupBody.append(this.branchFrame);
   if(kind==='context')this.renderContext(true);
   if(kind==='settings')for(const operation of ['profile','xcode','target','credentials','notifications','appearance']){
    const b=this.textButton(this.dependencies.t('setup.'+operation),()=>this.dependencies.setup(operation));b.dataset.setup=operation;this.popupBody.append(b);
@@ -171,26 +225,60 @@ export class PanelChrome {
   (this.popupBody.querySelector('input,select,button') as HTMLElement|null)?.focus();return true;
  }
  private renderBranches(){
-  const previous=this.select.value,query=this.search.value.toLocaleLowerCase();
+  const previous=this.select.value,query=this.search.value.trim().toLocaleLowerCase();
+  const focused=document.activeElement instanceof HTMLButtonElement&&this.branchOptions.contains(document.activeElement)
+   ?document.activeElement.dataset.branch:undefined;
+  const current=this.state?.context?.branch;
   const list=this.branchChoices.filter(branch=>((branch.isRemote?'origin/':'')+branch.name).toLocaleLowerCase().includes(query));
-  this.select.replaceChildren(new Option(this.dependencies.t('branch.choose'),''),...list.map(branch=>new Option(branch.name,branch.id)));
-  if(list.some(branch=>branch.id===previous))this.select.value=previous;
-  this.branchOptions.replaceChildren(...list.map(branch=>{
+  list.sort((a,b)=>Number(!b.isRemote&&b.name===current)-Number(!a.isRemote&&a.name===current));
+  const options=document.createDocumentFragment(),rows=document.createDocumentFragment();
+  let focusedRow:HTMLButtonElement|undefined;
+  options.append(new Option(this.dependencies.t('branch.choose'),''));
+  for(const branch of list){
+   options.append(new Option(branch.name,branch.id));
    const row=this.textButton('',()=>{this.select.value=branch.id;this.updateSwitch();});
    row.className='chrome-branch-option';row.dataset.branch=branch.id;row.setAttribute('role','option');
    const marker=node('span','chrome-branch-marker');marker.dataset.source=branch.isRemote?'origin':'local';marker.setAttribute('aria-hidden','true');
    const name=node('span','chrome-branch-option-name',branch.name);
    row.append(marker,name,node('span','chrome-branch-source',branch.isRemote?'origin':'local'));
    setTooltip(row, (branch.isRemote?'origin/':'')+branch.name, name);
-   row.setAttribute('aria-current',String(!branch.isRemote&&branch.name===this.state?.context?.branch));
-   return row;
-  }));
+   row.setAttribute('aria-current',String(!branch.isRemote&&branch.name===current));
+   if(branch.id===focused)focusedRow=row;
+   rows.append(row);
+  }
+  this.select.replaceChildren(options);
+  if(list.some(branch=>branch.id===previous))this.select.value=previous;
+  this.branchOptions.replaceChildren(rows);
   this.updateSwitch();
+  if(focused)(focusedRow??this.search).focus({preventScroll:true});
  }
  private updateSwitch(){
-  const blocked=!this.state?.context||this.state.busy||this.state.locked||this.state.stale||this.state.editing;
-  this.search.disabled=this.select.disabled=blocked;this.switchButton.disabled=blocked||!this.select.value;
+  const state=this.state,t=this.dependencies.t,operation=state?.branchOperation;
+  const switching=!!operation?.holdsCheckout&&operation.checkout===state?.context?.checkoutId;
+  const operationError=operation?.phase==='failed'&&operation.checkout===state?.context?.checkoutId&&
+   !!this.select.value&&(operation.selectionID??operation.targetBranch)===this.select.value?operation.error:undefined;
+  const blocked=!state?.context||state.busy||state.locked||state.stale||state.editing;
+  this.currentBranch.textContent=state?.context?t('branch.picker.current')+' '+state.context.branch:'';
+  this.branchMessage.textContent=switching?t('branch.picker.switching')+' '+operation.targetBranch+' · '+t('branch.phase.'+operation.phase)
+   :this.branchLoading?t('branch.picker.loading'):this.branchRequestError||operationError||this.branchError||
+    (this.originLoading?t('branch.picker.loadingOrigin'):!this.branchOptions.childElementCount?t('branch.picker.empty'):'');
+  this.branchMessage.hidden=!this.branchMessage.textContent;
+  this.branchMessage.classList.toggle('error',!!(this.branchError||this.branchRequestError||operationError)&&!switching);
+  this.branchRetry.hidden=!this.branchError||switching;
+  this.branchRetry.disabled=blocked||this.branchLoading||this.originLoading;
+  this.branchCancel.hidden=!switching||!!operation.ownerThreadID||operation.phase==='needsReview';
+  this.branchCancel.disabled=!!state?.busy;
+  this.branchOptions.hidden=switching||this.branchLoading;
+  this.search.disabled=switching;this.select.disabled=blocked;
+  this.switchButton.hidden=switching;this.switchButton.disabled=blocked||this.branchLoading||!this.select.value;
   this.branchOptions.querySelectorAll<HTMLButtonElement>('button').forEach(row=>{row.disabled=blocked;row.setAttribute('aria-selected',String(row.dataset.branch===this.select.value));});
+ }
+ private fitBranchPopup(){
+  if(this.opened!=='branches')return;
+  const available=Math.max(0,Math.floor(innerHeight-this.popup.getBoundingClientRect().top-8));
+  const height=Math.min(400,available)+'px';
+  if(this.popup.style.getPropertyValue('--branch-picker-height')!==height)this.popup.style.setProperty('--branch-picker-height',height);
+  this.branchRail.update();
  }
  private renderContext(force=false){
   const context=this.state?.context,signature=JSON.stringify([context,this.state?.needsBinding]);if(!force&&signature===this.contextSignature)return;

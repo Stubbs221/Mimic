@@ -8,7 +8,12 @@ extension MimicIntegration {
         let owner = request.threadID ?? "desktop", current = project(request.threadID), profile = model.activeProfile, p = request.parameters
         let fields: [String: Set<String>] = ["get_work_context": [], "jira_get_issue": ["issue"], "jira_search": ["query", "cursor"], "jira_get_comments": ["issue", "cursor"], "confluence_search": ["query", "cursor"], "confluence_get_page": ["page", "offset"], "get_work_report": ["evidenceIDs"], "panel_work_context": ["refresh"], "panel_work_select": ["issue"], "panel_work_search": ["query", "service", "cursor"], "panel_work_page": ["page", "offset"], "panel_work_report": ["evidenceIDs"], "panel_work_connect": ["operation", "presetID"]]
         guard let allowed = fields[request.method], Set(p.keys).isSubset(of: allowed) else { throw failure("arguments") }
-        model.work.bind(owner: owner, project: current, profile: profile)
+        if ["panel_work_connect", "get_work_report", "panel_work_report"].contains(request.method) {
+            model.work.bind(owner: owner, project: current, profile: profile)
+        } else {
+            guard await model.work.prepareRead(owner: owner, project: current, profile: profile),
+                  project(request.threadID) == current, model.activeProfile == profile else { throw AtlassianError.staleContext }
+        }
         var identity = model.work.contexts.currentIdentity(owner)
         func required(_ key: String) throws -> String {
             guard let value = p[key]?.string, !value.isEmpty, value.utf8.count <= 2048 else { throw AtlassianError.invalidReference }; return value

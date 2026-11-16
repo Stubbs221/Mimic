@@ -13,9 +13,9 @@ function fixture(){
  let now=0,next=0;const timers=new Map(),listeners={},actions=[];
  const later=(fn,ms)=>{const id=++next;timers.set(id,{fn,at:now+ms});return id;};
  const doc={hidden:false,activeElement:null,body:{}};
- const context=vm.createContext({module:{exports:{}},require:()=>({}),document:doc,crypto:{randomUUID:()=> 'manual-id'},TextEncoder,Error,performance:{now:()=>now},setTimeout:later,clearTimeout:id=>timers.delete(id)});
+ const context=vm.createContext({module:{exports:{}},require:name=>name==='./panel-visibility'?{panelIsHidden:()=>doc.hidden}:{},document:doc,crypto:{randomUUID:()=> 'manual-id'},TextEncoder,Error,performance:{now:()=>now},setTimeout:later,clearTimeout:id=>timers.delete(id)});
  vm.runInContext(code,context);const {SimulatorPanel}=context.module.exports,panel=Object.create(SimulatorPanel.prototype),state={busy:false,activities:[]};
- Object.assign(panel,{viewerID:'viewer',generation:0,deliveryEpoch:0,geometry:0,visible:true,session:{id:'session',ready:true},frame:{revision:1,width:400,height:800},acting:false,loading:false,benchmarking:false,wheel:null,wheelTimer:null,wheelCommand:false,manualActivityID:null,host:{dataset:{}},keyboard:{addEventListener(){},focus(){}},surface:{clientHeight:800,getBoundingClientRect:()=>({left:0,top:0,width:200,height:400}),addEventListener:(name,fn)=>{listeners[name]=fn;}},get:()=>({simulator:state,blocked:false})});
+ Object.assign(panel,{viewerID:'viewer',generation:0,deliveryEpoch:0,geometry:0,visible:true,session:{id:'session',ready:true},frame:{revision:1,width:400,height:800},acting:false,loading:false,benchmarking:false,inputSource:'apple',wheel:null,wheelTimer:null,wheelCommand:false,manualActivityID:null,host:{dataset:{}},keyboard:{addEventListener(){},focus(){}},surface:{clientHeight:800,getBoundingClientRect:()=>({left:0,top:0,width:200,height:400}),addEventListener:(name,fn)=>{listeners[name]=fn;}},get:()=>({simulator:state,blocked:false})});
  let release;
  panel.command=async function(action){assert.equal(this.acting,false,'Only one native command at a time');actions.push({at:now,action});this.acting=true;await new Promise(resolve=>{release=resolve;});this.acting=false;return true;};
  panel.bindInput();

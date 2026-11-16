@@ -101,11 +101,35 @@ struct PanelTextInputTests {
         let button = NSButton(title: "Done", target: nil, action: nil)
         button.frame = NSRect(x: 10, y: 20, width: 80, height: 24)
         panel.contentView?.addSubview(field); panel.contentView?.addSubview(button)
+        other.orderFront(nil)
         panel.makeKeyAndOrderFront(nil); field.selectText(nil)
         panel.releaseTextInputFocus(for: try self.click(in: other, at: NSPoint(x: 20, y: 20)))
         #expect(panel.hasActiveTextInput)
+        panel.preservesFieldEditorForClick = { true }
+        panel.releaseTextInputFocus(for: try self.click(in: panel, at: NSPoint(x: 20, y: 30)))
+        #expect(panel.hasActiveTextInput)
+        panel.preservesFieldEditorForClick = nil
         panel.releaseTextInputFocus(for: try self.click(in: panel, at: NSPoint(x: 20, y: 30)))
         #expect(!panel.hasActiveTextInput && field.stringValue == "draft")
+    }
+
+    @Test func catalogSheetKeepsPanelOpenAndOwnsEditorClicks() throws {
+        let panel = self.panel(), catalog = self.panel(), editor = self.panel(), other = self.panel()
+        defer { editor.close(); catalog.close(); other.close(); panel.close() }
+        panel.orderFront(nil)
+        #expect(!panel.keepsOpenDuringExternalInteraction)
+        panel.beginSheet(catalog)
+        defer { panel.endSheet(catalog) }
+        catalog.addChildWindow(editor, ordered: .above)
+        defer { catalog.removeChildWindow(editor) }
+
+        #expect(catalog.sheetParent === panel)
+        #expect(!panel.hasActiveTextInput)
+        #expect(panel.keepsOpenDuringExternalInteraction)
+        #expect(panel.ownsInteraction(in: try self.click(in: catalog, at: .zero).window))
+        #expect(panel.ownsInteraction(in: try self.click(in: editor, at: .zero).window))
+        #expect(!panel.ownsInteraction(in: other))
+        #expect(!panel.ownsInteraction(in: nil))
     }
 
     @Test func consumedCardPressAlsoReleasesInput() throws {

@@ -39,7 +39,7 @@ import MimicCore
             }
             Task { @MainActor in
                 do {
-                    for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid, .legacy] {
+                    for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
                         store.select(appearance)
                         try await windowActions(appearance)
                         for action in [appearance.isRetro ? "escape" : "cancel-button", "default-cancel", "confirm", "secret-enter", "secret-cancel"] { try await dialog(appearance, action: action) }

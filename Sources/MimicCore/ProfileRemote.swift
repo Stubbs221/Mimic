@@ -56,6 +56,7 @@ public struct ProfileRemoteRun: Codable, Identifiable, Sendable {
     public var error: String?
     public var jobs: [RemoteJobSummary] = []
     public var terminal: Bool { ["success", "failed", "canceled", "submissionFailed", "unknown", "unlinked"].contains(status) }
+    public var submissionUnconfirmed: Bool { status == "submitting" || status == "unknown" }
 }
 
 /// No automatic retry of submissions. Restart restores observations and marks uncertain POSTs unknown.
@@ -89,11 +90,30 @@ public struct ProfileRemoteRun: Codable, Identifiable, Sendable {
     public func contract(action: ActionDefinition, connection: JenkinsConnection) async throws -> ProfileRemoteContract {
         try await jenkins.profileContract(connection: connection, token: jenkinsToken(connection), action: action)
     }
+
+    /// A new client or request ID cannot repeat an unresolved POST for the same CI selection.
+    public func unconfirmedSubmissions(checkout: String, snapshot: ProfileSnapshot, jenkins connection: JenkinsConnection) -> [ProfileRemoteRun] {
+        runs.filter {
+            $0.submissionUnconfirmed && $0.checkout.path == checkout && $0.jenkins.baseURL == connection.baseURL &&
+            $0.execution.snapshot.id == snapshot.id && $0.execution.snapshot.revision == snapshot.revision
+        }
+    }
+
+    public func unconfirmedSubmission(checkout: ProjectContext, execution: ProfileExecution, jenkins connection: JenkinsConnection) -> ProfileRemoteRun? {
+        guard let role = execution.binding?.role, [.uiTests, .qualityGates, .beta].contains(role),
+              let action = execution.action, let values = try? ProfileValidation.parameters(execution.parameters, action: action) else { return nil }
+        return unconfirmedSubmissions(checkout: checkout.path, snapshot: execution.snapshot, jenkins: connection).first {
+            $0.execution.actionID == execution.actionID &&
+            (try? ProfileValidation.parameters($0.execution.parameters, action: action)) == values
+        }
+    }
+
     public func submit(id: UUID, checkout: ProjectContext, execution: ProfileExecution, jenkins connection: JenkinsConnection, gitlab gitConnection: GitLabConnection?, reviewed: ProfileRemoteContract? = nil, validate: @MainActor () async throws -> Void) async throws -> ProfileRemoteRun {
         if let run = runs.first(where: { $0.requestID == id }) {
             guard run.checkout == checkout, run.execution == execution, run.jenkins == connection, run.gitlab == gitConnection else { throw ProfileError.revision }; return run
         }
         guard !admitting.contains(id), let action = execution.action, let remote = action.remote, runs.filter({ !$0.terminal }).count < 20 else { throw ProfileError.action }
+        if let run = unconfirmedSubmission(checkout: checkout, execution: execution, jenkins: connection) { return run }
         admitting.insert(id); defer { admitting.remove(id) }
         let branch = action.parameters.first(where: { $0.kind == .branch }).flatMap { execution.parameters[$0.id] } ?? checkout.branch
         if remote.tracking == .gitLabPipeline {
@@ -112,6 +132,8 @@ public struct ProfileRemoteRun: Codable, Identifiable, Sendable {
         }
         let fields = try contract.wireParameters(execution.parameters, action: action, branch: branch)
         try await validate()
+        // Another client may have passed admission while this request was awaiting validation.
+        if let run = unconfirmedSubmission(checkout: checkout, execution: execution, jenkins: connection) { return run }
         var run = ProfileRemoteRun(id: UUID(), requestID: id, checkout: checkout, execution: execution, jenkins: connection, gitlab: gitConnection, branch: branch, createdAt: Date(), status: "submitting")
         runs.insert(run, at: 0)
         do { try persist() } catch { runs.removeAll { $0.id == run.id }; throw error }

@@ -13,7 +13,9 @@ public struct BootstrapProgress: Sendable {
     public private(set) var completedSteps: Set<Step> = []
     public private(set) var skippedSteps: Set<Step> = []
     private var finished = false
-    public var fraction: Double { Double(self.completedSteps.union(self.skippedSteps).count) / Double(self.steps.count) }
+    /// Resolved steps include both successful work and steps explicitly skipped by Bootstrap.
+    public var resolvedStepCount: Int { self.completedSteps.union(self.skippedSteps).count }
+    public var fraction: Double { Double(self.resolvedStepCount) / Double(self.steps.count) }
     public enum Stage: String, Codable, Sendable { case dependencies, uiTests, setup }
     public private(set) var stage: Stage?
     public let stages: [Stage]

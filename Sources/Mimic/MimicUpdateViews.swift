@@ -31,9 +31,9 @@ struct MimicUpdateSettings: View {
 struct MimicUpdateNotice: View {
     @ObservedObject var updater: MimicUpdater
     var body: some View {
-        if [.downloading, .extracting, .waiting, .preparing, .installing, .failed].contains(self.updater.state) {
+        if [.downloading, .extracting, .waiting, .preparing, .installing].contains(self.updater.state) {
             HStack(spacing: MimicMetrics.small) {
-                Image(systemName: self.updater.state == .failed ? "exclamationmark.triangle" : "arrow.down.circle")
+                Image(systemName: "arrow.down.circle")
                 Text(self.updater.status).mimicFont(.caption).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }.padding(.horizontal, MimicMetrics.documentInset).padding(.vertical, MimicMetrics.small)

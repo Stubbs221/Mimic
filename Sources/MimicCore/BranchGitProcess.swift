@@ -8,10 +8,10 @@ import Foundation
 
 /// Git steps own a process group and drain both streams into a bounded diagnostic.
 /// This synchronous API runs on a worker; cancellation is checked between bounded nonblocking reads.
-enum BranchGitProcess {
+package enum BranchGitProcess {
     /// Timeout and cancellation are failures; callers inspect Git before releasing ownership.
     static let timeoutExitCode: Int32 = -2
-    static func capture(_ executable: String, _ arguments: [String], directory: String?, environment: [String: String]?, timeout: TimeInterval = 8, maximumBytes: Int = 64 * 1024, cancellable: Bool = true) -> (Int32, String) {
+    package static func capture(_ executable: String, _ arguments: [String], directory: String?, environment: [String: String]?, timeout: TimeInterval = 8, maximumBytes: Int = 64 * 1024, cancellable: Bool = true) -> (Int32, String) {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, timeout) * 1_000_000_000)
         guard !cancellable || !Task.isCancelled else { return (-1, "") }
         var descriptors: [Int32] = [0, 0]

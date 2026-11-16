@@ -11,7 +11,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,executablePath:process.env.MIMIC_CHROME_EXECUTABLE});
 try{
  const page=await browser.newPage({viewport:{width:720,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(`http://127.0.0.1:${server.address().port}/?preview=1`);
+ await page.goto(`http://127.0.0.1:${server.address().port}/?preview=1&simDeveloper=1`);
  await page.locator('[data-block="simulators"] .block-title').click();
  const panel=page.locator('.simulator-v2'),screen=page.locator('.sim-surface');
  await page.waitForFunction(()=>document.querySelector('.simulator-v2')?.dataset.hidReady==='true');
@@ -30,7 +30,7 @@ try{
  const videoStarts=await page.evaluate(()=>window.mimicSimulatorFixture.calls().filter(x=>x==='simulator_ui_video'||x==='simulator_ui_video_stop').length);await page.locator('button[data-input-source="apple"]').click();await page.waitForFunction(()=>document.querySelector('.simulator-v2')?.dataset.inputSource==='apple');assert.equal(await panel.getAttribute('data-image-source'),'snapshots');
  await page.locator('button[data-input-source="hid"]').click();await page.waitForFunction(()=>document.querySelector('.simulator-v2')?.dataset.hidReady==='true');
  assert.equal(await page.evaluate(()=>window.mimicSimulatorFixture.calls().filter(x=>x==='simulator_ui_video'||x==='simulator_ui_video_stop').length),videoStarts,'Input changes retain the image delivery');
- await page.getByRole('button',{name:'Повернуть',exact:true}).click();await page.waitForFunction(()=>window.mimicSimulatorFixture.actions().some(a=>a.action.type==='orientation'));
+ await page.getByRole('button',{name:'Поворот',exact:true}).click();await page.waitForFunction(()=>window.mimicSimulatorFixture.actions().some(a=>a.action.type==='orientation'));
  await page.waitForFunction(()=>document.querySelector('.simulator-v2')?.dataset.hidReady==='true');assert.equal(await panel.getAttribute('data-last-action-status'),'succeeded');
  const calls=await page.evaluate(()=>window.mimicSimulatorFixture.calls()),action=calls.lastIndexOf('simulator_ui_viewer_action'),cancel=calls.lastIndexOf('simulator_ui_input_cancel',action);assert.ok(cancel>=0&&action>cancel);assert.equal(calls.slice(cancel+1,action).includes('simulator_ui_input'),false,'No helper restart between cancellation and Apple admission');
  await page.locator('button[data-image-source="mcp"]').click();await page.waitForFunction(()=>!!document.querySelector('.simulator-v2')?.dataset.sourceFailure);

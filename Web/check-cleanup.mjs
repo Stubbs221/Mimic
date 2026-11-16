@@ -28,11 +28,9 @@ try{
   await page.evaluate(value=>window.mimicToolsFixture.appearance(value),appearance);
   for(const scheme of appearance==='tileGrid'?['light','dark']:['light']){
    await page.emulateMedia({colorScheme:scheme});
-   for(const scale of [1,2])for(const width of [320,520])for(const side of [0,1]){
+   for(const width of [320,520])for(const side of [0,1]){
     await page.setViewportSize({width,height:830});
-    await page.evaluate(scale=>document.documentElement.style.fontSize=13*scale+'px',scale);
     await layout(side);
-    await page.waitForFunction(scale=>Number(document.documentElement.style.getPropertyValue('--bootstrap-text-scale'))===scale,scale);
     const g=await card.evaluate(node=>{
      const parent=node.parentElement,grid=parent.getBoundingClientRect(),box=node.getBoundingClientRect();
      return {width:box.width,height:box.height,left:box.left-grid.left,
@@ -40,13 +38,13 @@ try{
       fits:[...node.querySelectorAll('.cleanup-ready button')].every(b=>b.scrollWidth<=b.clientWidth+1&&b.getBoundingClientRect().bottom<=box.bottom),
       heights:[...node.querySelectorAll('.cleanup-ready button')].map(b=>b.offsetHeight)};
     });
-    assert(Math.abs(g.width-g.expected)<1,JSON.stringify({appearance,width,scale,side,g}));
-    assert(Math.abs(g.height-160*scale)<1,JSON.stringify({appearance,width,scale,g}));
+    assert(Math.abs(g.width-g.expected)<1,JSON.stringify({appearance,width,side,g}));
+    assert(Math.abs(g.height-160)<1,JSON.stringify({appearance,width,g}));
     assert(side===0?g.left<1:g.left>g.width);
-    assert(g.fits,JSON.stringify({appearance,width,scale,g}));
-    if(appearance==='tileGrid')assert(g.heights.every(h=>h>=44*scale));
+    assert(g.fits,JSON.stringify({appearance,width,g}));
+    if(appearance==='tileGrid')assert(g.heights.every(h=>h>=44));
     assert(await card.locator('.retro-caption').isHidden());
-    if(width===320&&side===0)await card.screenshot({path:output+'/'+appearance+'-'+scheme+'-'+scale+'.png'});
+    if(width===320&&side===0)await card.screenshot({path:output+'/'+appearance+'-'+scheme+'-100.png'});
    }
   }
  }

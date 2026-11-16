@@ -116,7 +116,7 @@ extension AIProcessTests {
         let runner = AIProcessRunner(helper: helper)
         let record = TaskRecord(action: .format, project: ProjectContext(path: "/original-checkout", branch: "original", commit: "original-sha"))
         let prompt = DiagnosticSnapshot(record: record, output: "diagnostic-fixture-marker").prompt(fragment: "diagnostic-fixture-marker", comment: "")
-        let adapter = AIProviderAdapters.make(provider)
+        let adapter = try #require(AIProviderAdapters.make(provider))
         let result = try await AICLIInspector.invoke(runner: runner, executable: file.path, arguments: adapter.arguments(model: "fixture-model"), input: Data(prompt.utf8))
         #expect(result.exitCode == 0); #expect(try adapter.response(stdout: result.stdout) == "fixture reason")
         for file in try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil) {

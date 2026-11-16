@@ -22,7 +22,7 @@ struct AppIconSettingsView: View {
                 }
                 Text(text("app.icon.detail")).mimicFont(.caption).foregroundStyle(.secondary)
                 if let error = self.settings.error {
-                    Text(error).mimicFont(.caption).foregroundStyle(.orange)
+                    Text(error).mimicFont(.caption).mimicForeground(.warning)
                         .accessibilityIdentifier("app.icon.error")
                 }
             }

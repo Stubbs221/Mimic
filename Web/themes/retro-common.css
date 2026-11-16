@@ -1,7 +1,7 @@
 /* Created by Василий Маслов on 12.10.2026. */
-/* Fonts remain device-local: installed design fonts are not licensed for bundling. */
-@font-face{font-family:'Mimic Win95';src:local('MS Sans Serif 95 Regular'),local('MS Sans Serif 95');font-weight:400}
-@font-face{font-family:'Mimic Win95';src:local('MS Sans Serif 95 Bold');font-weight:700}
+/* Wine-derived Win95 faces are embedded by build.mjs; XP uses local system fonts. */
+@font-face{font-family:'Mimic Win95';src:url('mimic-win95-regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:block}
+@font-face{font-family:'Mimic Win95';src:url('mimic-win95-bold.ttf') format('truetype');font-weight:700;font-style:normal;font-display:block}
 @font-face{font-family:'Mimic Tahoma';src:local('Tahoma');font-weight:400}
 @font-face{font-family:'Mimic Tahoma';src:local('Tahoma Bold');font-weight:700}
 @font-face{font-family:'Mimic XP Caption';src:local('Trebuchet MS Bold'),local('TrebuchetMS-Bold');font-weight:700}
@@ -48,6 +48,8 @@
 :root[data-retro=true] .block-icon svg{display:none}
 :root[data-retro=true] [data-block=bootstrap] .block-icon{background-image:var(--retro-icon-folder)}
 :root[data-retro=true] [data-block=ci] .block-icon{background-image:var(--retro-icon-list)}
+:root[data-retro=true] [data-block=ci]:not(.expanded) .block-icon{background-image:var(--retro-icon-folder)}
+:root[data-retro=true] [data-block=ci]:not(.expanded) .block-title .block-name{flex:none}
 :root[data-retro=true] [data-block=simulators] .block-icon{background-image:var(--retro-icon-screen)}
 :root[data-retro=true] .ci-project{color:#fff}
 :root[data-retro=true] .retro-caption{display:block;position:absolute;z-index:2;padding:0;min-height:0;background-image:var(--retro-caption-maximize-normal);background-repeat:no-repeat;background-position:center;cursor:default}
@@ -82,11 +84,34 @@
 :root[data-retro=true] :is(.tools-favorite,.tools-open,.ci-run,.item){border:0;box-shadow:none;transform:none;background:transparent}
 :root[data-retro=true] .tools-favorite{padding:0;min-height:24px}
 :root[data-retro=true] .ci-runs{gap:12px;margin-top:0}
+/* Keep the retro track and actions inside the fixed tile, including the taller XP caption. */
+:root[data-retro=true] [data-block=ci]:not(.expanded)>.block-summary{margin-inline:12px;padding-top:2px}
 :root[data-retro=true] .ci-compact,:root[data-retro=true] .build-card-controls{font-size:inherit}
 :root[data-retro=true] .ci-compact-count{white-space:nowrap}
 :root[data-retro=true] :is(.build-progress,.ci-compact-progress,.bootstrap-progress){height:14px;border:1px solid var(--retro-input-line);border-radius:0;background:#fff;padding:2px;overflow:hidden}
 :root[data-retro=true] :is(.build-progress-fill,.ci-compact-progress>div){height:100%;border-radius:0;transition:none;animation:none;transform:none!important;clip-path:inset(0 calc(100% - var(--progress-fraction,0)*100%) 0 0);background:repeating-linear-gradient(90deg,var(--retro-progress) 0 6px,transparent 6px 8px)!important}
 :root[data-retro=true] .build-progress.indeterminate .build-progress-fill{width:100%;transform:none;background:none}
+:root[data-retro=true] .ci-runs :is(.ci-progress-group,.ci-compact-progress){height:13px}
+:root[data-retro=true] .ci-runs .ci-compact-progress{padding:1px;background:var(--mimic-raised)}
+:root[data-retro=true] .ci-runs .ci-compact-progress:not([aria-valuenow])>div{visibility:hidden}
+:root[data-retro=true] .ci-runs .ci-compact-branch{font-family:inherit;color:var(--mimic-ink)}
+:root[data-retro=true] .ci-runs .ci-compact-status[data-status=success]{color:var(--mimic-ink)}
+:root[data-retro=true] .ci-two-runs>.ci-run-card{border-radius:0;background:transparent}
+:root[data-retro=true] .ci-run:is(:hover,:active){background:transparent;box-shadow:none}
+:root[data-retro=true] .ci-account{color:white;font:inherit}
+:root[data-retro=true] .ci-account:not([hidden])::before{content:'· ';font-weight:400}
+:root[data-retro=true] .ci-context-row > :is(.ci-gitlab,.ci-ai){color:var(--mimic-ink);border-radius:var(--retro-button-radius);background:var(--retro-button);box-shadow:var(--retro-raised,none)}
+:root[data-retro=true] .ci-context-row > .ci-ai{color:var(--mimic-accent)}
+:root[data-appearance=windowsXP] .ci-context-row > :is(.ci-gitlab,.ci-ai){border:1px solid #003c74}
+:root[data-retro=true] .ci-gitlab:active{box-shadow:var(--retro-sunken,inset 1px 1px #9d9688)}
+:root[data-retro=true] .ci-gitlab:focus-visible{outline:1px dotted currentColor;outline-offset:-4px}
+:root[data-retro=true] .ci-inspection :is(h3,h4,.ci-beta-value,.ci-secondary-action,.ci-tracked>summary){font-size:inherit}
+:root[data-retro=true] .ci-inspection .ci-secondary-action,:root[data-retro=true] .ci-inspection .ci-tracked>summary{
+ border-radius:var(--retro-button-radius);color:var(--mimic-ink);background:var(--retro-button);box-shadow:var(--retro-raised,none)
+}
+:root[data-appearance=windowsXP] .ci-inspection :is(.ci-secondary-action,.ci-tracked>summary){border:1px solid #003c74}
+:root[data-retro=true] .ci-inspection .ci-expanded-summary .ci-compact-progress{height:13px;background:var(--mimic-raised)}
+:root[data-retro=true] .ci-inspection button.ci-history-choice{box-shadow:none;background:transparent}
 :root[data-retro=true] progress{appearance:none}
 :root[data-retro=true] progress::-webkit-progress-bar{background:#fff;border-radius:0}
 :root[data-retro=true] progress::-webkit-progress-value{background:repeating-linear-gradient(90deg,var(--retro-progress) 0 6px,transparent 6px 8px);border-radius:0;transition:none}
@@ -120,7 +145,6 @@
 :root[data-retro=true] .chrome-popover-heading h2{color:#000}
 :root[data-retro=true] .chrome-popover-body{display:flex;flex-direction:column;gap:6px}
 :root[data-retro=true] .panel-toolbar:not(.layout-editing){display:none}
-:root[data-retro=true] .retro-tooltip{position:fixed;z-index:1000;max-width:calc(100vw - 8px);background:#ffffe1;border:1px solid #000;color:#000;padding:3px 5px;font:inherit;white-space:pre-wrap;pointer-events:none}
 :root[data-retro=true] .retro-scroll-container{position:relative;min-width:0}
 .retro-scrollbar{display:none}
 :root[data-retro=true] .retro-scrollbar{position:absolute;right:0;top:0;bottom:0;width:17px;display:flex;flex-direction:column;background:var(--retro-surface)}
@@ -181,13 +205,13 @@
 :root[data-retro=true] .full-bootstrap:not(.expanded) .bootstrap-result progress{flex-basis:100%}
 :root[data-retro=true] .chrome-project-name{font-weight:inherit}
 
-:root[data-appearance=legacy] .panel-chrome.appearance-only{display:block}
 
 :root[data-retro=true] .build-popover{padding:8px;border-radius:0;color:#000;background:var(--retro-surface);font-size:11px;box-shadow:2px 2px #404040}
 :root[data-retro=true] :is(.tools-tabs,.build-tabs){background:var(--retro-surface);border-radius:0;padding:0;gap:2px}
 :root[data-retro=true] :is(.tools-tabs,.build-tabs) [aria-selected=true]{color:#000;background:var(--retro-surface);font-weight:700;outline:1px dotted #000;outline-offset:-4px}
 :root[data-retro=true] .sim-menu-list{border-radius:0;background:var(--retro-surface)}
-:root[data-retro=true] :is(.sim-icon,.sim-menu-list button,.sim-diagnostic-actions button){border-radius:0;min-height:24px;height:auto!important;color:#000;font:inherit}
+:root[data-retro=true] :is(.sim-more,.sim-orientations summary,.sim-identity .sim-switch,.simulator-expanded-view .sim-viewport){border-radius:0}
+:root[data-retro=true] .simulator-expanded-view:not(.sim-maximized) .sim-header{padding-inline-end:24px}
 :root[data-retro=true][data-large-text=true] .build-popover{font-size:1rem}
 
 :root[data-retro=true] :is(.retro-caption,.retro-close-control)[data-pressed]{padding:0}

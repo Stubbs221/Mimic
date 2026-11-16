@@ -53,6 +53,7 @@ public struct AIUsageSnapshot: Equatable, Sendable {
         case .session: return .session
         case .weekly: return .weekly
         case .automatic:
+            if self.provider == .glm { return self.window(.session) != nil ? .session : .weekly }
             let tier = self.plan?.lowercased() ?? ""
             let weekly = self.provider == .codex ? ["pro", "prolite", "promax"].contains(tier) || tier.hasPrefix("pro_") || tier.hasPrefix("pro ") : tier.contains("max")
             return weekly ? .weekly : .session
@@ -87,8 +88,11 @@ public struct AIUsageSettings: Codable, Equatable, Sendable {
     public var lastActivity: Date?
     public var codex: AIUsagePreference = .automatic
     public var claude: AIUsagePreference = .automatic
+    public var glm: AIUsagePreference?
     public init(lastProvider: AIProvider? = nil, lastActivity: Date? = nil) { self.lastProvider = lastProvider; self.lastActivity = lastActivity }
-    public func preference(for provider: AIProvider) -> AIUsagePreference { provider == .codex ? self.codex : self.claude }
+    public func preference(for provider: AIProvider) -> AIUsagePreference {
+        switch provider { case .codex: self.codex; case .claude: self.claude; case .glm: self.glm ?? .automatic }
+    }
 }
 
 /// Provider wire decoding is pure, so compatibility and missing-data behavior can be tested offline.

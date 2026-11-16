@@ -4,19 +4,22 @@ import Observation
 
 /// Presentation only: native and Codex share the selection, never their surface layouts.
 public enum PanelAppearance: String, Codable, CaseIterable, Sendable {
-    case tileGrid, legacy, windows95, windowsXP
+    case tileGrid, windows95, windowsXP
     public var isRetro: Bool { self == .windows95 || self == .windowsXP }
     /// The existing Tile Grid content graph also hosts retro, retaining forms and renderers.
-    public var usesTileGrid: Bool { self != .legacy }
     public var compatibleAppearance: Self { isRetro ? .tileGrid : self }
-    public var panelWidth: Double { PanelDesignTokens.shared.metrics[self == .tileGrid ? "panelWidth" : "legacyPanelWidth"]! }
+    public var panelWidth: Double { PanelDesignTokens.shared.metrics[self == .tileGrid ? "panelWidth" : "compactPanelWidth"]! }
 }
 
 /// The same approved design values are bundled in native and in the generated Web resource.
 public struct PanelDesignTokens: Decodable, Sendable {
     public let palettes: [String: [String: String]]
-    public let retroPalettes: [String: [String: String]]
     public let metrics: [String: Double]
+    public let retroPalettes: [String: [String: String]]
+    public let typography: [String: PanelTextToken]
+    public let states: [String: Double]
+    public let fonts: [String: [String: String]]
+    public let motion: PanelMotionTokens
     public static let shared: Self = {
         guard let url = MimicCoreResources.bundle.url(forResource: "panel-design-tokens", withExtension: "json"),
               let data = try? Data(contentsOf: url), let tokens = try? JSONDecoder().decode(Self.self, from: data) else {
@@ -40,8 +43,13 @@ public struct PanelDesignTokens: Decodable, Sendable {
     @ObservationIgnored private let defaults: UserDefaults
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.localSelection = defaults.string(forKey: "panelAppearance").map { PanelAppearance(rawValue: $0) ?? .legacy } ?? .tileGrid
+        self.localSelection = defaults.string(forKey: "panelAppearance").flatMap(Self.decodePreference) ?? .tileGrid
+        if defaults.string(forKey: "panelAppearance") == "legacy" { defaults.set(PanelAppearance.tileGrid.rawValue, forKey: "panelAppearance") }
     }
+    private static func decodePreference(_ value: String) -> PanelAppearance? {
+        value == "legacy" ? .tileGrid : PanelAppearance(rawValue: value)
+    }
+
     /// The JSON's confirmed selection takes precedence. Connecting never writes or migrates layouts.
     public func connect(to store: CodexPanelAppearanceStore) {
         self.shared = store

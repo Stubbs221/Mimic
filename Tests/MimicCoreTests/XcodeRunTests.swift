@@ -11,7 +11,7 @@ struct XcodeRunTests {
     @Test func debuggerEvidenceRequiresSuccessfulLaunchAndTheSamePID() throws {
         let launch: BridgeValue = .object(["runResult": .string("The app was launched successfully."), "buildErrors": .array([]), "processIdentifier": .number(123)])
         #expect(try XcodeRunVerification.launchedProcess(launch, isError: false) == 123)
-        #expect(throws: BuildError.debuggerUnavailable) { try XcodeRunVerification.launchedProcess(launch, isError: true) }
+        #expect(throws: BuildError.runUnconfirmed) { try XcodeRunVerification.launchedProcess(launch, isError: true) }
         let attached: BridgeValue = .object(["debugSessionActive": .bool(true), "processIdentifier": .number(123), "isWaitingForMore": .bool(true)])
         #expect(XcodeRunVerification.debuggerMatches(attached, process: 123, isError: false))
         #expect(!XcodeRunVerification.debuggerMatches(attached, process: 124, isError: false))

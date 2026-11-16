@@ -65,8 +65,15 @@ struct ScrollEdgeTests {
         let positions = before.map { $0.convert($0.bounds, to: host) }
         home.contentView.scroll(to: NSPoint(x: 0, y: 80)); home.reflectScrolledClipView(home.contentView)
         try await layout(host)
+        #expect(edges(in: host).filter { !$0.isHiddenOrHasHiddenAncestor }.map(ObjectIdentifier.init) == before.map(ObjectIdentifier.init))
+        #expect(before.allSatisfy { $0.layer?.opacity == 1 })
         #expect(before.map { $0.convert($0.bounds, to: host) } == positions)
         #expect(scroll(in: host, id: "page.home") === home)
+        let bottom = try #require(home.documentView).bounds.height - home.contentView.bounds.height
+        home.contentView.scroll(to: NSPoint(x: 0, y: max(0, bottom)))
+        home.reflectScrolledClipView(home.contentView)
+        try await layout(host)
+        #expect(before.filter { $0.layer?.opacity == 0 }.count == 1)
         model.openSettings(source: .keyboard)
         try await layout(host)
         let settings = try #require(scroll(in: host, id: "page.settings"))

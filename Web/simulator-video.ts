@@ -3,7 +3,7 @@
 //  MimicPanel
 //
 //  Created by Василий Маслов on 07.10.2026.
-export type VideoAccess={mode:'video'|'snapshots';url?:string;token?:string;reason?:string};
+export type VideoAccess={mode:'video'|'snapshots';url?:string;token?:string;reason?:string;openCodeSocket?:boolean};
 export type VideoMetrics={transport:'websocket'|'mcp';width:number;height:number;frames:number;fps:number;p95ms:number|null;clockRTTms:number|null;bytes:number;gaps:number;displayDrops:number;durationMs:number;requests:number;responses:number;maxInFlight:number;duplicates:number;base64Bytes:number;meanRTTms:number|null;maxRTTms:number|null;latencySamples:number;packets:number;decoded:number;recoverySkips:number;decodeDrops:number;reordered:number};
 export type VideoPolicyViolation={originalPolicy:string;effectiveDirective:string;blockedURI:string;disposition:string;stage:string};
 type Poll=(after:number)=>Promise<{packets:string[];serverMicros:number}>;
@@ -138,7 +138,8 @@ export class SimulatorVideoPlayer {
   this.socket=socket;socket.binaryType='arraybuffer';
   this.startupTimer=setTimeout(()=>{if(generation===this.generation&&this.firstPaint===null)this.fail('videoStartupTimeout');},8000);
   socket.onopen=()=>{
-   if(generation!==this.generation)return;this.canvas.dataset.connectionStage='open';socket.send(JSON.stringify({token:access.token}));
+   if(generation!==this.generation)return;this.canvas.dataset.connectionStage='open';
+   socket.send(JSON.stringify({token:access.token,...(access.openCodeSocket?{interactive:true}:{})}));
    const ping=()=>{if(performance.now()-this.lastFrame>8000){this.fail('videoStalled');return;}if(socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({ping:performance.now()}));};ping();this.pingTimer=setInterval(ping,1000);
   };
   socket.onmessage=event=>{

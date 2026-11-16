@@ -34,11 +34,11 @@ struct AIUsageSection: View {
                     Image(systemName: "chart.bar").frame(width: 24)
                     Text(text("usage.title")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 4)
-                    Text(self.usage.activeProvider == .codex ? "Codex" : "Claude Code").foregroundStyle(.secondary)
+                    Text(self.usage.activeProvider.displayName).foregroundStyle(.secondary)
                     Text(self.usage.percentage).monospacedDigit()
                     Image(systemName: self.expanded ? "chevron.up" : "chevron.down").font(.system(size: 9))
                 }.contentShape(Rectangle())
-            }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: MimicMetrics.medium, leading: MimicMetrics.medium, bottom: MimicMetrics.medium, trailing: MimicMetrics.medium))).mimicHelp(self.usage.statusDescription)
+            }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: MimicMetrics.medium, leading: MimicMetrics.medium, bottom: MimicMetrics.medium, trailing: MimicMetrics.medium))).mimicActionHelp(self.usage.statusDescription, describing: true)
                 .accessibilityIdentifier("usage.toggle").accessibilityValue(disclosureValue(self.expanded) + " · " + self.usage.statusDescription)
             }
             MimicCollapse(expanded: self.expanded, source: self.model.navigationSource) {
@@ -70,7 +70,7 @@ private struct AIUsageProviderView: View {
             VStack(alignment: .leading, spacing: MimicMetrics.medium) {
                 Button { self.usage.toggleProvider(self.provider) } label: {
                     HStack(spacing: MimicMetrics.medium) {
-                        Text(self.provider == .codex ? "Codex" : "Claude Code").fontWeight(.semibold)
+                        Text(self.provider.displayName).fontWeight(.semibold)
                         if self.usage.activeProvider == self.provider {
                             Text(text("usage.lastUsed")).mimicFont(.caption).foregroundStyle(.secondary)
                         }
@@ -91,6 +91,9 @@ private struct AIUsageProviderView: View {
                         if case .rateLimited = error, let retry = self.usage.nextRefresh[self.provider] {
                             Text(text("usage.retry") + " " + retry.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).foregroundStyle(.secondary)
                         }
+                    }
+                    if self.provider == .glm, self.snapshot == nil {
+                        Link(text("opencode.usage.dashboard"), destination: URL(string: "https://z.ai/manage-apikey/coding-plan/personal/usage")!)
                     }
                     if let fetched = self.snapshot?.fetchedAt {
                         Text(text("usage.updated") + " " + fetched.formatted(date: .omitted, time: .shortened)).mimicFont(.caption).foregroundStyle(.secondary)
@@ -117,7 +120,7 @@ private struct AIUsageProviderView: View {
                     if theme.retro { NativeRetroArtwork(appearance: theme.appearance, kind: .progress(remaining.map { $0 / 100 })) }
                     else {
                     Capsule().fill(Color.primary.opacity(0.12))
-                    Capsule().fill(theme.tiled ? theme.usageColor(state, provider: provider) : self.color(state)).frame(width: geometry.size.width * (remaining ?? 0) / 100)
+                    Capsule().fill(theme.usageColor(state, provider: provider)).frame(width: geometry.size.width * (remaining ?? 0) / 100)
                     }
                     if let tick = state.tick {
                         RoundedRectangle(cornerRadius: theme.retro ? 0 : 1).fill(Color.secondary)
@@ -164,7 +167,7 @@ private struct AIUsageProviderView: View {
     }
     private func flame(_ label: String?, state: AIUsagePace.State) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Image(systemName: "flame.fill").foregroundStyle(.red).accessibilityLabel(text("usage.pace.limit"))
+            Image(systemName: "flame.fill").mimicForeground(.error).accessibilityLabel(text("usage.pace.limit"))
             if let label { Text(label).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
         }.mimicFont(.caption).mimicHelp(self.tooltip(state))
     }

@@ -3,7 +3,9 @@
 //  MimicAppTests
 //
 //  Created by Василий Маслов on 27.10.2026.
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import ZIPFoundation
 import MimicCore
@@ -84,6 +86,48 @@ struct BuildResourceRecoveryTests {
         #expect(response["resources"]["nextStep"]["actionID"] == .string("restore-resources"))
         #expect(f.builds.records.isEmpty && f.model.records.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.root.appendingPathComponent("compiler-marker").path))
+    }
+
+    @Test func resourceCardsRenderInFourThemes() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        _ = try await f.model.refreshBuildResources(project: f.project, platform: .ios)
+        await f.builds.refreshCatalogue(project: f.project, includeTestPlans: true)
+        f.builds.draft = f.parameters
+        let requirement = try #require(f.snapshot.profile.buildResources?.first)
+        let execution = ProfileExecution(snapshot: f.snapshot, actionID: requirement.recoveryActionID, parameters: requirement.recoveryParameters)
+        var record = execution.record(id: UUID(), project: f.project)
+        record.startedAt = Date().addingTimeInterval(-42)
+        let evidence = ProcessInfo.processInfo.environment["MIMIC_BUILD_CARD_EVIDENCE"].map { URL(fileURLWithPath: $0) }
+        if let evidence { try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }
+        let themes: [(String, PanelAppearance, ColorScheme)] = [("light", .tileGrid, .light), ("dark", .tileGrid, .dark), ("win95", .windows95, .light), ("xp", .windowsXP, .light)]
+        for state in ["missing", "running", "failed"] {
+            record.status = state == "running" ? .running : .failed
+            record.finishedAt = state == "failed" ? Date() : nil
+            record.error = state == "failed" ? "Fixture: ресурс по-прежнему отсутствует." : nil
+            f.model.records = state == "missing" ? [] : [record]
+            for (name, appearance, scheme) in themes { for (mode, width) in [("mini", 258.0), ("full", 528.0), ("extended", 420.0)] {
+                let extended = mode == "extended"
+                let content = BuildCardView(model: f.model, builds: f.builds, full: mode == "full", extended: extended)
+                let view = VStack(alignment: .leading, spacing: 4) {
+                    Text(text("panel.block.builds")).mimicFont(.heading).frame(height: 19)
+                    content
+                }.padding(12).frame(width: width, height: extended ? nil : 160)
+                    .modifier(MimicCardBackground()).environment(\.mimicPanelAppearance, appearance).environment(\.colorScheme, scheme)
+                let host = NSHostingView(rootView: view)
+                let size = host.fittingSize
+                #expect(extended || abs(size.height - 160) < 1)
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false; window.contentView = host; host.layoutSubtreeIfNeeded()
+                defer { window.close() }
+                if let evidence {
+                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                    try png.write(to: evidence.appendingPathComponent("resource-\(state)-\(mode)-\(name).png"))
+                }
+            } }
+        }
+        f.model.records = []
     }
 
     @Test func explicitRecoveryUsesOneQueuedActionAndNeverAutomaticallyBuilds() async throws {

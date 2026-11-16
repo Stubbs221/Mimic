@@ -8,7 +8,17 @@ import Observation
 
 /// Wire-compatible theme names shared by native and Codex; workspace/layout owners stay independent.
 public enum CodexPanelAppearance: String, Codable, CaseIterable, Sendable {
-    case tileGrid, legacy, windows95, windowsXP
+    case tileGrid, windows95, windowsXP
+
+    /// Old snapshots decode into B; the store owns the one-time atomic rewrite and revision.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let value = Self(rawValue: raw == "legacy" ? "tileGrid" : raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown panel appearance")
+        }
+        self = value
+    }
 }
 
 /// Revision and selection are persisted together; layout revisions belong to a different store.
@@ -42,9 +52,20 @@ public enum CodexAppearanceError: Error { case conflict, invalid }
         if FileManager.default.fileExists(atPath: self.url.path) {
             // Existing but damaged data must not silently repeat migration from desktop.
             do {
-                let saved = try JSONDecoder().decode(CodexAppearanceSnapshot.self, from: Data(contentsOf: self.url))
+                let data = try Data(contentsOf: self.url)
+                let saved = try JSONDecoder().decode(CodexAppearanceSnapshot.self, from: data)
                 guard saved.version == 1, saved.revision >= 0, saved.revision < Int.max else { throw CodexAppearanceError.invalid }
                 self.value = saved
+                if (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["selection"] as? String == "legacy" {
+                    if saved.revision < Int.max - 1 {
+                        let migrated = CodexAppearanceSnapshot(selection: .tileGrid, revision: saved.revision + 1)
+                        do { try self.persist(migrated); self.value = migrated }
+                        catch { self.persistenceFailed = true }
+                    } else {
+                        // Exhausted revisions stay monotonic even when migration cannot be saved.
+                        self.persistenceFailed = true
+                    }
+                }
             } catch { self.value = .init(selection: .tileGrid); self.persistenceFailed = true }
         } else {
             do { try self.persist(self.value) } catch { self.persistenceFailed = true }

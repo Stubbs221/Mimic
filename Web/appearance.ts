@@ -1,26 +1,28 @@
 // Created by Василий Маслов on 08.10.2026.
-/** Old helpers have no appearance field. Invalid polls retain the last valid choice. */
-export function resolveAppearance(value:unknown,previous?:'tileGrid'|'legacy'):'tileGrid'|'legacy'{
- return value==='tileGrid'||value==='legacy'?value:previous??'legacy';
-}
-
-export type CodexAppearance='tileGrid'|'legacy'|'windows95'|'windowsXP';
+export type CodexAppearance='tileGrid'|'windows95'|'windowsXP';
 export type AppearanceSnapshot={version:1;selection:CodexAppearance;revision:number;persistenceFailed?:boolean};
-export const appearances:CodexAppearance[]=['tileGrid','legacy','windows95','windowsXP'];
+export const appearances:CodexAppearance[]=['tileGrid','windows95','windowsXP'];
 export function isRetro(value:CodexAppearance|undefined){return value==='windows95'||value==='windowsXP';}
 
-/** A stale state poll can update task data, but can never roll back an acknowledged theme. */
+/** The removed appearance is accepted only as persisted input, never exposed as a selectable mode. */
+export function resolveAppearance(value:unknown,previous:CodexAppearance='tileGrid'):CodexAppearance{
+ return value==='legacy'?'tileGrid':appearances.includes(value as CodexAppearance)?value as CodexAppearance:previous;
+}
+
+/** A stale poll cannot roll back an acknowledged choice; normalization preserves its revision. */
 export class AppearanceState {
  snapshot:AppearanceSnapshot|null=null;
- selection:CodexAppearance='legacy';
- accept(value:unknown,legacy:unknown){
+ selection:CodexAppearance='tileGrid';
+ accept(value:unknown,previousAppearance:unknown){
   if(value&&typeof value==='object'){
-   const next=value as AppearanceSnapshot;
-   if(next.version===1&&appearances.includes(next.selection)&&Number.isSafeInteger(next.revision)&&next.revision>=0&&(!this.snapshot||next.revision>this.snapshot.revision||next.revision===this.snapshot.revision&&next.selection===this.snapshot.selection)){
-    this.snapshot={...next};this.selection=next.selection;
+   const input=value as AppearanceSnapshot;
+   const validSelection=(input as {selection:unknown}).selection==='legacy'||appearances.includes(input.selection);
+   const next={...input,selection:resolveAppearance(input.selection)};
+   if(input.version===1&&validSelection&&Number.isSafeInteger(next.revision)&&next.revision>=0&&(!this.snapshot||next.revision>this.snapshot.revision||next.revision===this.snapshot.revision&&next.selection===this.snapshot.selection)){
+    this.snapshot=next;this.selection=next.selection;
    }
   }
-  if(!this.snapshot)this.selection=resolveAppearance(legacy,this.selection==='tileGrid'?'tileGrid':'legacy');
+  if(!this.snapshot)this.selection=resolveAppearance(previousAppearance,this.selection);
   return this.selection;
  }
 }

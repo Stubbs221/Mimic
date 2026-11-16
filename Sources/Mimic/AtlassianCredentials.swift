@@ -35,9 +35,14 @@ final class AtlassianKeychain: TokenStorage, @unchecked Sendable {
         catch { lock.withLock { persistenceFailed = true } }
     }
     func verifyPersistence() throws { if lock.withLock({ persistenceFailed }) { throw AtlassianError.accessRequired } }
+    /// Probing from a background read must not repopulate the in-memory token after disconnect.
+    func storedOAuthToken() -> OAuthAccessToken? {
+        guard let data = try? data("oauth") else { return nil }
+        return try? JSONDecoder().decode(OAuthAccessToken.self, from: data)
+    }
     func load() -> OAuthAccessToken? {
         if let cached = lock.withLock({ oauth }) { return cached }
-        guard let data = try? data("oauth"), let token = try? JSONDecoder().decode(OAuthAccessToken.self, from: data) else { return nil }
+        guard let token = storedOAuthToken() else { return nil }
         lock.withLock { oauth = token }; return token
     }
     func clear() { lock.withLock { oauth = nil; persistenceFailed = false }; remove("oauth") }

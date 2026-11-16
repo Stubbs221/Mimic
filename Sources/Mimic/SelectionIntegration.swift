@@ -13,8 +13,9 @@ extension MimicIntegration {
     func selectionRequest(_ request: MimicBridgeRequest) async throws -> BridgeValue {
         let p = request.parameters, thread = request.threadID
         let owner = request.threadID ?? (request.clientName == "Terminal" ? "terminal" : "desktop")
+        if CIRepairContract.tools.contains(request.method) { return try await ciRepairRequest(request) }
         try WorkflowContract.validate(p, method: request.method)
-        if ["start_ci_evidence", "get_ci_evidence", "list_test_artifacts", "get_test_artifact"].contains(request.method) { return try await evidenceRequest(request) }
+        if ["start_ci_evidence", "get_ci_evidence", "get_ci_job_diagnostic", "list_test_artifacts", "get_test_artifact"].contains(request.method) { return try await evidenceRequest(request) }
         if request.method == "cancel_workflow_pending" {
             guard let workflow = p["workflowID"]?.string.flatMap(UUID.init(uuidString:)), let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)) else { throw WorkflowFieldError("invalidUUID", field: "workflowID") }
             return try model.builds.cancelWorkflowPending(workflow.uuidString, owner: owner, requestID: id)

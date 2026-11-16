@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var iconAppearanceObservation: NSKeyValueObservation?
     private var activityPanel: BootstrapActivityPanel!
     private var buildPanel: BuildActivityPanel!
+    private var macroPanel: MacroActivityPanel!
     private var localClickMonitor: Any?
     private var keyMonitor: Any?
     private var clickMonitor: Any?
@@ -69,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.status.button?.setAccessibilityLabel(text("app.name"))
         self.panel = MimicPopover(contentRect: NSRect(x: 0, y: 0, width: MimicMetrics.panelWidth, height: 660), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         self.panel.title = text("app.name")
+        self.panel.preservesFieldEditorForClick = { [weak self] in self?.model.expandedSection == .branches }
         self.panel.isOpaque = false; self.panel.backgroundColor = .clear; self.panel.hasShadow = true
         self.panel.titleVisibility = .hidden; self.panel.titlebarAppearsTransparent = true; self.panel.isMovable = false
         self.panel.standardWindowButton(.closeButton)?.isHidden = true; self.panel.standardWindowButton(.miniaturizeButton)?.isHidden = true; self.panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -84,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.panelMotion.visibilityChanged = { [weak self] in self?.model.panelVisibilityChanged($0) }
         self.panel.dismiss = { [weak self] in self?.hidePanels(source: .keyboard) }
         self.buildPanel = BuildActivityPanel(model: self.model)
+        self.model.builds.showOverlay = { [weak self] id in self?.model.builds.overlaySelection = id; self?.buildPanel.show() }
         self.buildPanel.anchor = { [weak self] in self?.panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame }
         self.activityPanel = BootstrapActivityPanel(model: self.model)
         self.activityPanel.anchor = { [weak self] in
@@ -91,6 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         self.activityPanel.open = { [weak self] in self?.openBesideActivity() }
+        self.macroPanel = MacroActivityPanel(model: self.model)
+        self.model.showMacroActivity = { [weak self] preview, id, source in
+            guard let self else { return }
+            self.macroPanel.show(model: self.model, preview: preview, macroID: id, source: source)
+        }
         self.installClickMonitors()
         self.observeAppearance()
         self.screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -136,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         integration.start()
         self.model.profileRemote.resume()
+        self.model.restoreMacroPilot()
+        self.model.openMacroPreview(restoringOnly: true)
         self.setupObserver = DistributedNotificationCenter.default().addObserver(forName: .init((Bundle.main.bundleIdentifier ?? "local.vmaslov.Mimic") + ".setup"), object: nil, queue: .main) { [weak self] notification in
             let uninstall = notification.object as? String == "uninstall"
             Task { @MainActor in self?.showSetup(uninstall: uninstall) }
@@ -156,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func handleLaunch(_ request: MimicApplicationLaunch) {
         switch request {
         case .panel: self.showMainPanel(source: .current)
+        case .macroPreview:
+            self.model.openMacroPreview()
+            self.showMainPanel(source: .current)
         case .tasks: self.showTasks()
         case .setup: self.showSetup()
         case .uninstall: self.showSetup(uninstall: true)
@@ -189,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp {
             self.hidePanels()
             guard let button = self.status.button else { return }
-            if model.appearance.selection.usesTileGrid, let window = button.window {
+            if let window = button.window {
                 let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
                 expressMenu.show(menu: quickMenu(), model: model, anchor: anchor, screen: window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame)
             } else { self.quickMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button) }
@@ -257,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         withObservationTracking { _ = model.appearance.selection } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                NativeRetroHelpCoordinator.shared.appearanceChanged()
                 self.model.panelLayout.cancelDrag()
                 self.expressMenu.close()
                 let old = self.panel.frame, width = CGFloat(self.model.appearance.selection.panelWidth)
@@ -276,30 +290,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func openBesideActivity() { self.showMainPanel(source: .current) }
 
     private func hidePanels(source: MimicMotionSource = .current) {
+        NativeRetroHelpCoordinator.shared.hide()
         self.model.panelLayout.cancelPresentation()
-        if self.model.appearance.selection.usesTileGrid, self.model.expandedSection == .branches { self.model.expandedSection = nil }
+        if self.model.expandedSection == .branches { self.model.expandedSection = nil }
         AIUsageTrendPopoverController.dismissAll()
         self.model.aiUsage.panelDidClose()
         self.panelMotion.setVisible(false, source: source)
     }
 
-    /// Keep the editor and draft available while the user retrieves a value from another window.
+    /// Attached sheets own dismissal while they are open. Keep focused input available for copy and paste.
     private func hidePanelsForExternalInteraction(source: MimicMotionSource) {
-        guard !self.panel.hasActiveTextInput else { return }
+        guard !self.panel.keepsOpenDuringExternalInteraction else { return }
         self.hidePanels(source: source)
     }
 
     private func installClickMonitors() {
-        // Hosting views may consume cancelOperation; the panel owns Escape even during a fade.
+        // A sheet handles Escape while open. Otherwise the panel owns it, even during a fade.
         self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.panelMotion.desiredVisible || self.panelMotion.isTransitioning,
+            guard let self, self.panel.attachedSheet == nil, self.panelMotion.desiredVisible || self.panelMotion.isTransitioning,
                   event.window === self.panel || NSApp.keyWindow === self.panel || AIUsageTrendPopoverController.owns(event.window) || event.window == nil else { return event }
             if AIUsageTrendPopoverController.handleKey(event) { return nil }
             if NativeRetroPopupRegistry.owns(event.window) { return event }
             guard event.keyCode == 53 else { return event }
             if self.model.panelLayout.cancelPresentation() { return nil }
-            if self.model.appearance.selection.usesTileGrid, self.model.expandedSection == .branches {
+            if self.model.expandedSection == .branches {
+                if (self.panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
                 self.model.expandedSection = nil
+                return nil
+            }
+            if self.model.panelLayout.expanded == .ci, self.model.ciLaunch.selected != nil, !self.model.ciLaunch.submitting {
+                self.model.ciLaunch.close()
                 return nil
             }
             self.hidePanels(source: .keyboard)
@@ -312,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
             self.panel.releaseTextInputFocus(for: event)
-            if event.window !== self.panel, event.window !== self.activityPanel.window, event.window !== self.status.button?.window, !AIUsageTrendPopoverController.owns(event.window), !NativeRetroPopupRegistry.owns(event.window) { self.hidePanelsForExternalInteraction(source: .pointer) }
+            if !self.panel.ownsInteraction(in: event.window), event.window !== self.activityPanel.window, event.window !== self.status.button?.window, !AIUsageTrendPopoverController.owns(event.window), !NativeRetroPopupRegistry.owns(event.window) { self.hidePanelsForExternalInteraction(source: .pointer) }
             return event
         }
     }
@@ -356,7 +376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
         if self.model.updateReserved {
-            return self.model.integration?.developmentUpdateReady == true ? .terminateNow : .terminateCancel
+            if self.model.integration?.developmentUpdateReady == true { return .terminateNow }
+            // A refused exit must reopen admission, rather than strand a completed update reservation.
+            let owner = self.model.updateOwner
+            if self.model.updater?.hasPendingInstallation == true { self.model.updater?.deferInstallation() }
+            if let owner { self.model.integration?.releaseUpdate(owner: owner) }
+            return .terminateCancel
         }
         if self.model.updater?.hasPendingInstallation == true {
             self.model.updater?.deferInstallation()
@@ -386,6 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let launchObserver { DistributedNotificationCenter.default().removeObserver(launchObserver) }
         self.model.integration?.stop(); self.model.remoteTests.stop()
         self.buildPanel.stop()
+        self.macroPanel.stop()
         self.panelMotion.stop(); self.activityPanel.stop(); self.model.panelVisibilityChanged(false); self.model.clearDiagnosticsForExit()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
@@ -396,6 +422,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 /// Escape dismisses the menu without changing any task's lifetime.
 final class MimicPopover: NSPanel {
     var dismiss: (() -> Void)?
+    /// The picker dismisses its focused search after the selected row has handled the click.
+    var preservesFieldEditorForClick: (() -> Bool)?
+
+    var keepsOpenDuringExternalInteraction: Bool { self.attachedSheet != nil || self.hasActiveTextInput }
+
+    /// Clicks in catalog, editor, or their child windows are part of the panel interaction.
+    func ownsInteraction(in window: NSWindow?) -> Bool {
+        var current = window
+        while let window = current {
+            if window === self { return true }
+            current = window.sheetParent ?? window.parent
+        }
+        return false
+    }
+
     /// A window retains its first responder when another app becomes active; key-window status is irrelevant.
     /// Text fields (including secure fields) normally expose their shared NSTextView field editor here.
     var hasActiveTextInput: Bool {
@@ -408,7 +449,7 @@ final class MimicPopover: NSPanel {
     /// Only clicks inside this panel release input; external clicks keep the copy-and-return workflow.
     func releaseTextInputFocus(for event: NSEvent) {
         guard event.window === self, event.type == .leftMouseDown || event.type == .rightMouseDown,
-              self.hasActiveTextInput, let root = self.contentView else { return }
+              self.preservesFieldEditorForClick?() != true, self.hasActiveTextInput, let root = self.contentView else { return }
         let point = root.convert(event.locationInWindow, from: nil)
         guard root.bounds.contains(point) else { return }
         // hitTest expects the receiver's superview coordinates, including for flipped hosting views.
@@ -438,6 +479,7 @@ if CommandLine.arguments.contains("--check-resources") {
         "packagedCore": MimicCoreResources.bundle.bundleURL.deletingLastPathComponent().standardizedFileURL == Bundle.main.bundleURL.appendingPathComponent("Contents/Resources").standardizedFileURL,
         "panelTokens": MimicCoreResources.bundle.url(forResource: "panel-design-tokens", withExtension: "json") != nil,
         "r1Artwork": NativeRetro.image("close-normal", appearance: .windowsXP) != nil && NativeRetro.image("close-normal", appearance: .windows95) != nil,
+        "windows95Fonts": NativeRetro.missingFonts(.windows95).isEmpty,
         "toolArtwork": MimicResources.bundle.url(forResource: "tool-generation", withExtension: "svg") != nil
     ]
     if let data = try? JSONSerialization.data(withJSONObject: checks, options: .sortedKeys) { FileHandle.standardOutput.write(data + Data([10])) }

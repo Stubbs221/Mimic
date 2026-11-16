@@ -1,4 +1,5 @@
 // Created by Василий Маслов on 07.10.2026.
+import {panelIsHidden} from './panel-visibility';
 import {DragPreview,type Block,type Layout,type InsertionTarget} from './layout';
 import {dragHoldMS,HoldGesture,DragResize,resizeZone,scrollSpeed} from './drag-gesture';
 
@@ -48,7 +49,7 @@ export class CardDragController {
   window.addEventListener('pointercancel',event=>{if(event.pointerId===this.session?.pointer)this.cancel();});
   options.grid.addEventListener('lostpointercapture',event=>{if(event.pointerId===this.session?.pointer)this.cancel();});
   window.addEventListener('blur',()=>this.cancel());window.addEventListener('pagehide',()=>this.cancel());
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)this.cancel();});
+  document.addEventListener('visibilitychange',()=>{if(panelIsHidden())this.cancel();});
  }
 
  start(event:PointerEvent,block:Block){

@@ -7,6 +7,7 @@ import Foundation
 import Combine
 import Testing
 import MimicCore
+import os
 @testable import AppleSimulatorMCP
 @testable import Mimic
 
@@ -16,6 +17,7 @@ import MimicCore
     var descriptor: AppleSimulatorDescriptor?
     var revision: UInt64 = 0
     var failAction = false
+    var actionObservationUnavailable = false
     var failStart = false
     var failClose = false
     var captureFailure: AppleSimulatorError?
@@ -23,11 +25,19 @@ import MimicCore
     var onAuthorize: (() -> Void)?
     var pauseCapture = false
     var captureContinuation: CheckedContinuation<Void, Never>?
+    var failureStep: SimulatorConnectionDiagnostic.Step?
     init(device: UUID) { self.device = device }
-    func connect(developerDirectory: String) async throws { calls.append("connect") }
-    func authorize(workspace: URL) async throws { calls.append("authorize"); authorizedWorkspaces.append(workspace); onAuthorize?() }
+    func connect(developerDirectory: String) async throws {
+        calls.append("connect")
+        if failureStep == .connect { throw SimulatorConnectionDiagnostic(step: .connect, category: .unsupported) }
+    }
+    func authorize(workspace: URL) async throws {
+        calls.append("authorize"); authorizedWorkspaces.append(workspace); onAuthorize?()
+        if failureStep == .authorize { throw SimulatorConnectionDiagnostic(step: .authorize, category: .authorization) }
+    }
     func startSession(deviceID: UUID, workspace: URL?) async throws -> AppleSimulatorDescriptor {
         calls.append("start")
+        if failureStep == .startSession { throw SimulatorConnectionDiagnostic(step: .startSession, category: .invalidResponse) }
         if failStart { throw AppleSimulatorError.connectionLost }
         let device = deviceID
         let session = AppleSimulatorSession { _, _ in .object(["deviceUUID": .string(device.uuidString), "deviceIsSimulator": .bool(true), "interactionSessionKey": .string("fixture-secret")]) }
@@ -35,22 +45,190 @@ import MimicCore
     }
     func capture(_ id: UUID) async throws -> SimulatorFrame {
         calls.append("capture")
+        if failureStep == .capture { throw SimulatorConnectionDiagnostic(step: .capture, category: .transport) }
         if pauseCapture { await withCheckedContinuation { captureContinuation = $0 } }
         if let captureFailure { throw captureFailure }
         revision += 1; return frame(id)
     }
-    func perform(_ id: UUID, action: AppleSimulatorAction, revision: UInt64) async throws -> SimulatorFrame { calls.append("perform"); if failAction { throw AppleSimulatorError.connectionLost }; self.revision += 1; return frame(id) }
+    func perform(_ id: UUID, action: AppleSimulatorAction, revision: UInt64) async throws -> SimulatorFrame {
+        calls.append("perform")
+        if failAction { throw AppleSimulatorError.connectionLost }
+        self.revision += 1
+        if actionObservationUnavailable { throw AppleSimulatorError.observationUnavailable }
+        return frame(id)
+    }
     func install(_ id: UUID) async throws { calls.append("install") }
     func close(_ id: UUID) async throws { calls.append("close"); if failClose { throw AppleSimulatorError.connectionLost } }
     func disconnect() async { calls.append("disconnect") }
     private func frame(_ id: UUID) -> SimulatorFrame { .init(sessionID: id, revision: revision, width: 402, height: 874, jpeg: Data([1, 2, 3]), hierarchy: "private-fixture-hierarchy", targets: [], applicationState: "Running") }
 }
+@MainActor private final class SimulatorWorkspacePickerFixture: SimulatorWorkspaceSelecting {
+    var visible = false
+    var showImmediately = true
+    var completion: ((URL?) -> Void)?
+    var reveals = 0
+    func reveal() { reveals += 1; visible = true }
+    func begin(_ completion: @escaping (URL?) -> Void) { visible = showImmediately; self.completion = completion }
+    func complete(_ url: URL?) { visible = false; let callback = completion; completion = nil; callback?(url) }
+    func cancel() { complete(nil) }
+}
+private actor SimulatorCatalogueGate {
+    var requested = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    func devices(_ device: UUID) async -> [SimulatorDevice] {
+        requested = true
+        await withCheckedContinuation { continuation = $0 }
+        return [.init(id: device, name: "Fixture", runtime: "iOS 27", state: "Booted")]
+    }
+    func release() { continuation?.resume(); continuation = nil }
+}
 @MainActor struct SimulatorCoordinatorTests {
-    private func fixture() -> (SimulatorCoordinator, SimulatorDriverFixture, ProjectContext, URL) {
+    @Test func statePollingRetainsHelperFreshnessInEveryChangedSnapshot() async throws {
+        let (owner, _, _, path) = fixture(), suite = "MimicDelivery-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { owner.stop(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: path) }
+        let model = TaskCoordinator(directory: path, simulatorCoordinator: owner, defaults: defaults)
+        let facade = MimicIntegration(model: model, defaults: defaults)
+        let helper = AgentHelperIdentity(version: "older", build: "old", toolSchemaRevision: AgentWorkflow.schemaRevision)
+        for _ in 0..<2 {
+            let result = try await facade.handle(.init(method: "panel_poll_state", parameters: ["afterRevision": .string("")], threadID: "fixture", helperIdentity: helper))
+            #expect(result["changed"] == .bool(true))
+            #expect(result["state"]["delivery"]["helperFreshness"] == .string("outdated"))
+            #expect(result["state"]["delivery"]["compatibility"] == .string("compatible"))
+        }
+    }
+    @Test(arguments: [SimulatorConnectionDiagnostic.Step.connect, .authorize, .startSession, .capture])
+    func connectionFailuresKeepTheirStageWithoutInventingAPermissionPrompt(_ step: SimulatorConnectionDiagnostic.Step) async throws {
+        let (owner, driver, project, path) = fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        driver.failureStep = step
+        let id = UUID(), request = try await owner.submit(id: id, kind: .start, project: project, device: driver.device)
+        owner.start(request); try await completed(owner, id)
+        let record = try #require(owner.activity(id))
+        #expect(record.connectionDiagnostic?.step == step)
+        #expect(record.errorCode == record.connectionDiagnostic?.errorCode)
+        #expect(record.status == (step == .connect || step == .authorize ? .failed : .unknown))
+        #expect(record.queueReleased && !owner.busy && owner.descriptor == nil)
+        let access = owner.accessMetadata(project: project, developer: project.developerDirectory!)
+        #expect(access["humanDialog"] == .bool(false) && access["authorizationPending"] == .bool(false))
+        #expect(access["workspaceAuthorized"] == .bool(false))
+        let before = driver.calls
+        let repeated = try await owner.submit(id: id, kind: .start, project: project, device: driver.device)
+        owner.start(repeated)
+        #expect(driver.calls == before && repeated.connectionDiagnostic == record.connectionDiagnostic)
+        let saved = try JSONDecoder().decode([SimulatorActivity].self, from: Data(contentsOf: path.appendingPathComponent("SimulatorActivities.json")))
+        #expect(saved.first?.connectionDiagnostic == record.connectionDiagnostic)
+    }
+    @Test(arguments: [false, true]) func pickerVisibilityCancellationAndSelectionDoNotClaimAppleAccess(visible: Bool) async throws {
+        let (owner, driver, project, path) = fixture()
+        defer { driver.onAuthorize = nil; owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let picker = SimulatorWorkspacePickerFixture(); picker.showImmediately = visible
+        owner.makeAccessPicker = { picker }
+        let developer = project.developerDirectory!
+        #expect(owner.accessMetadata(project: project, developer: developer)["humanDialog"] == .bool(false))
+        try await owner.chooseAccess(project: project)
+        let pending = owner.accessMetadata(project: project, developer: developer)
+        #expect(pending["humanDialog"] == .bool(visible) && pending["authorizationPending"] == .bool(visible))
+        picker.complete(nil)
+        #expect(owner.accessMetadata(project: project, developer: developer)["authorizationPending"] == .bool(false))
+        let workspace = path.appendingPathComponent("Fixture.xcworkspace")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try await owner.chooseAccess(project: project); picker.complete(workspace)
+        let selected = owner.accessMetadata(project: project, developer: developer)
+        #expect(selected["workspaceSelected"] == .bool(true) && selected["workspaceAuthorized"] == .bool(false))
+        #expect(driver.calls.isEmpty)
+        driver.onAuthorize = {
+            let requesting = owner.accessMetadata(project: project, developer: developer)
+            #expect(requesting["authorizationState"] == .string("requestingAccess"))
+            #expect(requesting["authorizationPending"] == .bool(true) && requesting["humanDialog"] == .bool(false))
+        }
+        let request = try await owner.submit(id: UUID(), kind: .start, project: project, device: driver.device)
+        owner.start(request); try await completed(owner, request.id)
+        let ready = owner.accessMetadata(project: project, developer: developer)
+        #expect(ready["workspaceAuthorized"] == .bool(true) && ready["sessionReady"] == .bool(true))
+    }
+    @Test func repeatedPickerRequestRevealsOneDialogAndCancelRejectsLateSelection() async throws {
+        let (owner, driver, project, path) = fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let picker = SimulatorWorkspacePickerFixture(); owner.makeAccessPicker = { picker }
+        try await owner.chooseAccess(project: project)
+        let callback = try #require(picker.completion)
+        try await owner.chooseAccess(project: project)
+        #expect(picker.reveals == 1 && driver.calls.isEmpty)
+        try await owner.cancelAccess(project: project)
+        let workspace = path.appendingPathComponent("Late.xcworkspace")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        callback(workspace)
+        #expect(owner.accessMetadata(project: project, developer: project.developerDirectory!)["workspaceSelected"] == .bool(false))
+        #expect(owner.accessMetadata(project: project, developer: project.developerDirectory!)["authorizationPending"] == .bool(false))
+    }
+    @Test func choosingDevicePersistsWithoutStartingNativeDriver() async throws {
+        let (owner, driver, project, path) = fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        try await owner.selectViewerDevice(driver.device, project: project)
+        #expect(owner.accessMetadata(project: project, developer: project.developerDirectory!)["selectedDeviceID"] == .string(driver.device.uuidString))
+        #expect(driver.calls.isEmpty && owner.records.isEmpty)
+    }
+    @Test func pickerResultCannotWriteAfterCheckoutChanges() async throws {
+        let (owner, _, project, path) = fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let picker = SimulatorWorkspacePickerFixture(); owner.makeAccessPicker = { picker }
+        try await owner.chooseAccess(project: project)
+        owner.currentProject = { nil }
+        let workspace = path.appendingPathComponent("Old.xcworkspace")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        picker.complete(workspace)
+        #expect(!FileManager.default.fileExists(atPath: path.appendingPathComponent("SimulatorViewers.json").path))
+    }
+    @Test func changedChatRejectsAttachAfterSuspendedDeviceDiscovery() async throws {
+        let (original, driver, project, path) = fixture(), gate = SimulatorCatalogueGate()
+        let owner = SimulatorCoordinator(directory: path, supports: { _ in true }, makeDriver: { driver }, inspect: { $0 }, catalogue: { _ in await gate.devices(driver.device) })
+        owner.currentProject = { project }
+        defer { original.stop(); owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let workspace = path.appendingPathComponent("Access.xcworkspace")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
+        var current = true
+        let pending = Task { try await owner.attachViewer(UUID(), thread: "fixture", project: project, device: driver.device, request: UUID(), isCurrent: { current }) }
+        while await !gate.requested { try await Task.sleep(for: .milliseconds(1)) }
+        current = false; await gate.release()
+        do { _ = try await pending.value; Issue.record("A superseded chat attached a viewer") }
+        catch { #expect(error is BuildError) }
+        #expect(driver.calls.isEmpty && owner.records.isEmpty)
+    }
+    @Test func masksFromDetachedViewerCannotReachItsReplacement() async throws {
+        let (owner, driver, project, path) = fixture(deviceTypeIdentifier: "fixture-iPhone")
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let workspace = path.appendingPathComponent("Access.xcworkspace")
+        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try owner.rememberAccess(workspace: workspace, developer: try #require(project.developerDirectory), project: project)
+        let viewer = UUID()
+        let attached = try await owner.attachViewer(viewer, thread: "fixture", project: project, device: driver.device, request: UUID())
+        let startID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
+        owner.start(try #require(owner.activity(startID)))
+        try await completed(owner, startID)
+
+        let (started, didStart) = AsyncStream<Void>.makeStream()
+        let (finish, finishRendering) = AsyncStream<Void>.makeStream()
+        owner.loadViewerMasks = { identifier, _ in
+            didStart.yield(())
+            for await _ in finish { break }
+            return .string(identifier)
+        }
+        let pending = Task { try await owner.viewerMasks(viewer, thread: "fixture") }
+        for await _ in started { break }
+        owner.detachViewer(viewer, thread: "fixture")
+        let replacement = try await owner.attachViewer(viewer, thread: "fixture", project: project, device: driver.device, request: UUID())
+        #expect(replacement["activity"] == .null)
+        finishRendering.finish()
+        await #expect(throws: AppleSimulatorError.noSession) { try await pending.value }
+        #expect(try await owner.viewerMasks(viewer, thread: "fixture") == .string("fixture-iPhone"))
+    }
+    private func fixture(deviceTypeIdentifier: String? = nil) -> (SimulatorCoordinator, SimulatorDriverFixture, ProjectContext, URL) {
         let path = URL(fileURLWithPath: "/private/tmp/MimicSimulatorTests-" + UUID().uuidString), device = UUID()
         let project = ProjectContext(path: path.path, branch: "fixture", commit: "fixture-sha", developerDirectory: "/fixture/Xcode27/Contents/Developer", appleTarget: AppleTarget(path: "Fixture.xcworkspace"))
         let driver = SimulatorDriverFixture(device: device)
-        let owner = SimulatorCoordinator(directory: path, supports: { _ in true }, makeDriver: { driver }, inspect: { $0 }, catalogue: { _ in [.init(id: device, name: "iPhone Fixture", runtime: "iOS 27", state: "Booted")] })
+        let owner = SimulatorCoordinator(directory: path, supports: { _ in true }, makeDriver: { driver }, inspect: { $0 }, catalogue: { _ in [.init(id: device, name: "iPhone Fixture", runtime: "iOS 27", state: "Booted", deviceTypeIdentifier: deviceTypeIdentifier)] })
         owner.currentProject = { project }; return (owner, driver, project, path)
     }
     private func completed(_ owner: SimulatorCoordinator, _ id: UUID) async throws {
@@ -134,11 +312,48 @@ import MimicCore
         let recordID = UUID(), action = try await owner.submit(id: recordID, kind: .action, project: project, device: driver.device, sessionID: descriptor.id, action: .home, revision: revision)
         owner.start(action); try await completed(owner, recordID)
         #expect(owner.records.last?.status == .unknown); #expect(owner.busy); #expect(owner.frame == nil)
+        #expect(owner.descriptor == nil && driver.calls.last == "disconnect")
         _ = try await owner.submit(id: recordID, kind: .action, project: project, device: driver.device, sessionID: descriptor.id, action: .home, revision: revision)
         #expect(driver.calls.filter { $0 == "perform" }.count == 1)
         let restarted = SimulatorCoordinator(directory: path)
         #expect(restarted.busy); #expect(restarted.records.last?.status == .unknown)
-        try await owner.releaseUnknown(recordID); #expect(!owner.busy); #expect(owner.descriptor == nil)
+        driver.failClose = true
+        var scheduledAfterRelease = false
+        owner.schedule = { scheduledAfterRelease = !owner.busy }
+        try await owner.releaseUnknown(recordID)
+        owner.schedule = {}
+        #expect(scheduledAfterRelease && !owner.busy && owner.descriptor == nil)
+        let callsAfterRelease = driver.calls
+        try await owner.releaseUnknown(recordID)
+        #expect(driver.calls == callsAfterRelease)
+        #expect(!driver.calls.contains("close"))
+        let restored = SimulatorCoordinator(directory: path)
+        #expect(restored.activity(recordID)?.status == .unknown)
+        #expect(restored.activity(recordID)?.queueReleased == true)
+        #expect(!restored.busy)
+    }
+
+    @Test(arguments: [SimulatorActivity.Kind.action, .install])
+    func missingObservationAfterAcknowledgementDoesNotBlockBootstrap(kind: SimulatorActivity.Kind) async throws {
+        let (owner, driver, project, path) = fixture()
+        defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
+        let start = try await owner.submit(id: UUID(), kind: .start, project: project, device: driver.device)
+        owner.start(start); try await completed(owner, start.id)
+        let session = try #require(owner.descriptor?.id)
+        driver.actionObservationUnavailable = true
+        driver.captureFailure = .connectionLost
+        let record = try await owner.submit(id: UUID(), kind: kind, project: project, device: driver.device, sessionID: session,
+                                            action: kind == .action ? .home : nil, revision: kind == .action ? 1 : nil)
+        let bootstrap = TaskRecord(action: .bootstrap, project: project)
+        owner.start(record); try await completed(owner, record.id)
+        #expect(owner.activity(record.id)?.status == .failed)
+        #expect(owner.activity(record.id)?.errorCode == "observationUnavailable")
+        #expect(owner.descriptor == nil && driver.calls.last == "disconnect")
+        #expect(driver.calls.filter { $0 == (kind == .action ? "perform" : "install") }.count == 1)
+        let expected = QueuePolicy.Activity.legacy(bootstrap.id)
+        #expect(QueuePolicy.nextActivity(in: [bootstrap], builds: [], simulators: owner.records) == expected)
+        let restored = SimulatorCoordinator(directory: path)
+        #expect(QueuePolicy.nextActivity(in: [bootstrap], builds: [], simulators: restored.records) == expected)
     }
 
     @Test(arguments: [false, true]) func lostSessionStartReleasesQueueWithoutReplay(failStart: Bool) async throws {
@@ -305,6 +520,25 @@ import MimicCore
         let metadata = try await facade.handle(.init(method: "get_state"))
         #expect(!String(decoding: try JSONEncoder().encode(metadata), as: UTF8.self).contains("PRIVATE-ALIAS-TEXT"))
     }
+    @Test func defaultViewerMetadataSharesOneLookupOffMain() async throws {
+        let (owner, _, project, directory) = fixture()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let calls = OSAllocatedUnfairLock(initialState: [Bool]())
+        owner.defaultViewerVersionLookup = {
+            calls.withLock { $0.append(Thread.isMainThread) }
+            return "27.2"
+        }
+        await owner.prepareViewerMetadata(for: project)
+        #expect(calls.withLock { $0 }.isEmpty)
+        async let first: Void = owner.prepareViewerMetadata(for: nil)
+        async let second: Void = owner.prepareViewerMetadata(for: nil)
+        _ = await (first, second)
+        await owner.prepareViewerMetadata(for: nil)
+        #expect(calls.withLock { $0 } == [false])
+        let metadata = owner.viewerMetadata(thread: "unbound", project: nil)
+        #expect(metadata["version"] == .string("27.2") && metadata["visible"] == .bool(true))
+    }
+
     @Test func checkoutViewerManualActionUsesPinnedOwnerAndRejectsHiddenViewer() async throws {
         let (owner, driver, project, path) = fixture()
         let suite = "MimicViewerAction-" + UUID().uuidString
@@ -312,7 +546,7 @@ import MimicCore
         defer { owner.stop(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: path) }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let model = TaskCoordinator(directory: path, simulatorCoordinator: owner, defaults: defaults)
         model.projects = [project]; model.selectedProjectPath = project.path
         let facade = MimicIntegration(model: model, defaults: defaults), viewer = UUID()
@@ -347,7 +581,7 @@ import MimicCore
         defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let first = UUID(), second = UUID()
         let attached = try await owner.attachViewer(first, thread: "first", project: project, device: driver.device, request: UUID())
         let activityID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -377,7 +611,7 @@ import MimicCore
         defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let viewer = UUID()
         let attached = try await owner.attachViewer(viewer, thread: "first", project: project, device: driver.device, request: UUID())
         let activityID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -403,7 +637,7 @@ import MimicCore
         defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let viewer = UUID()
         let attached = try await owner.attachViewer(viewer, thread: "first", project: project, device: driver.device, request: UUID())
         let activityID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -426,7 +660,7 @@ import MimicCore
         owner.currentProject = { project }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let first = UUID(), second = UUID()
         let attached = try await owner.attachViewer(first, thread: "first", project: project, device: driver.device, request: UUID())
         let activityID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -482,7 +716,7 @@ import MimicCore
         owner.currentProject = { project }
         defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
         let workspace = path.appendingPathComponent("Access.xcworkspace"); try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         for (device, thread) in [(first,"first"),(second,"second")] {
             let result = try await owner.attachViewer(UUID(), thread: thread, project: project, device: device, request: UUID())
             let id = try #require(result["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -510,7 +744,7 @@ import MimicCore
         var clock = Date(); owner.now = { clock }
         let workspace = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: workspace, developer: project.developerDirectory!, project: project)
         let first = UUID(), second = UUID()
         let attached = try await owner.attachViewer(first, thread: "same-chat", project: project, device: driver.device, request: UUID())
         let activityID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
@@ -592,7 +826,7 @@ import MimicCore
         defer { owner.stop(); try? FileManager.default.removeItem(at: path) }
         let access = path.appendingPathComponent("Access.xcworkspace")
         try FileManager.default.createDirectory(at: access, withIntermediateDirectories: true)
-        try owner.rememberAccess(workspace: access, developer: project.developerDirectory!)
+        try owner.rememberAccess(workspace: access, developer: project.developerDirectory!, project: project)
         let viewer = UUID(), attached = try await owner.attachViewer(viewer, thread: "first", project: project, device: driver.device, request: UUID())
         let startID = try #require(attached["activity"]["id"].string.flatMap(UUID.init(uuidString:)))
         owner.start(try #require(owner.activity(startID))); try await completed(owner, startID)

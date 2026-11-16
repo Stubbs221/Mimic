@@ -103,7 +103,13 @@ public struct CredentialCIHTTPTransport: CIHTTPTransport {
     public init(session: CICredentialSession, base: any CIHTTPTransport = URLSessionCITransport()) {
         self.session = session; self.base = base
     }
+    public func sendBounded(_ request: URLRequest, maximumBytes: Int) async throws -> CIHTTPResponse {
+        try await send(request, maximumBytes: maximumBytes)
+    }
     public func send(_ request: URLRequest) async throws -> CIHTTPResponse {
+        try await send(request, maximumBytes: nil)
+    }
+    private func send(_ request: URLRequest, maximumBytes: Int?) async throws -> CIHTTPResponse {
         let token: String?
         if let value = request.value(forHTTPHeaderField: "PRIVATE-TOKEN") { token = value }
         else if let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Basic "),
@@ -111,7 +117,9 @@ public struct CredentialCIHTTPTransport: CIHTTPTransport {
                 let colon = value.firstIndex(of: ":") { token = String(value[value.index(after: colon)...]) }
         else { token = nil }
         let leases: [CICredentialSession.Lease] = if let id = CICredentialRequestContext.connectionID { await self.session.leases(matching: token ?? "", connectionID: id) } else { [] }
-        let response = try await self.base.send(request)
+        let response: CIHTTPResponse
+        if let maximumBytes { response = try await self.base.sendBounded(request, maximumBytes: maximumBytes) }
+        else { response = try await self.base.send(request) }
         if response.status == 401 || ((300 ... 399).contains(response.status) && !(request.httpMethod == "POST" && response.status == 303)) {
             await self.session.reject(leases)
         }

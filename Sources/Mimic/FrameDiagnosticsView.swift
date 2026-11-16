@@ -54,7 +54,7 @@ struct FrameDiagnosticsView: NSViewRepresentable {
 final class FrameDiagnosticsNativeView: NSView {
     var tiled = false
     var textScale: CGFloat = 1
-    private var choice = PanelAppearance.legacy
+    private var choice = PanelAppearance.tileGrid
     private let nativeHelp = NativeRetroHelpAnchor()
     private(set) var displayLink: CADisplayLink?
     private(set) var snapshot = FrameDiagnosticsSnapshot()
@@ -68,7 +68,7 @@ final class FrameDiagnosticsNativeView: NSView {
         setAccessibilityIdentifier("footer.performance")
         setAccessibilityLabel(text("diagnostics.accessibility"))
         setAccessibilityHelp(text("diagnostics.help"))
-        nativeHelp.autoresizingMask = [.width, .height]; nativeHelp.message = text("diagnostics.help"); nativeHelp.isHidden = true; addSubview(nativeHelp)
+        nativeHelp.autoresizingMask = [.width, .height]; nativeHelp.message = text("diagnostics.help"); addSubview(nativeHelp)
     }
     required init?(coder: NSCoder) { nil }
     isolated deinit { displayLink?.invalidate(); NotificationCenter.default.removeObserver(self) }
@@ -99,11 +99,11 @@ final class FrameDiagnosticsNativeView: NSView {
     }
     /// Unrelated owner updates must not schedule extra diagnostic redraws.
     func configure(scale: CGFloat, tiled: Bool, choice: PanelAppearance? = nil) {
-        let selection = choice ?? (tiled ? .tileGrid : .legacy)
+        let selection = choice ?? .tileGrid
         guard textScale != scale || self.tiled != tiled || self.choice != selection else { return }
         textScale = scale; self.tiled = tiled; self.choice = selection; needsDisplay = true
         NativeRetroHelpCoordinator.shared.cancel(anchor: nativeHelp)
-        nativeHelp.choice = selection; nativeHelp.scale = scale; nativeHelp.frame = bounds; nativeHelp.isHidden = !selection.isRetro
+        nativeHelp.choice = selection; nativeHelp.scale = scale; nativeHelp.frame = bounds
         updateTrackingAreas()
     }
     func updateSampling() {
@@ -165,23 +165,19 @@ final class FrameDiagnosticsNativeView: NSView {
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        removeAllToolTips()
         trackingAreas.forEach(removeTrackingArea)
-        if choice.isRetro { addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)) }
-        else { addToolTip(bounds, owner: self, userData: nil) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     override func mouseMoved(with event: NSEvent) {
-        guard choice.isRetro else { super.mouseMoved(with: event); return }
         let point = convert(event.locationInWindow, from: nil)
-        let message = view(self, stringForToolTip: 0, point: point, userData: nil)
-        if nativeHelp.message != message { NativeRetroHelpCoordinator.shared.cancel(anchor: nativeHelp); nativeHelp.message = message; NativeRetroHelpCoordinator.shared.pointerEntered(nativeHelp) }
+        nativeHelp.message = help(at: point)
     }
     override func layout() {
         super.layout()
         // A slightly smaller child area wins over the footer's generic help anchor.
         nativeHelp.frame = CGRect(x: 0.5, y: 0.5, width: max(0, bounds.width - 1), height: max(0, bounds.height - 1))
     }
-    @objc func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+    private func help(at point: NSPoint) -> String {
         if graphRect.contains(point) { return graphHelp(at: point) }
         let report = samples.report()
         return text("diagnostics.help") + String(format: "\np95 %.2f · p99 %.2f %@ · >2×: %d (%.0f s)", report.p95MS, report.p99MS, text("diagnostics.ms"), report.overTwoBudgets, report.elapsedSeconds)

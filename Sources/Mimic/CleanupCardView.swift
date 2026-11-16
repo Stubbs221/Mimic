@@ -86,7 +86,7 @@ struct CleanupCardView: View {
         }
         .buttonStyle(TileGridButtonStyle(height: 44 * textScale, horizontalPadding: 6))
         .disabled(!model.canLaunchTool(tool))
-        .mimicActionHelp(effects)
+        .mimicActionHelp(effects, describing: true)
         .accessibilityLabel(title)
         .accessibilityHint(effects)
         .accessibilityIdentifier("cleanup.launch." + tool.rawValue)
@@ -105,14 +105,14 @@ struct CleanupCardView: View {
                 if phase == "running" {
                     let progress = model.cleanupProgress[record.id]
                     MimicProgressBar(value: progress.map { Double($0.completed) / Double($0.total) },
-                                     color: theme.color("accent"), label: text("cleanup.progress"))
+                                     color: theme.color(.progress), label: text("cleanup.progress"))
                         .accessibilityIdentifier("cleanup.progress")
                     if let progress {
                         let counts = String(format: text("cleanup.progress." + progress.unit.rawValue), progress.completed, progress.total)
                         ViewThatFits(in: .horizontal) {
                             Text(counts).fixedSize()
                             Text(String(format: text("cleanup.progress.short"), progress.completed, progress.total))
-                        }.mimicFont(.caption).foregroundStyle(theme.color("muted")).accessibilityLabel(counts)
+                        }.mimicFont(.caption).mimicForeground(.muted).accessibilityLabel(counts)
                     }
                 }
             }
@@ -130,7 +130,7 @@ struct CleanupCardView: View {
 
     private func outcome(_ record: TaskRecord) -> some View {
         let status = text("status." + record.status.rawValue)
-        let color = theme.color(record.status == .succeeded ? "success" : record.status == .cancelled ? "muted" : "error")
+        let color: PanelColorRole = record.status == .succeeded ? .success : record.status == .cancelled ? .muted : .error
         let symbol = record.status == .succeeded ? "checkmark" : record.status == .cancelled ? "minus" : "exclamationmark"
         return VStack(spacing: 8) {
             ViewThatFits(in: .horizontal) {
@@ -139,8 +139,8 @@ struct CleanupCardView: View {
                     Image(systemName: symbol).accessibilityHidden(true)
                     Text(status).mimicFont(.heading).multilineTextAlignment(.center)
                 }
-            }.foregroundStyle(color).accessibilityLabel(status)
-            commandName(record.cleanupTool).mimicFont(.caption).foregroundStyle(theme.color("muted"))
+            }.mimicForeground(color).accessibilityLabel(status)
+            commandName(record.cleanupTool).mimicFont(.caption).mimicForeground(.muted)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("cleanup.result")

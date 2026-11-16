@@ -4,7 +4,7 @@ import SwiftUI
 import MimicCore
 
 private struct PanelAppearanceKey: EnvironmentKey {
-    static let defaultValue = PanelAppearance.legacy
+    static let defaultValue = PanelAppearance.tileGrid
 }
 private struct MimicTextScaleKey: EnvironmentKey {
     static let defaultValue: CGFloat = 1
@@ -21,7 +21,7 @@ extension EnvironmentValues {
 }
 
 /// macOS does not scale ScaledMetric through Dynamic Type. AppKit owns its preferred font.
-/// A shared factor lets text and grid geometry grow together; previews can inject 200%.
+/// A shared factor follows the system text preference across typography and grid geometry.
 struct MimicTextSizingRoot: ViewModifier {
     @Environment(\.mimicTextScale) private var inherited
     @State private var preferred = Self.preferredScale
@@ -32,30 +32,33 @@ struct MimicTextSizingRoot: ViewModifier {
     }
 }
 
-/// Semantic B colors share their source with Web; legacy keeps AppKit's adaptive materials.
+/// Semantic presentation roles share their source with Figma and Web.
 struct MimicTheme: DynamicProperty {
     @Environment(\.mimicPanelAppearance) var appearance
     @Environment(\.colorScheme) private var scheme
-    var tiled: Bool { appearance.usesTileGrid }
     var retro: Bool { appearance.isRetro }
-    var cardRadius: CGFloat { retro ? 0 : tiled ? Self.metric("cardRadius") : 14 }
-    var panelRadius: CGFloat { retro ? 0 : tiled ? Self.metric("panelRadius") : 12 }
-    static func metric(_ key: String) -> CGFloat { PanelDesignTokens.shared.metrics[key]! }
-    func color(_ key: String) -> Color { Color(nsColor: retro ? NativeRetro.color(key, appearance: appearance) : Self.native(key, dark: scheme == .dark)) }
+    var cardRadius: CGFloat { retro ? 0 : Self.metric(.cardRadius) }
+    var panelRadius: CGFloat { retro ? 0 : Self.metric(.panelRadius) }
+    static func metric(_ role: PanelMetric) -> CGFloat { PanelDesignTokens.shared.metric(role) }
+    static func metric(_ key: String) -> CGFloat { metric(PanelMetric(rawValue: key)!) }
+    func color(_ role: PanelColorRole) -> Color { Color(nsColor: Self.resolved(role, appearance: appearance, dark: scheme == .dark)) }
+    static func resolved(_ role: PanelColorRole, appearance: PanelAppearance, dark: Bool) -> NSColor {
+        let hex = Int(PanelDesignTokens.shared.color(role, appearance: appearance, dark: dark).dropFirst(), radix: 16)!
+        return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
     /// Healthy providers retain distinct colors; warnings, stale and unknown stay semantic.
     func usageColor(_ state: AIUsagePace.State, provider: AIProvider) -> Color {
         switch state.severity {
-        case .normal: color(provider == .codex ? "usagePurple" : "usageRose")
-        case .warning: color("warning")
-        case .critical: color("error")
-        case nil: color("muted")
+        case .normal: color(provider == .codex ? .usagePurple : .usageRose)
+        case .warning: color(.warning)
+        case .critical: color(.error)
+        case nil: color(.muted)
         }
     }
     static func native(_ key: String, dark: Bool) -> NSColor {
-        let value = PanelDesignTokens.shared.palettes[dark ? "dark" : "light"]![key]!
-        let hex = Int(value.dropFirst(), radix: 16)!
-        return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        resolved(PanelColorRole(rawValue: key)!, appearance: .tileGrid, dark: dark)
     }
+
     static func adaptive(_ key: String) -> NSColor {
         NSColor(name: nil) { appearance in native(key, dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua) }
     }
@@ -67,8 +70,8 @@ struct MimicAppearanceRoot: ViewModifier {
     func body(content: Content) -> some View {
         content.environment(\.mimicPanelAppearance, store.selection)
             .modifier(MimicTextSizingRoot())
-            .foregroundStyle(Color(nsColor: store.selection.isRetro ? NativeRetro.color("ink", appearance: store.selection) : store.selection == .tileGrid ? MimicTheme.adaptive("ink") : .labelColor))
-            .tint(Color(nsColor: store.selection.isRetro ? NativeRetro.color("accent", appearance: store.selection) : store.selection == .tileGrid ? MimicTheme.adaptive("accent") : .systemIndigo))
+            .foregroundStyle(Color(nsColor: store.selection.isRetro ? NativeRetro.color("ink", appearance: store.selection) : MimicTheme.adaptive("ink")))
+            .tint(Color(nsColor: store.selection.isRetro ? NativeRetro.color("accent", appearance: store.selection) : MimicTheme.adaptive("accent")))
             .preferredColorScheme(store.selection.isRetro ? .light : nil)
             .progressViewStyle(MimicActivityProgressStyle())
     }
@@ -98,17 +101,17 @@ private struct TileGridArtworkStyle: ButtonStyle {
     @State private var hovered = false
     @Environment(\.mimicTextScale) private var textScale
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: MimicTheme.metric("body") * textScale, weight: .medium))
+        configuration.label.font(.system(size: MimicTheme.metric(.body) * textScale, weight: .medium))
             .padding(.horizontal, horizontalPadding).frame(minHeight: height)
-            .foregroundStyle(theme.color(primary || selected ? "paper" : "ink"))
-            .background(theme.color(primary || selected ? "ink" : hovered ? "accentSoft" : "paper"), in: RoundedRectangle(cornerRadius: MimicTheme.metric("controlRadius")))
-            .overlay(RoundedRectangle(cornerRadius: MimicTheme.metric("controlRadius")).strokeBorder(theme.color("ink").opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
+            .foregroundStyle(theme.color(primary || selected ? .paper : .ink))
+            .background(theme.color(primary || selected ? .ink : hovered ? .accentSoft : .paper), in: RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)))
+            .overlay(RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)).strokeBorder(theme.color(.ink).opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.75 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: MimicTheme.metric("controlRadius"))).onHover { hovered = $0 }
+            .contentShape(RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius))).onHover { hovered = $0 }
     }
 }
 
-/// Auxiliary windows keep their native legacy controls and adopt B without replacing content.
+/// Auxiliary windows reuse the same controls without replacing their retained content.
 struct MimicAuxiliaryButtonStyle: PrimitiveButtonStyle {
     var primary = false
     var height: CGFloat = 32
@@ -116,9 +119,7 @@ struct MimicAuxiliaryButtonStyle: PrimitiveButtonStyle {
     private var theme = MimicTheme()
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if theme.retro { Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: min(height, 28))) }
-        else if theme.tiled { Button(configuration).buttonStyle(TileGridButtonStyle(primary: primary, height: height, horizontalPadding: horizontalPadding)) }
-        else if primary { Button(configuration).buttonStyle(.borderedProminent) }
-        else { Button(configuration).buttonStyle(.automatic) }
+        else { Button(configuration).buttonStyle(TileGridButtonStyle(primary: primary, height: height, horizontalPadding: horizontalPadding)) }
     }
 }
 
@@ -129,13 +130,13 @@ private struct MimicFont: ViewModifier {
     private var theme = MimicTheme()
     @Environment(\.mimicTextScale) private var textScale
     func body(content: Content) -> some View {
-        let size = role == .workTitle ? 18 : role == .caption ? MimicTheme.metric("caption") : role == .heading ? MimicTheme.metric("heading") : theme.tiled ? MimicTheme.metric("body") : 12
+        let size = role == .workTitle ? MimicTheme.metric(.workTitle) : role == .caption ? MimicTheme.metric(.caption) : role == .heading ? MimicTheme.metric(.heading) : MimicTheme.metric(.body)
         content.font(theme.retro ? Font(NativeRetro.font(theme.appearance, role: role, bold: weight != nil && weight != .regular, scale: textScale))
-                     : .system(size: size * (theme.tiled ? textScale : 1), weight: weight ?? (role == .heading ? .semibold : .regular)))
+                     : .system(size: size * textScale, weight: weight ?? (role == .heading ? .semibold : .regular)))
     }
 }
 extension View {
-    /// Fixed legacy sizes and scalable B typography share one semantic vocabulary.
+    /// Semantic typography scales with the panel, independently of its visual theme.
     func mimicFont(_ role: MimicFontRole, weight: Font.Weight? = nil) -> some View {
         modifier(MimicFont(role: role, weight: weight))
     }

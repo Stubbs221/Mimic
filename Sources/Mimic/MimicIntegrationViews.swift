@@ -16,16 +16,15 @@ struct JenkinsSettingsView: View {
                              error: self.settings.error.map { text($0.localizationKey) },
                              check: self.settings.check, save: self.settings.save, disconnect: self.settings.disconnect,
                              identifier: "jenkins") {
-                SettingsField(title: text("settings.field.server")) {
-                    TextField(text("ci.server"), text: self.$settings.address).textFieldStyle(.roundedBorder).mimicInput()
-                        .mimicFont(.caption).fixedSize(horizontal: false, vertical: true)
+                SettingsField(title: text("settings.field.server"), connectionControl: true) {
+                    TextField("https://jenkins.example.com", text: self.$settings.address).mimicInput()
                         .accessibilityIdentifier("jenkins.address")
                 }
-                SettingsField(title: text("jenkins.username")) {
+                SettingsField(title: text("jenkins.username"), connectionControl: true) {
                     TextField(text("settings.jenkins.username.placeholder"), text: self.$settings.username).mimicInput().accessibilityIdentifier("jenkins.username")
                 }
                 Text(text("jenkins.username.help")).mimicFont(.caption).foregroundStyle(.secondary)
-                SettingsField(title: text("jenkins.token")) {
+                SettingsField(title: text("jenkins.token"), connectionControl: true) {
                     SecureField(text(self.settings.connection == nil ? "settings.token.placeholder" : "ci.token.replace"), text: self.$settings.enteredToken)
                         .mimicInput().accessibilityIdentifier("jenkins.token")
                 }

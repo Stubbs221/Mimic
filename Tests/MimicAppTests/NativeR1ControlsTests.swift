@@ -112,9 +112,102 @@ import MimicCore
         help.schedule(child, keyboard: true)
         let modern = try #require(help.panel)
         try renderPopup(modern, name: "tooltip-modern-long")
-        #expect(modern.frame.width <= MimicTheme.metric("tooltipMaxWidth"))
+        #expect(modern.frame.width <= MimicTheme.metric(.tooltipMaxWidth))
         #expect(help.handleEvent(try key(53, window: window.windowNumber)) == nil && help.panel == nil)
         #expect(window.firstResponder === control)
+    }
+
+    @Test func tooltipFollowsVisibleMacroPinsInTheRetainedPanelDocument() async throws {
+        let suite = "TooltipMacros-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let profile = try Profile11Fixture.install(directory: directory)
+        let checkout = ProjectContext(path: directory.path, branch: "develop")
+        defaults.set(try JSONEncoder().encode([checkout]), forKey: "projects")
+        defaults.set(checkout.path, forKey: "selectedProject")
+        let model = TaskCoordinator(directory: directory, defaults: defaults, inspectProject: { ($0, [], nil) })
+        model.aiUsage.stop()
+        defer {
+            model.stopAndExit()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try #require(model.setMacroPilotEnabled(true))
+        let preview = try #require(model.macroPilotPreview(for: checkout))
+        model.panelLayout.configure(profile: profile, checkout: checkout.path, macrosAvailable: true)
+        try #require(model.panelLayout.add(.macros))
+        model.returnHome()
+        model.panelVisibilityChanged(true)
+        let presentation = MimicWindowPresentation()
+        presentation.interactive = true
+        let host = NSHostingView(rootView: MimicWindowRoot(presentation: presentation, settings: model.motionSettings, appearance: model.appearance) {
+            MimicPanel(model: model)
+        })
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.main?.visibleFrame)
+        let window = MimicPopover(contentRect: .init(x: screen.minX + 80, y: screen.minY + 80, width: model.appearance.selection.panelWidth, height: 540),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.level = .floating
+        window.appearance = NSAppearance(named: .aqua)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        let help = NativeRetroHelpCoordinator.shared
+        let previousLocation = help.mouseLocation, previousWindowAtPoint = help.windowAtPoint
+        var screenPoint = CGPoint.zero
+        help.mouseLocation = { screenPoint }
+        help.windowAtPoint = { _, _ in window.windowNumber }
+        defer {
+            help.hide()
+            help.mouseLocation = previousLocation
+            help.windowAtPoint = previousWindowAtPoint
+            window.contentView = nil
+            window.close()
+        }
+        try await settle(host)
+        let scroll = try #require(descendants(host).compactMap { $0 as? NSScrollView }.first { $0.identifier?.rawValue == "page.home" })
+        model.scrollPanel(to: PanelBlockKind.macros.scrollID, source: .keyboard)
+        try await settle(host)
+        try #require(scroll.contentView.bounds.minY > 0)
+
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let anchors = descendants(host).compactMap { $0 as? NativeRetroHelpAnchor }
+        // Sample the tile's solid fill away from its emoji and corners. The rendered position
+        // is independent of the tooltip geometry and follows the fixture's actual scroll layout.
+        func pointOnPin(_ pin: MacroPreviewModel.Entry, leadingX: CGFloat) throws -> CGPoint {
+            let pixelScale = CGFloat(image.pixelsWide) / host.bounds.width
+            let x = Int(leadingX * pixelScale)
+            let rgb = pin.appearance.tone.previewRGB
+            let matches = (0..<image.pixelsHigh).filter { y in
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                // The WindowServer can convert the fixture through the display color profile.
+                return abs(color.redComponent * 255 - CGFloat((rgb >> 16) & 255)) < 20 &&
+                    abs(color.greenComponent * 255 - CGFloat((rgb >> 8) & 255)) < 20 &&
+                    abs(color.blueComponent * 255 - CGFloat(rgb & 255)) < 20
+            }
+            let y = try #require(matches.isEmpty ? nil : matches[matches.count / 2])
+            return host.convert(CGPoint(x: leadingX, y: CGFloat(y) / pixelScale), to: nil)
+        }
+        func move(to pin: MacroPreviewModel.Entry, leadingX: CGFloat) throws {
+            screenPoint = window.convertPoint(toScreen: try pointOnPin(pin, leadingX: leadingX))
+            let anchor = try #require(anchors.first { $0.tracksLocalPointer && $0.message == pin.title })
+            anchor.trackLocalPointer(at: CGPoint(x: 6, y: 22))
+        }
+        let pins = try #require(preview.state.pins.ids.count >= 2 ? Array(preview.state.pins.ids.prefix(2)) : nil)
+        let pin = try #require(preview.entry(pins[0]))
+        try move(to: pin, leadingX: 34)
+        #expect(help.target?.message == pin.title)
+        try await Task.sleep(for: .milliseconds(560))
+        let panel = try #require(help.panel)
+        #expect(panel.parent === window && panel.level == window.level && panel.ignoresMouseEvents)
+        try renderPopup(panel, name: "tooltip-macro-pin")
+        let next = try #require(preview.entry(pins[1]))
+        try move(to: next, leadingX: 85)
+        #expect(help.panel != nil && help.target?.message == next.title)
+        screenPoint.x = window.frame.maxX + 15
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(help.panel == nil)
     }
 
     @Test func retainedPlainSecureAndMultilineEditorsSurviveFourThemes() async throws {
@@ -175,7 +268,7 @@ import MimicCore
     @Test func controlsRenderAtBothScalesAndLargeText() async throws {
         let output = URL(fileURLWithPath: "/private/tmp/MimicNativeR1Controls-20261013/renders")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for appearance in [PanelAppearance.tileGrid, .legacy, .windows95, .windowsXP] {
+        for appearance in [PanelAppearance.tileGrid, .windows95, .windowsXP] {
             for scale in [CGFloat(1), 1.4] {
                 let host = NSHostingView(rootView: R1ControlsFixture(state: R1ControlsState()).environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, scale).foregroundStyle(appearance.isRetro ? Color.black : Color.primary).frame(width: 440, height: 300).padding(16).background(Color(nsColor: appearance.isRetro ? NativeRetro.color("surface", appearance: appearance) : .windowBackgroundColor)))
                 let window = window(host, width: 472, height: 332); defer { window.contentView = nil; window.close() }
@@ -214,7 +307,7 @@ import MimicCore
         model.activeProfile = try Profile11Fixture.snapshot(directory: root); model.generatorName = "МодульПлатёжногоПрофиляРазработчика"
         let output = URL(fileURLWithPath: "/private/tmp/MimicNativeR1Controls-20261013/renders")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid, .legacy] {
+        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
             model.appearance.select(appearance)
             for scale in [CGFloat(1), 1.4] {
                 let pages: [(String, AnyView)] = [

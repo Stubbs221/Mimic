@@ -17,12 +17,14 @@ struct CICredentialAccessView: View {
 
     var body: some View {
         if let failure = self.session.failures[self.id] {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(self.service + " · " + text(failure.localizationKey)).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: MimicMetrics.small) {
+                Text((self.alwaysShow ? "" : self.service + " · ") + text(failure.localizationKey))
+                    .mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
                 if failure == .missing, let openSettings {
-                    Button(text("settings"), action: openSettings)
+                    Button(text("settings"), action: openSettings).buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
                 } else {
-                    Button(text("credentials.allow")) { Task { await self.action() } }
+                    Button(text("ci.connection.requestAccess")) { Task { await self.action() } }
+                        .buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
                         .disabled(self.session.granting.contains(self.id))
                 }
             }.mimicFont(.caption)

@@ -86,7 +86,8 @@ import XcodeMCPTransport
     /// Native authorization handshake for an explicit project only. Apple may wait for user approval.
     /// A CLI `mcp-server open` does not authorize this client; this call uses the same MCP connection.
     public func authorize(workspace: URL) async throws {
-        guard self.workspaceAccessSupported, workspace.isFileURL, workspace.path.hasPrefix("/"), ["xcworkspace", "xcodeproj"].contains(workspace.pathExtension), FileManager.default.fileExists(atPath: workspace.path) else { throw AppleSimulatorError.arguments }
+        guard self.workspaceAccessSupported else { throw SimulatorConnectionDiagnostic(step: .authorize, category: .unsupported) }
+        guard workspace.isFileURL, workspace.path.hasPrefix("/"), ["xcworkspace", "xcodeproj"].contains(workspace.pathExtension), FileManager.default.fileExists(atPath: workspace.path) else { throw AppleSimulatorError.arguments }
         let result = try await self.call("XcodeOpenWorkspace", ["path": .string(workspace.path)])
         guard let identifier = result["workspaceIdentifier"].string, !identifier.isEmpty, identifier.utf8.count <= 4096 else { throw AppleSimulatorError.invalidResponse }
         if let path = result["workspacePath"].string {
@@ -114,27 +115,44 @@ import XcodeMCPTransport
     }
 
     private func call(_ name: String, _ arguments: [String: BridgeValue]) async throws -> BridgeValue {
-        guard let client = self.client, (self.supportedTools.contains(name) || name == "XcodeOpenWorkspace" && self.workspaceAccessSupported) else { throw AppleSimulatorError.unsupported }
+        let step: SimulatorConnectionDiagnostic.Step = name == "XcodeOpenWorkspace" ? .authorize : name == "DeviceInteractionSynthesize" ? .capture : .startSession
+        guard let client = self.client, (self.supportedTools.contains(name) || name == "XcodeOpenWorkspace" && self.workspaceAccessSupported) else {
+            throw SimulatorConnectionDiagnostic(step: step, category: .unsupported)
+        }
         self.sequence += 1
-        let values = try JSONDecoder().decode([String: Value].self, from: JSONEncoder().encode(arguments))
-        let request = try await client.send(CallTool.request(id: .number(self.sequence), .init(name: name, arguments: values)))
-        let deadline = Task { try? await Task.sleep(for: .seconds(name == "DeviceInteractionInstallAndRun" ? 1800 : name == "XcodeOpenWorkspace" ? 600 : 120)); if !Task.isCancelled { await client.disconnect() } }
-        defer { deadline.cancel() }
-        let result: CallTool.Result
-        do { result = try await request.value }
+        do {
+            let values = try JSONDecoder().decode([String: Value].self, from: JSONEncoder().encode(arguments))
+            let request = try await client.send(CallTool.request(id: .number(self.sequence), .init(name: name, arguments: values)))
+            let timeout: Duration = switch name {
+            case "DeviceInteractionInstallAndRun": .seconds(1800)
+            case "XcodeOpenWorkspace": .seconds(600)
+            // Leave time for local teardown and persistence before the panel's 30-second bridge timeout.
+            case "DeviceInteractionEndSession": .seconds(10)
+            default: .seconds(120)
+            }
+            let deadline = Task {
+                try? await Task.sleep(for: timeout)
+                if !Task.isCancelled { await client.disconnect() }
+            }
+            defer { deadline.cancel() }
+            let result = try await request.value
+            guard result.isError != true else {
+                let body = result.content.compactMap { content -> String? in if case let .text(value, _, _) = content { value } else { nil } }.joined(separator: "\n")
+                let diagnostic = SimulatorConnectionDiagnostic.nativeFailure(step: step, text: body)
+                self.failureCategory = "native_tool_error:" + diagnostic.category.rawValue
+                throw diagnostic
+            }
+            if let structured = result.structuredContent { return try BridgeValue.encode(structured) }
+            let body = result.content.compactMap { content -> String? in if case let .text(value, _, _) = content { value } else { nil } }.joined(separator: "\n")
+            do { return try JSONDecoder().decode(BridgeValue.self, from: Data(body.utf8)) }
+            catch {
+                self.failureCategory = "non_json_tool_content"
+                throw SimulatorConnectionDiagnostic(step: step, category: .invalidResponse)
+            }
+        } catch let diagnostic as SimulatorConnectionDiagnostic { throw diagnostic }
         catch {
             self.failureCategory = "rpc_failure"
-            throw error
+            throw SimulatorConnectionDiagnostic(step: step, category: .transport)
         }
-        guard result.isError != true else {
-            let body = result.content.compactMap { content -> String? in if case let .text(value, _, _) = content { value.lowercased() } else { nil } }.joined(separator: "\n")
-            let markers = ["permission", "access", "approve", "denied", "workspace", "device", "simulator", "session", "unavailable", "failed", "not found", "invalid", "timeout", "agent", "identifier", "unique", "already", "boot", "xcode", "tool", "enable"]
-            self.failureCategory = "native_tool_error:" + markers.filter { body.contains($0) }.joined(separator: ",")
-            throw AppleSimulatorError.connectionLost
-        }
-        if let structured = result.structuredContent { return try BridgeValue.encode(structured) }
-        let body = result.content.compactMap { content -> String? in if case let .text(value, _, _) = content { value } else { nil } }.joined(separator: "\n")
-        do { return try JSONDecoder().decode(BridgeValue.self, from: Data(body.utf8)) }
-        catch { self.failureCategory = "non_json_tool_content"; throw error }
     }
 }

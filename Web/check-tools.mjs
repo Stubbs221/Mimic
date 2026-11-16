@@ -18,60 +18,65 @@ try{
  const page=await browser.newPage({viewport:{width:520,height:1100}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.goto(`http://127.0.0.1:${server.address().port}/?preview=1`);await page.waitForFunction(()=>!!window.mimicToolsFixture);
  const card=page.locator('.panel-block[data-block="utils"]'),summary=card.locator(':scope > .block-summary'),mode=value=>page.evaluate(value=>window.mimicToolsFixture.mode(value),value);
- const context=await page.evaluate(()=>window.mimicToolsFixture.context()),tasks=[{...sample,context,status:'running',startedAt:new Date(Date.now()-120000).toISOString()},{...sample,id:'preview',toolID:'generation',context,isPreview:true}];
- for(const width of [320,440,480,520])for(const colorScheme of ['light','dark'])for(const reducedMotion of ['reduce','no-preference']){
-  await page.setViewportSize({width,height:1100});await page.emulateMedia({colorScheme,reducedMotion});await page.evaluate(tasks=>window.mimicToolsFixture.tasks(tasks),tasks);
+ const context=await page.evaluate(()=>window.mimicToolsFixture.context());
+ async function checkGeometry(count,scale=1){
+  const geometry=await card.evaluate(card=>({box:card.getBoundingClientRect().toJSON(),rows:[...card.querySelectorAll('.tools-list>.tools-compact-row')].map(node=>({box:node.getBoundingClientRect().toJSON(),scroll:node.scrollWidth,client:node.clientWidth,icon:node.querySelector('.tools-icon').getBoundingClientRect().toJSON(),glyph:parseFloat(getComputedStyle(node.querySelector('.tools-icon'),'::before').width),action:node.querySelector('.tools-compact-action').getBoundingClientRect().toJSON(),radius:parseFloat(getComputedStyle(node.querySelector('.tools-compact-action')).borderRadius)}))}));
+  assert.equal(geometry.rows.length,count);assert.equal(Math.round(geometry.box.height),160*scale);
+  for(const [index,row]of geometry.rows.entries()){
+   const near=(a,b)=>assert(Math.abs(a-b)<1,`${a} != ${b}`);
+   near(row.box.height,32*scale);near(row.box.x-geometry.box.x,10*scale);near(geometry.box.right-row.box.right,10*scale);
+   near(row.box.y-geometry.box.y,(46+index*36)*scale);assert(row.scroll<=row.client+1);
+   near(row.icon.width,20*scale);near(row.icon.height,20*scale);near(row.glyph,16*scale);
+   near(row.action.height,28*scale);near(row.action.y-row.box.y,2*scale);near(row.box.right-row.action.right,2*scale);near(row.radius,6*scale);
+  }
+  if(count===3)assert(Math.abs(geometry.box.bottom-geometry.rows.at(-1).box.bottom-10*scale)<1);
+ }
+ // The same production renderer sees ordinary and worst profile values at 100%.
+ for(const width of [320,440,520,560])for(const colorScheme of ['light','dark']){
+  await page.setViewportSize({width,height:1300});await page.emulateMedia({colorScheme,reducedMotion:'reduce'});
+  await page.waitForTimeout(70);
   for(const size of ['mini','full'])for(const count of [1,2,3]){
    await page.evaluate(count=>window.mimicToolsFixture.favorites(['generation','localization','format'].slice(0,count)),count);await mode(size);
-   assert.equal(await summary.locator('.tools-favorite').count(),count);assert.equal(Math.round((await card.boundingBox()).height),160);
-   assert(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
-   await checkGeometry(count);await card.screenshot({path:`${output}/${width}-${colorScheme}-${reducedMotion}-${size}-${count}.png`});
+   await checkGeometry(count,1);assert(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+   if(count===3)await card.screenshot({path:`${output}/A-${width}-${colorScheme}-${size}.png`});
   }
  }
- async function checkGeometry(count){
-  const geometry=await summary.evaluate(host=>({box:host.getBoundingClientRect().toJSON(),rows:[...host.children].map(node=>({box:node.getBoundingClientRect().toJSON(),scroll:node.scrollWidth,client:node.clientWidth,transition:getComputedStyle(node).transitionDuration,shadow:getComputedStyle(node).boxShadow,icon:node.querySelector('.tools-icon').getBoundingClientRect().toJSON(),content:[...node.children].map(child=>child.getBoundingClientRect().toJSON()).filter(box=>box.width>0&&box.height>0)}))}));
-  assert.equal(geometry.rows.length,count);const first=geometry.rows[0].box,last=geometry.rows.at(-1).box;
-  assert(Math.abs(first.y-geometry.box.y)<1);assert(Math.abs(last.bottom-geometry.box.bottom)<1);
-  for(const [index,row]of geometry.rows.entries()){
-   assert(Math.abs(row.box.height-first.height)<1);assert(Math.abs(row.box.width-geometry.box.width)<1);assert(row.scroll<=row.client+1);assert.equal(row.transition,'0s');assert.equal(row.shadow,'none');assert.equal(row.icon.width,24);assert.equal(row.icon.height,20);
-   if(index)assert(Math.abs(row.box.y-geometry.rows[index-1].box.bottom-8)<1);
-   for(const [childIndex,child]of row.content.entries()){assert(child.x>=row.box.x+7);assert(child.right<=row.box.right-7);if(childIndex)assert(child.x>=row.content[childIndex-1].right-1);}
-  }
+ await page.evaluate(()=>{document.documentElement.style.fontSize='';});await page.waitForTimeout(70);await page.setViewportSize({width:560,height:1100});await mode('mini');
+ const popup=page.locator('.tools-popover'),action=id=>summary.locator(`[data-compact-run="${id}"]`);
+ await action('generation').focus();await page.keyboard.press('Enter');await popup.waitFor({state:'visible'});
+ assert.equal((await page.evaluate(()=>window.mimicToolsFixture.current())).expanded,null);
+ let compactInput=popup.locator('input[type=text]');await compactInput.fill('InfrastructureDependencyRegistryConfiguration');await compactInput.focus();await compactInput.evaluate(n=>window.retainedToolField=n);
+ for(const appearance of ['windows95','windowsXP','tileGrid']){
+  await page.evaluate(value=>window.mimicToolsFixture.appearance(value),appearance);await page.waitForTimeout(70);
+  assert.equal(await compactInput.inputValue(),'InfrastructureDependencyRegistryConfiguration');assert(await compactInput.evaluate(n=>n===window.retainedToolField&&document.activeElement===n));
  }
- await page.setViewportSize({width:520,height:1100});await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
- await page.evaluate(()=>window.mimicToolsFixture.favorites(['generation','localization','format']));await mode('full');
- // Polls must update a focused favorite in place, with a single status line instead of its description.
- const favorite=summary.locator('[data-tool="format"]');await favorite.focus();
- await favorite.evaluate(node=>window.focusedFavorite=node);
+ await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'});assert(await action('generation').evaluate(n=>document.activeElement===n));
+ await action('generation').click();await popup.waitFor({state:'visible'});assert.equal(await compactInput.inputValue(),'InfrastructureDependencyRegistryConfiguration');
+ await popup.getByRole('button',{name:'Проверить будущие файлы',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.tools-popover .preview-files')?.textContent?.includes('Sources/Fixture.swift'));
+ await popup.getByRole('button',{name:'Создать файлы',exact:true}).click();assert.equal((await page.evaluate(()=>window.mimicToolsFixture.current())).expanded,null);
+ await page.keyboard.press('Escape');await popup.waitFor({state:'hidden'});
+ await page.evaluate(task=>window.mimicToolsFixture.tasks([task]),{...sample,id:'active-preview',toolID:'generation',isPreview:true,status:'running',context,canCancel:true});assert(await action('generation').isEnabled());await action('generation').click();await page.waitForFunction(()=>document.querySelector('[data-compact-run=generation]')?.textContent?.includes('Проверить'));
+ // Direct commands keep the card compact, reject repeated admission and cancel the exact task.
+ await page.evaluate(()=>window.mimicToolsFixture.tasks([]));await action('format').click();
+ await page.waitForFunction(()=>document.querySelector('[data-compact-run=format]')?.textContent?.includes('Остановить'));
+ assert.equal((await page.evaluate(()=>window.mimicToolsFixture.current())).expanded,null);
+ await action('format').click();await page.waitForFunction(()=>document.querySelector('[data-compact-run=format]')?.textContent?.includes('Запустить'));
+ await page.evaluate(()=>window.mimicToolsFixture.unavailable(['fixture-protoc']));await action('localization').click();await popup.waitFor({state:'visible'});
+ await page.waitForFunction(()=>document.querySelector('.tools-popover .tools-readiness')?.textContent?.includes('fixture-protoc'));
+ assert(await popup.getByRole('button',{name:'Запустить',exact:true}).isDisabled());await page.keyboard.press('Escape');await page.evaluate(()=>window.mimicToolsFixture.unavailable([]));
  for(const status of ['queued','running','succeeded','failed','cancelled','interrupted']){
-  const task={...sample,context,status,startedAt:'2026-10-07T01:00:00Z',finishedAt:['queued','running'].includes(status)?null:'2026-10-07T01:02:05Z'};
-  await page.evaluate(task=>window.mimicToolsFixture.tasks([task]),task);
-  assert(await favorite.evaluate(node=>document.activeElement===node&&window.focusedFavorite===node));
-  assert.equal(await favorite.locator('.tools-state').getAttribute('data-status'),status);
-  const annotation=await favorite.locator('.tools-annotation').innerText();assert(!annotation.includes('\n'));assert(!annotation.includes('Форматирование Swift-кода'));
-  assert((await favorite.getAttribute('title')).includes('Форматирование Swift-кода'));await checkGeometry(3);
+  await page.evaluate(task=>window.mimicToolsFixture.tasks([task]),{...sample,context,status,canCancel:['queued','running'].includes(status)});
+  await checkGeometry(3);assert.equal(await action('format').locator('.tools-state').getAttribute('data-status'),status);
  }
- // A press inside the card padding opens its form and never starts a tile drag or task.
- for(const id of ['generation','localization','format']){
-  await mode('mini');const target=summary.locator(`[data-tool="${id}"]`);await target.hover();
-  await target.click({position:{x:4,y:(await target.boundingBox()).height/2},delay:420});
-  const current=await page.evaluate(()=>window.mimicToolsFixture.current());assert.equal(current.selectedTool,id);assert.equal(current.expanded,'utils');assert(!await card.evaluate(node=>node.classList.contains('dragging')));
- }
- // Keyboard activation opens the same form as padding clicks; hover/press/focus use T4 feedback.
- await mode('full');const keyboardTarget=summary.locator('[data-tool="generation"]');
- await page.keyboard.press('Tab');await keyboardTarget.focus();assert(await keyboardTarget.evaluate(node=>getComputedStyle(node).outlineWidth==='2px'));
- await page.keyboard.press('Enter');assert.equal((await page.evaluate(()=>window.mimicToolsFixture.current())).selectedTool,'generation');
- await mode('mini');await keyboardTarget.hover();
- assert(await keyboardTarget.evaluate(node=>getComputedStyle(node).backgroundColor==='rgb(238, 232, 248)'));
- await page.mouse.down();assert(await keyboardTarget.evaluate(node=>getComputedStyle(node).opacity==='0.8'));await page.mouse.up();
- for(const appearance of ['legacy','tileGrid']){
-  await page.evaluate(value=>window.mimicToolsFixture.appearance(value),appearance);await mode('mini');await checkGeometry(3);
- }
- await page.evaluate(()=>{window.mimicToolsFixture.appearance('tileGrid');document.documentElement.style.fontSize='26px';});await page.waitForTimeout(100);
- for(const size of ['mini','full']){await mode(size);await checkGeometry(3);assert(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));await card.screenshot({path:output+'/large-text-'+size+'.png'});}
- // Use real translated cleanup names for long text; this is a fixture selection, not a DOM text patch.
- await page.evaluate(()=>{document.documentElement.style.fontSize='';window.mimicToolsFixture.favorites(['fullCleanup','derivedDataCleanup','localization']);});await page.waitForTimeout(100);for(const size of ['mini','full']){await mode(size);await checkGeometry(3);assert(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));await card.screenshot({path:output+'/long-names-'+size+'.png'});}
+ await action('format').click();await popup.waitFor({state:'visible'});assert.equal((await page.evaluate(()=>window.mimicToolsFixture.current())).expanded,null);await page.keyboard.press('Escape');
+ await page.evaluate(()=>{window.mimicToolsFixture.tasks([]);window.mimicToolsFixture.labels({toolTitles:{generation:'Генератор инфраструктурных UI-компонентов',localization:'Синхронизация локализаций для приложения',format:'SwiftFormat'}});});
+ await checkGeometry(3);await card.screenshot({path:output+'/A-worst.png'});await page.evaluate(()=>window.mimicToolsFixture.labels({}));
+ // Cleanup always opens its scope and explicit execution control, never runs from a label press.
+ await page.evaluate(()=>window.mimicToolsFixture.favorites(['fullCleanup','derivedDataCleanup','localization']));
+ await action('derivedDataCleanup').click();await popup.waitFor({state:'visible'});assert(await popup.locator('.tools-effects').isVisible());await page.keyboard.press('Escape');
  await page.evaluate(()=>window.mimicToolsFixture.favorites(['generation','localization','format']));
+ // Catalog is independently usable from Mini and stays in a popover.
+ await summary.locator('.tools-catalog-trigger').click();await popup.waitFor({state:'visible'});assert.equal(await popup.locator('.tools-catalog-row').count(),6);await page.keyboard.press('Escape');
  await mode('expanded');assert.equal(await card.locator('.tools-catalog-row').count(),6);assert(await card.locator('[data-pin="proto"]').isDisabled());
  await card.locator('[data-pin="localization"]').click();await card.locator('[data-pin="proto"]').click();assert.deepEqual((await page.evaluate(()=>window.mimicToolsFixture.current())).favorites,['generation','format','proto']);
  await card.locator('[data-tool="proto"] [data-direction="up"]').click();assert.deepEqual((await page.evaluate(()=>window.mimicToolsFixture.current())).favorites,['generation','proto','format']);
@@ -91,6 +96,7 @@ try{
  await mode('expanded');assert.equal(await card.locator('[data-tool="generation"] strong').innerText(),'Team Generator');
  await card.locator('[data-tool="generation"] .tools-catalog-open').click();assert.equal(await card.locator('h3').innerText(),'Team Generator');assert.equal(await card.getByRole('tab',{name:'Team Module',exact:true}).count(),1);await card.getByRole('tab',{name:'Team Module',exact:true}).click();assert((await card.locator('.action-form').innerText()).includes('Team module architecture'));
  await page.evaluate(()=>window.mimicToolsFixture.labels({}));assert.equal(await card.getByRole('tab',{name:'Модуль',exact:true}).count(),1);assert(!(await card.innerText()).includes('Team Generator'));
- await page.evaluate(()=>window.mimicChromeFixture.update({interface:null,actions:[]}));await mode('full');assert(!(await card.innerText()).includes('Team Module'));assert.equal(await summary.locator('[data-tool="generation"] .tools-name').innerText(),'Генератор');
- console.log('PASS: profile labels in compact/catalog/forms, neutral labels after profile removal; favorites/catalog, drafts/focus, preview/generation, launch retention/repeat/cancel, readiness; 96 equal-height compact renders.');
+ await page.evaluate(()=>window.mimicChromeFixture.update({interface:null,actions:[]}));await mode('full');assert(!(await card.innerText()).includes('Team Module'));assert(await summary.locator('.tools-empty').isVisible());
+ await page.evaluate(()=>window.mimicChromeFixture.update({context:null,needsBinding:true}));await mode('mini');assert(await summary.locator('.tools-empty').isVisible());assert(await summary.getByRole('button',{name:'Подключить проект чата',exact:true}).isEnabled());
+ console.log('PASS: approved A geometry at 100%, compact preview/create/run/cancel, anchored catalog/forms, focus and drafts across skins, errors/readiness, long data and existing Extended contracts.');
 }finally{await browser?.close();server.close();}

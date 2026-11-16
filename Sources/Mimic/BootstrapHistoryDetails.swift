@@ -7,7 +7,7 @@ import AppKit
 import SwiftUI
 import MimicCore
 
-/// Actions and technical fields share a footer, with a vertical fallback for long labels.
+/// Task actions precede the technical disclosure and wrap within the same history row.
 struct BootstrapDetailsFooter<Actions: View>: View {
     @ObservedObject var model: TaskCoordinator
     let record: TaskRecord
@@ -17,14 +17,8 @@ struct BootstrapDetailsFooter<Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    self.actions().fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 8)
-                    self.disclosure.fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: 8) { self.actions(); self.disclosure }
-            }
+            self.actions()
+            self.disclosure
             MimicCollapse(expanded: self.technicalExpanded, source: self.source) {
                 TaskTechnicalData(model: self.model, record: self.record).content
             }
@@ -36,41 +30,41 @@ struct BootstrapDetailsFooter<Actions: View>: View {
             Label(text("task.technical"), systemImage: self.technicalExpanded ? "chevron.down" : "chevron.right")
                 .mimicFont(.caption).foregroundStyle(.secondary)
         }.buttonStyle(.plain).accessibilityValue(disclosureValue(self.technicalExpanded))
-            .accessibilityIdentifier("task.technical")
+            .accessibilityIdentifier("task.technical").background(PanelControlRegion())
     }
 }
 
 /// The enclosing history row owns the header. This screen never borrows the card's renderer.
 struct BootstrapHistoryDetails: View {
+    private var theme = MimicTheme()
     @ObservedObject var model: TaskCoordinator
     let record: TaskRecord
     private var live: Bool { [.queued, .running].contains(self.record.status) }
     private var failed: Bool { [.failed, .interrupted].contains(self.record.status) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
+            Rectangle().fill(theme.color(.line)).frame(height: 1).accessibilityHidden(true)
             if self.record.status == .running {
-                BootstrapExecutionProgress(model: self.model, record: self.record, showClock: false)
+                BootstrapExecutionProgress(model: self.model, record: self.record, showClock: false, showCount: true)
             } else if self.record.status == .queued {
-                BootstrapPreparationView(model: self.model, record: self.record, showCancel: false, showRetryActions: false)
+                BootstrapStateText(model: self.model, record: self.record, compact: true)
             }
             if let error = self.record.error {
-                Text(DiagnosticText.clean(error)).mimicFont(.caption).foregroundStyle(.orange)
+                Text(DiagnosticText.clean(error)).mimicFont(.caption).mimicForeground(.warning)
                     .lineLimit(2).mimicHelp(error).textSelection(.enabled)
             }
             BootstrapHistoryTerminal(model: self.model, record: self.record).id(self.record.id)
-                .frame(height: 240).clipShape(RoundedRectangle(cornerRadius: 10)).mimicImmediate()
+                .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10)).mimicImmediate()
+                .id("terminal." + self.record.id.uuidString)
             BootstrapDetailsFooter(model: self.model, record: self.record) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { self.actions }.fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 8) { self.actions }
-                }
+                MimicActionLayout { self.actions }
             }
             if self.model.analysis.sessions[self.record.id] != nil {
                 MimicDisclosure(isExpanded: Binding(get: { self.model.expandedAnalysisIDs.contains(self.record.id) }, set: { value in
                     if value { self.model.expandedAnalysisIDs.insert(self.record.id) }
                     else { self.model.expandedAnalysisIDs.remove(self.record.id) }
-                })) {
+                }), help: text("ai.analysis")) {
                     AnalysisView(model: self.model, id: self.record.id)
                 } label: { Text(text("ai.analysis")).mimicFont(.body, weight: .semibold) }
                 .accessibilityIdentifier("task.analysis.disclosure")
@@ -92,7 +86,7 @@ struct BootstrapHistoryDetails: View {
                     self.model.expandedAnalysisIDs.insert(self.record.id)
                 }.buttonStyle(BootstrapControlStyle(primary: true)).accessibilityIdentifier("task.analyze")
             }
-            Button(taskRepeatTitle(self.record)) { self.model.repeatTask(self.record) }
+            Button(text("repeat")) { self.model.repeatTask(self.record) }
                 .buttonStyle(BootstrapControlStyle(primary: !self.failed))
                 .disabled(self.model.switchingBranch || self.model.bootstrapLocked).accessibilityIdentifier("task.repeat")
         }
@@ -118,6 +112,9 @@ private struct BootstrapHistoryTerminal: View {
         self._session = StateObject(wrappedValue: BootstrapTerminalSession(model: model, record: record, replay: model.terminalSnapshot(id: record.id)))
     }
     var body: some View {
-        BootstrapTaskTerminal(model: self.model, record: self.record, visible: true, fontSize: 12, session: self.session)
+        BootstrapTaskTerminal(model: self.model, record: self.record, visible: true, fontSize: 12,
+                              contentInset: 16, viewportHeight: 240, compactUnavailable: self.record.status == .failed,
+                              focusRequest: self.model.terminalFocusTaskID == self.record.id ? self.model.terminalFocusRequest : nil,
+                              session: self.session)
     }
 }

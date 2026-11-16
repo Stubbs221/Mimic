@@ -25,6 +25,9 @@
       "softSurface": "#f6f8f4",
       "branchLocal": "#6647a6",
       "branchOrigin": "#146e61",
+      "inputLine": "#dfddd9",
+      "title": "#252637",
+      "progress": "#6550d7",
       "tooltipBackground": "#191b1d",
       "tooltipForeground": "#ffffff",
       "tooltipBorder": "#303236"
@@ -51,6 +54,9 @@
       "softSurface": "#303731",
       "branchLocal": "#c4adf2",
       "branchOrigin": "#66d4c2",
+      "inputLine": "#454554",
+      "title": "#f4f1eb",
+      "progress": "#b4a1ff",
       "tooltipBackground": "#191b1d",
       "tooltipForeground": "#ffffff",
       "tooltipBorder": "#51545b"
@@ -58,7 +64,6 @@
   },
   "metrics": {
     "panelWidth": 560,
-    "legacyPanelWidth": 520,
     "cardRadius": 18,
     "panelRadius": 28,
     "controlRadius": 10,
@@ -72,8 +77,32 @@
     "dragHoldMS": 180,
     "dragResizeMS": 250,
     "dragGeometryMS": 160,
+    "compactPanelWidth": 520,
+    "spaceSmall": 4,
     "spaceMedium": 8,
+    "controlHeight": 32,
+    "compactControlHeight": 28,
+    "focusWidth": 2,
     "borderWidth": 1,
+    "workTitle": 18,
+    "rowRadius": 8,
+    "cardWidth": 320,
+    "cardInsetTop": 10,
+    "cardInsetLeading": 12,
+    "cardInsetBottom": 12,
+    "cardInsetTrailing": 12,
+    "footerHeight": 76,
+    "toolCardInset": 10,
+    "toolHeaderHeight": 20,
+    "toolHeaderGap": 16,
+    "toolRowHeight": 32,
+    "toolRowGap": 4,
+    "toolActionInset": 2,
+    "toolBadgeSize": 20,
+    "toolGlyphSize": 16,
+    "toolActionWidth": 96,
+    "toolQuietActionWidth": 84,
+    "toolTitleWidth": 112,
     "tooltipRadius": 12,
     "tooltipPaddingX": 12,
     "tooltipPaddingY": 7,
@@ -83,33 +112,168 @@
     "tooltipHoverMS": 500,
     "tooltipWarmMS": 400
   },
+  "library": {
+    "version": 1,
+    "fileKey": "o9AqIjheNVu8aSKouvR6OI",
+    "sourceFileKey": "JV8M5FNn84pch8LvBk4sXv",
+    "modes": [
+      "bLight",
+      "bDark",
+      "windows95",
+      "windowsXP"
+    ]
+  },
   "retroPalettes": {
     "windows95": {
+      "paper": "#c0c0c0",
+      "surface": "#c0c0c0",
+      "raised": "#ffffff",
+      "ink": "#000000",
+      "muted": "#6d6d6d",
+      "line": "#808080",
+      "accent": "#000080",
+      "accentSoft": "#dfdfdf",
+      "onAccent": "#ffffff",
+      "success": "#000080",
+      "warning": "#806000",
+      "error": "#800000",
+      "terminal": "#000000",
+      "terminalText": "#c0c0c0",
+      "usagePurple": "#663399",
+      "usageRose": "#993366",
+      "usageOlive": "#c0c0c0",
+      "usageBlue": "#c0c0c0",
+      "softSurface": "#c0c0c0",
+      "branchLocal": "#c0c0c0",
+      "branchOrigin": "#c0c0c0",
+      "inputLine": "#808080",
+      "title": "#000080",
+      "progress": "#000080",
       "tooltipBackground": "#ffffe1",
       "tooltipForeground": "#000000",
       "tooltipBorder": "#000000"
     },
     "windowsXP": {
+      "paper": "#ece9d8",
+      "surface": "#ece9d8",
+      "raised": "#ffffff",
+      "ink": "#000000",
+      "muted": "#6d6d6d",
+      "line": "#aca899",
+      "accent": "#0050ee",
+      "accentSoft": "#d5e2fa",
+      "onAccent": "#ffffff",
+      "success": "#2fbe2f",
+      "warning": "#806000",
+      "error": "#800000",
+      "terminal": "#000000",
+      "terminalText": "#c0c0c0",
+      "usagePurple": "#663399",
+      "usageRose": "#993366",
+      "usageOlive": "#ece9d8",
+      "usageBlue": "#ece9d8",
+      "softSurface": "#ece9d8",
+      "branchLocal": "#ece9d8",
+      "branchOrigin": "#ece9d8",
+      "inputLine": "#7f9db9",
+      "title": "#0050ee",
+      "progress": "#2fbe2f",
       "tooltipBackground": "#ffffe1",
       "tooltipForeground": "#000000",
       "tooltipBorder": "#000000"
     }
   },
+  "typography": {
+    "body": {
+      "size": 13,
+      "lineHeight": 19,
+      "weight": 400
+    },
+    "caption": {
+      "size": 11,
+      "lineHeight": 16,
+      "weight": 400
+    },
+    "heading": {
+      "size": 13,
+      "lineHeight": 19,
+      "weight": 600
+    },
+    "workTitle": {
+      "size": 18,
+      "lineHeight": 24,
+      "weight": 600
+    }
+  },
+  "fonts": {
+    "b": {
+      "regular": "SF Pro Text",
+      "bold": "SF Pro Text"
+    },
+    "windows95": {
+      "regular": "MimicWin95-Regular",
+      "bold": "MimicWin95-Bold"
+    },
+    "windowsXP": {
+      "regular": "Tahoma",
+      "bold": "Tahoma-Bold",
+      "heading": "TrebuchetMS-Bold"
+    }
+  },
+  "states": {
+    "disabledOpacity": 0.45,
+    "pressedOpacity": 0.75,
+    "hoverOpacity": 0.06,
+    "highContrastHoverOpacity": 0.12,
+    "pressedScale": 0.99
+  },
   "motion": {
+    "disclosureMS": 200,
+    "statusMS": 150,
+    "enterMS": 150,
+    "exitMS": 125,
+    "progressMS": 200,
+    "feedbackMS": 125,
+    "reducedMS": 125,
+    "geometryMS": 200,
+    "dragGeometryMS": 160,
     "easeOut": [
       0.23,
       1,
       0.32,
       1
     ],
-    "feedbackMS": 125
+    "geometryCurve": [
+      0.77,
+      0,
+      0.175,
+      1
+    ]
   },
   "retroMotion": {
+    "author": "Василий Маслов",
+    "created": "12.10.2026",
+    "qualification": "R1 reconstruction; timings are Mimic parameters, not measured Windows timings",
     "windows95": {
-      "tooltipEnterMs": 0
+      "pressMs": 0,
+      "menuEnterMs": 0,
+      "menuExitMs": 0,
+      "tooltipEnterMs": 0,
+      "geometryMs": 0
     },
     "windowsXP": {
-      "tooltipEnterMs": 150
+      "pressMs": 0,
+      "menuEnterMs": 150,
+      "menuExitMs": 0,
+      "tooltipEnterMs": 150,
+      "geometryMs": 0
+    },
+    "shared": {
+      "scrollbarWidthPx": 17,
+      "repeatDelayMs": 400,
+      "repeatIntervalMs": 50,
+      "dragHoldMs": 350,
+      "dragResizeDwellMs": 500
     }
   }
 }

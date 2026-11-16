@@ -24,7 +24,7 @@ struct PanelAppearanceSettings: View {
     @FocusState private var focused: PanelAppearance?
     private var theme = MimicTheme()
     private var accessibility = MimicAccessibility()
-    private var accent: Color { theme.tiled ? theme.color("accent") : .accentColor }
+    private var accent: Color { theme.color(.accent) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -40,9 +40,9 @@ struct PanelAppearanceSettings: View {
                     previewChoices.padding(.top, 8)
                 }.mimicFont(.caption)
             }
-            if !selectionError.isEmpty { Text(selectionError).mimicFont(.caption).foregroundStyle(.red).accessibilityIdentifier("appearance.error") }
+            if !selectionError.isEmpty { Text(selectionError).mimicFont(.caption).mimicForeground(.error).accessibilityIdentifier("appearance.error") }
             if model.appearance.saveFailed || model.appearance.persistenceFailed {
-                Text(text("appearance.persistence.error")).mimicFont(.caption).foregroundStyle(.red).accessibilityIdentifier("appearance.persistence.error")
+                Text(text("appearance.persistence.error")).mimicFont(.caption).mimicForeground(.error).accessibilityIdentifier("appearance.persistence.error")
             }
             Text(text("appearance.shared")).mimicFont(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -69,7 +69,7 @@ struct PanelAppearanceSettings: View {
                         .accessibilityHidden(true)
                 }.frame(minHeight: 20 * textScale)
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(selected ? (theme.tiled ? theme.color("accentSoft") : accent.opacity(0.08)) : Color.clear, in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
+                .background(selected ? (theme.color(.accentSoft)) : Color.clear, in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
                 .overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10)
                     .strokeBorder(selected ? accent : Color.secondary.opacity(accessibility.increasedContrast ? 0.65 : 0.35), lineWidth: selected ? 2 : 1))
                 .overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 13)

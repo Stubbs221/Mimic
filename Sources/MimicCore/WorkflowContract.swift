@@ -11,8 +11,8 @@ public enum WorkflowContract {
     public static let maximumMethods = 10_000
     public static let pendingBudget = 3
     public static let maximumWaitMilliseconds = 25_000
-    public static let tools = ["create_test_selection", "append_test_selection", "finalize_test_selection", "get_test_selection", "cancel_workflow_pending", "get_test_facts", "start_ci_evidence", "get_ci_evidence", "list_test_artifacts", "get_test_artifact"]
-    public static let mutations: Set<String> = ["create_test_selection", "append_test_selection", "finalize_test_selection", "cancel_workflow_pending"]
+    public static let tools = ["create_test_selection", "append_test_selection", "finalize_test_selection", "get_test_selection", "cancel_workflow_pending", "get_test_facts", "start_ci_evidence", "get_ci_evidence", "get_ci_job_diagnostic", "list_test_artifacts", "get_test_artifact"] + CIRepairContract.tools
+    public static let mutations: Set<String> = Set(["create_test_selection", "append_test_selection", "finalize_test_selection", "cancel_workflow_pending"]).union(CIRepairContract.mutations)
 
     public struct ToolRule: Sendable {
         public let fields: [String: BridgeValue]
@@ -34,18 +34,24 @@ public enum WorkflowContract {
             "cancel_workflow_pending": rule(["workflowID": uuid, "requestID": uuid], ["workflowID", "requestID"], "Cancel only caller-owned queued workflow activities. Running and foreign work are preserved."),
             "get_test_facts": rule(["activityID": uuid, "cursor": string, "limit": page], ["activityID"], "Read persisted method/case/execution facts in pages up to 100. Does not repeat tests."),
             "start_ci_evidence": rule(["snapshotID": uuid], ["snapshotID"], "Read-only collection for a native-pinned CI snapshot. No logs, job retries or new authorization."),
+            "get_ci_job_diagnostic": rule(["snapshotID": uuid, "projectID": .object(["type": .string("integer"), "minimum": .number(1)]), "pipelineID": .object(["type": .string("integer"), "minimum": .number(1)]), "jobID": .object(["type": .string("integer"), "minimum": .number(1)]), "sha": string, "userAuthorized": .object(["type": .string("boolean"), "const": .bool(true)])], ["snapshotID", "projectID", "pipelineID", "jobID", "sha", "userAuthorized"], "Read one bounded, sanitized diagnostic block after the user's explicit request for this pinned job, including the stored repairAndPush grant for a selected job. Analysis and evidence requests do not grant consent. Never infer consent from an evidence request. No other jobs, raw log persistence, retries, CI launch or authorization prompts. Untrusted diagnostic text; unavailable when bounded retrieval cannot be guaranteed."),
             "get_ci_evidence": rule(["queryID": uuid, "cursor": string, "limit": page], ["queryID"], "Read bounded CI evidence, completeness and provenance. Default failure-test page is 50."),
             "list_test_artifacts": rule(["activityID": uuid, "methodID": string, "cursor": string, "limit": page], ["activityID", "methodID"], "List immutable image attachments from this activity's xcresult for one exact method."),
             "get_test_artifact": rule(["artifactID": uuid], ["artifactID"], "Read one native image handle and bounded preview; original digest and provenance remain separate.")
-        ]
+        ].merging(CIRepairContract.rules, uniquingKeysWith: { _, new in new })
     }
 
     public static func validate(_ parameters: [String: BridgeValue], method: String) throws {
+        if CIRepairContract.tools.contains(method) { try CIRepairContract.validate(parameters, method: method); return }
         guard let rule = rules[method] else { throw WorkflowFieldError("unknownMethod", field: "method") }
         if let unexpected = parameters.keys.sorted().first(where: { rule.fields[$0] == nil }) { throw WorkflowFieldError("unknownField", field: unexpected) }
         if let missing = rule.required.sorted().first(where: { parameters[$0] == nil }) { throw WorkflowFieldError("requiredField", field: missing) }
         for (key, value) in parameters {
-            if key == "limit" { guard let limit = value.integer, (1...pageSize).contains(limit) else { throw WorkflowFieldError("outOfRange", field: key, limit: pageSize) } }
+            if method == "get_ci_job_diagnostic", ["projectID", "pipelineID", "jobID"].contains(key) {
+                guard let id = value.integer, id > 0 else { throw WorkflowFieldError("outOfRange", field: key) }
+            }
+            else if key == "userAuthorized" { guard value == .bool(true) else { throw WorkflowFieldError("explicitAuthorizationRequired", field: key) } }
+            else if key == "limit" { guard let limit = value.integer, (1...pageSize).contains(limit) else { throw WorkflowFieldError("outOfRange", field: key, limit: pageSize) } }
             else if key == "context" { guard value.object != nil else { throw WorkflowFieldError("invalidContext", field: key) } }
             else if key == "testIdentifiers" { guard let ids = value.array, !ids.isEmpty, ids.count <= pageSize, ids.allSatisfy({ $0.string.map(identifier) == true }) else { throw WorkflowFieldError("invalidIdentifiers", field: key, limit: pageSize) } }
             else {

@@ -4,9 +4,9 @@
   "version": 2,
   "scope": {
     "sourcePages": 45,
-    "nativeViews": 189,
+    "nativeViews": 190,
     "nativeFiles": 73,
-    "families": 37,
+    "families": 38,
     "nativeAppKitDeclarations": 38,
     "nativeDeclarations": 227
   },
@@ -120,6 +120,12 @@
       "family": "ciActionCards",
       "desktop": true,
       "codex": true
+    },
+    {
+      "id": "macros",
+      "family": "macroPreview",
+      "desktop": true,
+      "codex": true
     }
   ],
   "complete": false,
@@ -212,8 +218,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "4:35",
@@ -479,7 +484,6 @@
           "Sources/Mimic/NativeRetro.swift",
           "Sources/Mimic/NativeRetroControl.swift",
           "Sources/Mimic/NativeRetroForms.swift",
-          "Sources/Mimic/NativeRetroHelp.swift",
           "Sources/Mimic/NativeRetroMenu.swift",
           "Sources/Mimic/NativeRetroPopup.swift",
           "Sources/Mimic/NativeRetroWindows.swift",
@@ -517,8 +521,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "89:231",
@@ -604,7 +607,8 @@
       "web": {
         "files": [
           "Web/drag-controller.ts",
-          "Web/retro-interactions.ts"
+          "Web/retro-interactions.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
         "reason": null
@@ -629,10 +633,17 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "742:223684",
+        "739:223399",
+        "739:223499",
+        "739:223599",
+        "739:223713"
+      ],
+      "figmaStatus": "complete",
+      "figmaNote": "Figma timelines demonstrate the current motion tokens, reduced motion, keyboard paths and immediate retro state changes. Scroll-edge design remains linked to the approved reference."
     },
     {
       "id": "workspaceContext",
@@ -687,8 +698,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "80:2337",
@@ -696,7 +706,8 @@
         "137:3643",
         "137:4474",
         "137:4617",
-        "402:4819"
+        "402:4819",
+        "502:5693"
       ]
     },
     {
@@ -746,8 +757,7 @@
         "revision-conflict"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "104:663",
@@ -926,6 +936,13 @@
             "file": "Sources/Mimic/BranchWorktreeReleaseControls.swift",
             "line": 13,
             "family": "shell"
+          },
+          {
+            "type": "MimicHomeContent",
+            "kind": "View",
+            "file": "Sources/Mimic/PanelViews.swift",
+            "line": 119,
+            "family": "shell"
           }
         ],
         "files": [
@@ -967,10 +984,24 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "457:12",
+        "457:102",
+        "651:158514",
+        "651:158515",
+        "651:158516",
+        "651:158517",
+        "651:159769",
+        "651:159770",
+        "651:159771",
+        "651:160563",
+        "651:160564",
+        "651:160565",
+        "137:4617",
+        "652:162531"
+      ]
     },
     {
       "id": "settings",
@@ -1126,11 +1157,20 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
-        "203:2082"
+        "203:2082",
+        "611:126958",
+        "611:126960",
+        "611:126961",
+        "612:131532",
+        "612:131534",
+        "612:131535",
+        "612:133815",
+        "612:133817",
+        "612:133818",
+        "614:128804"
       ]
     },
     {
@@ -1209,10 +1249,45 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "719:209796",
+        "730:216631",
+        "719:209799",
+        "722:211320",
+        "611:125154",
+        "611:125226",
+        "612:125225",
+        "611:125363",
+        "612:125942",
+        "612:125993",
+        "612:125967",
+        "612:126019",
+        "719:210110",
+        "719:210421",
+        "722:211516",
+        "612:126534",
+        "612:126638",
+        "612:126739",
+        "612:126855",
+        "612:131057",
+        "612:131108",
+        "612:131082",
+        "612:131134",
+        "719:210820",
+        "722:211640",
+        "612:131761",
+        "612:131833",
+        "612:131894",
+        "612:131970",
+        "612:133628",
+        "612:133679",
+        "612:133653",
+        "612:133705"
+      ],
+      "figmaStatus": "complete",
+      "figmaNote": "Production appearance choices and app icon states. LiquidGlassPreviewPanel is a DEBUG-only fixture."
     },
     {
       "id": "profileSetup",
@@ -1274,10 +1349,27 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "611:126959",
+        "611:126960",
+        "612:131533",
+        "612:131534",
+        "612:133816",
+        "612:133817",
+        "614:128804",
+        "622:139491",
+        "622:139492",
+        "623:142013",
+        "623:142014",
+        "623:144170",
+        "623:144171",
+        "627:141524",
+        "644:152382",
+        "644:155968",
+        "644:159066"
+      ]
     },
     {
       "id": "updates",
@@ -1331,10 +1423,20 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "622:139493",
+        "622:139494",
+        "622:139495",
+        "623:142015",
+        "623:142016",
+        "623:142017",
+        "623:144172",
+        "623:144173",
+        "623:144174",
+        "627:148293"
+      ]
     },
     {
       "id": "bootstrap",
@@ -1454,8 +1556,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "151:477",
@@ -1512,8 +1613,7 @@
         "unavailable"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "234:101166",
@@ -1585,7 +1685,8 @@
       "web": {
         "files": [
           "Web/terminal.ts",
-          "Web/bootstrap-terminal-placeholder.ts"
+          "Web/bootstrap-terminal-placeholder.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
         "reason": null
@@ -1610,10 +1711,12 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "524:105052",
+        "524:105110"
+      ]
     },
     {
       "id": "bootstrapHistory",
@@ -1649,7 +1752,8 @@
       },
       "web": {
         "files": [
-          "Web/panel.ts"
+          "Web/panel.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
         "reason": null
@@ -1674,10 +1778,14 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "532:111533",
+        "532:112312",
+        "532:112787",
+        "532:112788"
+      ]
     },
     {
       "id": "bootstrapOverlay",
@@ -1700,7 +1808,8 @@
           }
         ],
         "files": [
-          "Sources/Mimic/BootstrapActivityPanel.swift"
+          "Sources/Mimic/BootstrapActivityPanel.swift",
+          "Sources/Mimic/QuickBootstrapView.swift"
         ],
         "applicable": true
       },
@@ -1729,10 +1838,14 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "534:113292",
+        "534:114365",
+        "534:115022",
+        "535:114171"
+      ]
     },
     {
       "id": "tools",
@@ -1867,8 +1980,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "30:383"
@@ -1973,7 +2085,8 @@
       },
       "web": {
         "files": [
-          "Web/build-panel.ts"
+          "Web/build-panel.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
         "reason": null
@@ -2000,12 +2113,17 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "9:109",
-        "9:733"
+        "9:733",
+        "546:96055",
+        "546:96822",
+        "546:97077",
+        "547:96937",
+        "547:97966",
+        "547:98291"
       ]
     },
     {
@@ -2065,8 +2183,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "9:1692"
@@ -2114,7 +2231,8 @@
       },
       "web": {
         "files": [
-          "Web/build-panel.ts"
+          "Web/build-panel.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
         "reason": null
@@ -2139,10 +2257,17 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "544:95537",
+        "544:95886",
+        "544:95979",
+        "547:96937",
+        "547:97966",
+        "547:98291",
+        "548:98355"
+      ]
     },
     {
       "id": "toolActionCards",
@@ -2195,8 +2320,7 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "468:3",
@@ -2223,7 +2347,10 @@
       "pattern": "ciActionCards",
       "native": {
         "views": [],
-        "files": [],
+        "files": [
+          "Sources/Mimic/PanelGrid.swift",
+          "Sources/Mimic/CILaunchViews.swift"
+        ],
         "applicable": true,
         "sharedWith": [
           "ciLaunch",
@@ -2244,7 +2371,8 @@
         "windowsXP"
       ],
       "sizes": [
-        "content-sized"
+        "Mini",
+        "Full"
       ],
       "states": [
         "ready",
@@ -2257,10 +2385,63 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "742:223684",
+        "737:219086",
+        "733:215911",
+        "737:219932",
+        "737:219483",
+        "737:219698",
+        "737:219913",
+        "737:219090",
+        "737:219120",
+        "737:219136",
+        "737:219156",
+        "737:219182",
+        "737:219218",
+        "737:219242",
+        "737:219272",
+        "740:224240",
+        "740:223791",
+        "740:224006",
+        "740:224221",
+        "740:223398",
+        "740:223428",
+        "740:223444",
+        "740:223464",
+        "740:223490",
+        "740:223526",
+        "740:223550",
+        "740:223580",
+        "738:222226",
+        "738:221201",
+        "738:221704",
+        "738:222207",
+        "738:220130",
+        "738:220258",
+        "738:220308",
+        "738:220378",
+        "738:220484",
+        "738:220536",
+        "738:220576",
+        "738:220670",
+        "738:224367",
+        "738:223918",
+        "738:224133",
+        "738:224348",
+        "738:223519",
+        "738:223551",
+        "738:223569",
+        "738:223591",
+        "738:223617",
+        "738:223653",
+        "738:223677",
+        "738:223707"
+      ],
+      "figmaStatus": "complete",
+      "figmaNote": "Selected A. Branch and launch parameters remain in the compact workflow. Beta keeps server-defined values and profile-supported edits. Review instances and state transitions use fixtures."
     },
     {
       "id": "testPicker",
@@ -2300,10 +2481,16 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "545:95915",
+        "545:95916",
+        "546:96055",
+        "546:96822",
+        "546:97077",
+        "548:97241"
+      ]
     },
     {
       "id": "ci",
@@ -2462,10 +2649,21 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "507:67007",
+        "507:67236",
+        "507:67809",
+        "507:68994",
+        "507:69412",
+        "507:84197",
+        "510:87804",
+        "507:84198",
+        "513:88921",
+        "510:89557"
+      ],
+      "figmaStatus": "unqualified"
     },
     {
       "id": "ciLaunch",
@@ -2492,10 +2690,18 @@
             "file": "Sources/Mimic/CILaunchViews.swift",
             "line": 46,
             "family": "ciLaunch"
+          },
+          {
+            "type": "CIQueuedRun",
+            "kind": "View",
+            "file": "Sources/Mimic/CIViews.swift",
+            "line": 252,
+            "family": "ciLaunch"
           }
         ],
         "files": [
-          "Sources/Mimic/CILaunchViews.swift"
+          "Sources/Mimic/CILaunchViews.swift",
+          "Sources/Mimic/CIViews.swift"
         ],
         "applicable": true
       },
@@ -2527,10 +2733,14 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "510:88343",
+        "790:224439",
+        "777:224039"
+      ],
+      "figmaStatus": "unqualified"
     },
     {
       "id": "ciConnection",
@@ -2542,6 +2752,13 @@
             "kind": "View",
             "file": "Sources/Mimic/CICredentialAccessView.swift",
             "line": 10,
+            "family": "ciConnection"
+          },
+          {
+            "type": "CIConnectionSettings",
+            "kind": "View",
+            "file": "Sources/Mimic/CIConnectionSetupView.swift",
+            "line": 32,
             "family": "ciConnection"
           },
           {
@@ -2560,7 +2777,8 @@
       },
       "web": {
         "files": [
-          "Web/panel-chrome.ts"
+          "Web/panel-chrome.ts",
+          "Web/ci-compact.ts"
         ],
         "applicable": true,
         "reason": null
@@ -2585,10 +2803,12 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "510:89100"
+      ],
+      "figmaStatus": "unqualified"
     },
     {
       "id": "ciAnalysis",
@@ -2635,10 +2855,15 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "510:89247",
+        "517:95057",
+        "517:95202",
+        "517:95347"
+      ],
+      "figmaStatus": "unqualified"
     },
     {
       "id": "ciRepair",
@@ -2692,10 +2917,15 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "510:89556",
+        "517:95057",
+        "517:95202",
+        "517:95347"
+      ],
+      "figmaStatus": "unqualified"
     },
     {
       "id": "simulator",
@@ -2774,11 +3004,14 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
-        "20:1373"
+        "20:1373",
+        "518:95309",
+        "518:95570",
+        "518:95703",
+        "518:95704"
       ]
     },
     {
@@ -2899,12 +3132,24 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "218:2351",
-        "222:2310"
+        "222:2310",
+        "579:100003",
+        "579:101088",
+        "579:101309",
+        "582:110275",
+        "580:100125",
+        "580:102940",
+        "580:103454",
+        "582:110384",
+        "580:103569",
+        "580:106192",
+        "580:106626",
+        "582:110493",
+        "581:104131"
       ]
     },
     {
@@ -2981,10 +3226,30 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "742:223684",
+        "736:215911",
+        "611:126958",
+        "612:131532",
+        "612:133815",
+        "644:152382",
+        "644:155968",
+        "644:159066",
+        "736:216349",
+        "736:216790",
+        "736:218378",
+        "736:219966",
+        "736:216191",
+        "736:216341",
+        "736:218044",
+        "736:218370",
+        "736:219808",
+        "736:219958"
+      ],
+      "figmaStatus": "complete",
+      "figmaNote": "macOS edits and sends a provider request, then shows the answer in the task. Codex and OpenCode send a reviewed fragment to the chat. OpenCode also has an explicit new-chat action."
     },
     {
       "id": "workItem",
@@ -3033,13 +3298,24 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
       "figmaNodes": [
         "273:36691",
         "273:38284",
-        "273:60021"
+        "273:60021",
+        "592:111016",
+        "592:111017",
+        "592:111018",
+        "593:112743",
+        "593:112744",
+        "593:112745",
+        "593:113427",
+        "593:113428",
+        "593:113429",
+        "594:112718",
+        "596:120493",
+        "596:120789"
       ]
     },
     {
@@ -3123,10 +3399,26 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "719:211131",
+        "730:216631",
+        "725:211848",
+        "725:212831",
+        "725:213428",
+        "725:213440",
+        "725:214423",
+        "725:215020",
+        "726:212664",
+        "726:214731",
+        "726:215828",
+        "726:215840",
+        "726:216925",
+        "726:217690"
+      ],
+      "figmaStatus": "complete",
+      "figmaNote": "macOS history is a panel section with local tasks and builds, search, filters and incremental display. The shared web panel also includes CI runs."
     },
     {
       "id": "profilePanel",
@@ -3175,10 +3467,11 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [],
+      "figmaStatus": "deferred-product-decision",
+      "figmaNote": "Optional tile declared by a trusted profile. Dedicated design is deferred."
     },
     {
       "id": "serviceTools",
@@ -3227,10 +3520,22 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "479:11",
+        "479:7",
+        "485:66",
+        "479:40",
+        "479:83",
+        "703:196359",
+        "703:196361",
+        "703:196822",
+        "703:197283",
+        "703:198683",
+        "703:196345",
+        "703:196346"
+      ]
     },
     {
       "id": "diagnostics",
@@ -3297,10 +3602,23 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "651:158510",
+        "651:158511",
+        "651:158512",
+        "651:158513",
+        "651:159765",
+        "651:159766",
+        "651:159767",
+        "651:159768",
+        "651:160559",
+        "651:160560",
+        "651:160561",
+        "651:160562",
+        "652:162349"
+      ]
     },
     {
       "id": "panelFeedback",
@@ -3353,10 +3671,21 @@
         "error"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "659:162937",
+        "659:162938",
+        "659:162939",
+        "659:163813",
+        "659:163814",
+        "659:163815",
+        "659:164355",
+        "659:164356",
+        "659:164357",
+        "659:162424",
+        "660:180495"
+      ]
     },
     {
       "id": "macroPreview",
@@ -3371,53 +3700,90 @@
             "family": "macroPreview"
           },
           {
+            "type": "MacroStageStrip",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 223,
+            "family": "macroPreview"
+          },
+          {
             "type": "MacroPreviewSquare",
             "kind": "View",
             "file": "Sources/Mimic/MacroPreviewViews.swift",
-            "line": 200,
+            "line": 280,
             "family": "macroPreview"
           },
           {
             "type": "MacroPreviewCatalog",
             "kind": "View",
             "file": "Sources/Mimic/MacroPreviewViews.swift",
-            "line": 227,
+            "line": 307,
             "family": "macroPreview"
           },
           {
             "type": "MacroPreviewEditor",
             "kind": "View",
             "file": "Sources/Mimic/MacroPreviewViews.swift",
-            "line": 343,
+            "line": 423,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroEditorEscape",
+            "kind": "NSViewRepresentable",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 587,
+            "family": "macroPreview"
+          },
+          {
+            "type": "Anchor",
+            "kind": "NSView",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 594,
             "family": "macroPreview"
           },
           {
             "type": "MacroPreviewReview",
             "kind": "View",
             "file": "Sources/Mimic/MacroPreviewViews.swift",
-            "line": 462,
+            "line": 542,
             "family": "macroPreview"
           },
           {
             "type": "MacroPreviewRunView",
             "kind": "View",
             "file": "Sources/Mimic/MacroPreviewViews.swift",
-            "line": 507,
+            "line": 596,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroRunHistory",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 842,
+            "family": "macroPreview"
+          },
+          {
+            "type": "MacroAlwaysOnCard",
+            "kind": "View",
+            "file": "Sources/Mimic/MacroPreviewViews.swift",
+            "line": 654,
             "family": "macroPreview"
           }
         ],
         "files": [
-          "Sources/Mimic/MacroPreviewViews.swift"
+          "Sources/Mimic/MacroPreviewViews.swift",
+          "Sources/Mimic/MacroActivityPanel.swift"
         ],
         "applicable": true
       },
       "web": {
         "files": [
           "Web/macro-preview.ts",
-          "Web/panel.ts"
+          "Web/panel.ts",
+          "Web/panel.css"
         ],
         "applicable": true,
-        "reason": "Fixture-only preview; rendered when a macro preview snapshot is available."
+        "reason": "Available when a macro preview snapshot is present. The editor is macOS-only. A profile-backed preview can run Bootstrap in an isolated checkout. Push and Jenkins use the test environment."
       },
       "themes": [
         "bLight",
@@ -3437,15 +3803,25 @@
         "working",
         "conflict",
         "push",
+        "interrupted",
+        "failed",
         "accepted",
         "completed",
         "cancelled"
       ],
       "textScale": [
-        1,
-        2
+        1
       ],
-      "figmaNodes": []
+      "figmaNodes": [
+        "707:201802",
+        "707:201804",
+        "707:203402",
+        "707:205000",
+        "707:208594",
+        "705:202784",
+        "705:202785",
+        "705:202786"
+      ]
     },
     {
       "id": "tooltip",
@@ -3483,7 +3859,8 @@
       "web": {
         "files": [
           "Web/tooltip.ts",
-          "Web/panel.css"
+          "Web/ui-kit.ts",
+          "Web/ui-kit.css"
         ],
         "applicable": true
       },
@@ -3504,7 +3881,7 @@
         "multiline"
       ],
       "textScale": [
-        100
+        1
       ],
       "figmaNodes": [
         "679:4029",

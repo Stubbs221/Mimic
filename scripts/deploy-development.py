@@ -54,22 +54,30 @@ def prepare_exit():
     return ready
 
 
-def wait_for_exit(seconds):
+def wait_for_exit(seconds, claim_lock=None):
     deadline = time.monotonic() + seconds
     announced = False
+    acknowledged = False
+    next_request = 0
     while True:
+        # Claim as soon as the owner releases its lock, even if the process is still exiting.
+        if claim_lock is not None and claim_lock():
+            return
         owners = process_ids('Mimic') + process_ids('Mimic')
         hosts = process_ids('TaskHost')
-        if not owners and not hosts:
+        if not owners and not hosts and claim_lock is None:
             return
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             raise RuntimeError(MESSAGES['development.timeout'])
         if not announced:
             print(MESSAGES['development.waiting'], flush=True)
             announced = True
-        if owners:
+        if owners and now >= next_request:
+            if claim_lock is not None:
+                next_request = now + 1
             try:
-                prepare_exit()
+                acknowledged = prepare_exit()
             except (FileNotFoundError, ConnectionRefusedError):
                 # The socket can disappear before the exiting owner, or appear after a new launch.
                 # Keep waiting within the same deadline; never bypass the installer's idle checks.
@@ -82,7 +90,7 @@ def wait_for_exit(seconds):
                 # Exit can race sending the reply. Accept only independently proven process disappearance.
                 if process_ids('Mimic') or process_ids('Mimic'):
                     raise
-        time.sleep(1)
+        time.sleep(0.05 if claim_lock is not None and acknowledged else 1)
 
 
 def verify_launch(destination):
@@ -104,15 +112,16 @@ def native_handoff(seconds):
     descriptor = os.open(directory / 'native-instance.lock', os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
     deadline = time.monotonic() + seconds
     locked = False
+    def claim_lock():
+        nonlocal locked
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        locked = True
+        return True
     try:
-        while not locked:
-            wait_for_exit(max(0, deadline - time.monotonic()))
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = True
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(MESSAGES['development.timeout'])
+        wait_for_exit(max(0, deadline - time.monotonic()), claim_lock)
         # A losing background launch may still be exiting before it constructs TaskCoordinator.
         while process_ids('Mimic') or process_ids('TaskHost'):
             if time.monotonic() >= deadline:

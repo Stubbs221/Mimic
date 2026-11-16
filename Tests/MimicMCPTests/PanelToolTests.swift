@@ -6,6 +6,23 @@ import Testing
 @testable import MimicMCP
 
 struct PanelToolTests {
+    @Test func openCodeUsesSeparateCataloguesAndOneOwnerPerSession() throws {
+        let agent = OpenCodeMimicConnection.agent, panel = OpenCodeMimicConnection.panel
+        for name in OpenCodeMimicConnection.appTools {
+            #expect(!agent.permits(name))
+            #expect(panel.permits(name))
+        }
+        #expect(agent.permits("run_verified_tests"))
+        #expect(agent.permits("observe_simulator"))
+        #expect(!panel.permits("opencode_attach"))
+        let metadata = Metadata(additionalFields: ["mimic/openCodeSession": .string("ses_testA"), "mimic/openCodeDirectory": .string("/private/tmp/fixture")])
+        let owner = try #require(agent.context(metadata)?.thread)
+        #expect(panel.context(metadata)?.thread == owner)
+        #expect(OpenCodeMimic.panelSurface(threadID: owner) == .openCode)
+        #expect(agent.context(nil) == nil)
+        #expect(MimicMCPMain.threadID(Metadata(additionalFields: ["threadId": .string(owner)])) == nil)
+    }
+
     @Test func agentWorkflowSchemasAndConnectionIdentityDoNotGrantHostOwnership() async throws {
         let tools = MimicMCPMain.tools()
         for name in ["bind_project", "get_build_readiness", "wait_build_activity", "get_build_result"] {
@@ -97,6 +114,11 @@ struct PanelToolTests {
         }
         let switchTool = try #require(tools.first { $0.name == "panel_switch_branch" })
         #expect(switchTool.inputSchema.objectValue?["properties"]?.objectValue?["requestID"] != nil)
+        let release = try #require(tools.first { $0.name == "panel_release_branch" })
+        #expect(Set(release.inputSchema.objectValue?["required"]?.arrayValue?.compactMap(\.stringValue) ?? []) == ["operationID", "token", "confirmed"])
+        #expect(release.inputSchema.objectValue?["properties"]?.objectValue?["path"] == nil)
+        #expect(release.annotations.readOnlyHint == false)
+        #expect(tools.first { $0.name == "panel_archive_branch_worktree" }?.annotations.destructiveHint == true)
     }
     @Test func newlyOpenedPanelsAdvertiseVersionedResources() throws {
         let open = try #require(MimicMCPMain.tools().first { $0.name == "open_panel" })

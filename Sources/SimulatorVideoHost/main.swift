@@ -20,8 +20,8 @@ private struct EncodedSample: @unchecked Sendable { let value: CMSampleBuffer }
 final class VideoHost: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Mimic.SimulatorVideo")
     private let output = DispatchQueue(label: "Mimic.SimulatorVideo.output")
-    /// Source cadence has headroom above 40 displayed FPS; retain the prior bitrate per frame.
-    private let framesPerSecond: Int32 = 48
+    private var framesPerSecond: Int32 = 48
+    private var recording = false
     private let deviceID: UUID
     private let developer: String
     private var display: NSObject?
@@ -42,7 +42,7 @@ final class VideoHost: @unchecked Sendable {
     private var input = Data()
     private var source: DispatchSourceRead?
     private var signals: [DispatchSourceSignal] = []
-    private struct Peer { let connection: NWConnection; var authorized = false; var token = ""; var sending = false; var needsKeyframe = true }
+    private struct Peer { let connection: NWConnection; var authorized = false; var token = ""; var sending = false; var needsKeyframe = true; var interactive = false }
     init(deviceID: UUID, developer: String) { self.deviceID = deviceID; self.developer = developer }
 
     // MARK: - Private display discovery
@@ -96,7 +96,8 @@ final class VideoHost: @unchecked Sendable {
             host.queue.async { host.encoded(result.value) }
         }, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &encoder)
         guard status == noErr, let encoder else { throw Failure.encoder }
-        let properties: [CFString: Any] = [kVTCompressionPropertyKey_RealTime: true, kVTCompressionPropertyKey_AllowFrameReordering: false, kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel, kVTCompressionPropertyKey_AverageBitRate: 4_000_000, kVTCompressionPropertyKey_ExpectedFrameRate: framesPerSecond, kVTCompressionPropertyKey_MaxKeyFrameInterval: framesPerSecond]
+        let bitrate = framesPerSecond == 96 ? 8_000_000 : 4_000_000
+        let properties: [CFString: Any] = [kVTCompressionPropertyKey_RealTime: true, kVTCompressionPropertyKey_AllowFrameReordering: false, kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel, kVTCompressionPropertyKey_AverageBitRate: bitrate, kVTCompressionPropertyKey_ExpectedFrameRate: framesPerSecond, kVTCompressionPropertyKey_MaxKeyFrameInterval: framesPerSecond]
         for (key, value) in properties { guard VTSessionSetProperty(encoder, key: key, value: value as CFTypeRef) == noErr else { throw Failure.encoder } }
         guard VTCompressionSessionPrepareToEncodeFrames(encoder) == noErr else { throw Failure.encoder }
     }
@@ -113,7 +114,19 @@ final class VideoHost: @unchecked Sendable {
         image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         let scale = min(1, max(Double(requestedWidth) / image.extent.width, Double(requestedHeight) / image.extent.height))
         let w = max(2, Int(image.extent.width * scale) / 2 * 2), h = max(2, Int(image.extent.height * scale) / 2 * 2)
-        do { if encoder == nil || w != width || h != height { guard submitted == 0 else { return }; try configure(width: w, height: h) } }
+        // Limit the faster cadence to small streams and keep the same bitrate
+        // budget per frame. A cadence change starts a new GOP at the same size.
+        let interactive = !recording && clients.values.contains { $0.authorized && $0.interactive }
+        let nextRate: Int32 = interactive && w * h <= 256_000 ? 96 : 48
+        do {
+            if encoder == nil || w != width || h != height || framesPerSecond != nextRate {
+                guard submitted == 0 else { return }
+                let cadenceChanged = framesPerSecond != nextRate
+                framesPerSecond = nextRate
+                try configure(width: w, height: h)
+                if cadenceChanged { scheduleCaptureTimer() }
+            }
+        }
         catch { diagnostic(["error": "encoderUnavailable"]); stop(); return }
         guard let encoder, let pool = VTCompressionSessionGetPixelBufferPool(encoder) else { return }
         var buffer: CVPixelBuffer?
@@ -189,13 +202,17 @@ final class VideoHost: @unchecked Sendable {
                 listener.stateUpdateHandler = { state in if case .ready = state, let port = listener.port { self.diagnostic(["ready": true, "port": port.rawValue, "protocol": 1]) } }
                 listener.start(queue: self.queue)
                 let timer = DispatchSource.makeTimerSource(queue: self.queue); self.timer = timer
-                timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / Int(self.framesPerSecond)), leeway: .milliseconds(1)); timer.setEventHandler { self.tick() }; timer.resume()
+                self.scheduleCaptureTimer(); timer.setEventHandler { self.tick() }; timer.resume()
                 let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: self.queue); self.source = input
                 input.setEventHandler { self.readInput() }; input.resume()
                 for number in [SIGTERM, SIGINT] { signal(number, SIG_IGN); let signal = DispatchSource.makeSignalSource(signal: number, queue: self.queue); signal.setEventHandler { self.stop() }; signal.resume(); self.signals.append(signal) }
             } catch { self.diagnostic(["error": "framebufferUnavailable"]); exit(2) }
         }
         dispatchMain()
+    }
+    private func scheduleCaptureTimer() {
+        let period = DispatchTimeInterval.nanoseconds(1_000_000_000 / Int(framesPerSecond))
+        timer?.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(1))
     }
     private func accept(_ connection: NWConnection) {
         guard clients.count < 8 else { connection.cancel(); return }
@@ -209,7 +226,12 @@ final class VideoHost: @unchecked Sendable {
         connection.receiveMessage { data, _, _, error in
             guard error == nil, let data, data.count <= 4096 else { self.remove(id); return }
             if let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let token = value["token"] as? String, self.grants[token].map({ $0 > Date() }) == true { self.clients[id]?.authorized = true; self.clients[id]?.token = token; self.forceKeyframe = true }
+                if let token = value["token"] as? String, self.grants[token].map({ $0 > Date() }) == true {
+                    self.clients[id]?.authorized = true
+                    self.clients[id]?.token = token
+                    self.clients[id]?.interactive = value["interactive"] as? Bool == true
+                    self.forceKeyframe = true
+                }
                 else if self.clients[id]?.authorized == true, value["ping"] != nil {
                     let result: [String: Any] = ["pong": value["ping"]!, "serverMicros": DispatchTime.now().uptimeNanoseconds / 1000]
                     let payload = try? JSONSerialization.data(withJSONObject: result)
@@ -230,6 +252,7 @@ final class VideoHost: @unchecked Sendable {
             if let token = value["grant"] as? String, token.utf8.count <= 128 { grants[token] = Date().addingTimeInterval(75) }
             if let token = value["revoke"] as? String { grants[token] = nil; for (id, peer) in clients where peer.token == token { remove(id) } }
             if let visible = value["enabled"] as? Bool { enabled = visible; forceKeyframe = true }
+            if let recording = value["recording"] as? Bool { self.recording = recording }
             if let width = value["width"] as? Int, let height = value["height"] as? Int, (2...4096).contains(width), (2...4096).contains(height) { requestedWidth = width; requestedHeight = height; forceKeyframe = true }
             if value["keyframe"] as? Bool == true { forceKeyframe = true }
             if let orientation = value["orientation"] as? String, ["portrait", "landscapeLeft", "landscapeRight", "portraitUpsideDown"].contains(orientation) { self.orientation = orientation; forceKeyframe = true }

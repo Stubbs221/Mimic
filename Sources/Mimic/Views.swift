@@ -38,10 +38,9 @@ struct TerminalContainer: NSViewRepresentable {
     }
 
     private func configure(_ view: TerminalView) {
-        let tiled = appearance.usesTileGrid
-        BootstrapTerminalTheme.apply(to: view, dark: tiled || colorScheme == .dark, increasedContrast: false)
-        view.nativeBackgroundColor = appearance.isRetro ? NativeRetro.color("terminal", appearance: appearance) : tiled ? MimicTheme.native("terminal", dark: colorScheme == .dark) : .textBackgroundColor
-        view.nativeForegroundColor = appearance.isRetro ? NativeRetro.color("terminalText", appearance: appearance) : tiled ? MimicTheme.native("terminalText", dark: colorScheme == .dark) : .textColor
+        BootstrapTerminalTheme.apply(to: view, dark: true, increasedContrast: false)
+        view.nativeBackgroundColor = appearance.isRetro ? NativeRetro.color("terminal", appearance: appearance) : MimicTheme.native("terminal", dark: colorScheme == .dark)
+        view.nativeForegroundColor = appearance.isRetro ? NativeRetro.color("terminalText", appearance: appearance) : MimicTheme.native("terminalText", dark: colorScheme == .dark)
     }
     private func focusIfRequested(_ view: TerminalView, coordinator: TerminalDelegate) {
         guard self.model.terminalFocusTaskID == self.id, coordinator.lastFocusRequest != self.model.terminalFocusRequest else { return }
@@ -154,17 +153,15 @@ enum BootstrapTerminalTheme {
         return view
     }
     /// Updating the existing renderer never clears task output or its replay snapshot.
-    func configure(fontSize: CGFloat, dark: Bool, increasedContrast: Bool, appearance: PanelAppearance = .legacy) {
+    func configure(fontSize: CGFloat, dark: Bool, increasedContrast: Bool, appearance: PanelAppearance = .tileGrid) {
         let view = self.view(), signature = "\(fontSize)-\(dark)-\(increasedContrast)-\(appearance)"
         guard self.presentation != signature else { return }
         self.presentation = signature
         if view.font.pointSize != fontSize { view.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular) }
-        BootstrapTerminalTheme.apply(to: view, dark: appearance.usesTileGrid || dark, increasedContrast: increasedContrast)
-        if appearance.usesTileGrid {
-            view.nativeBackgroundColor = appearance.isRetro ? NativeRetro.color("terminal", appearance: appearance) : MimicTheme.native("terminal", dark: dark)
+        BootstrapTerminalTheme.apply(to: view, dark: true , increasedContrast: increasedContrast)
+        view.nativeBackgroundColor = appearance.isRetro ? NativeRetro.color("terminal", appearance: appearance) : MimicTheme.native("terminal", dark: dark)
             view.nativeForegroundColor = appearance.isRetro ? NativeRetro.color("terminalText", appearance: appearance) : MimicTheme.native("terminalText", dark: dark)
             view.caretColor = view.nativeForegroundColor
-        }
     }
     /// A mounted screen may keep its scrollback, but echoed input cannot become replay data.
     func discardReplayAfterPrivateInput() { self.snapshot = Data(); if self.screen == nil { self.hasOutput = false } }
@@ -186,31 +183,119 @@ struct BootstrapTerminalContainer: NSViewRepresentable {
     let record: TaskRecord
     var visible = true
     var fontSize: CGFloat = 12
+    var balancesHorizontalMargins = false
     var session: BootstrapTerminalSession? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.mimicPanelAppearance) private var appearance
-    func makeNSView(context: Context) -> NSView { NSView() }
-    func updateNSView(_ host: NSView, context: Context) {
+    func makeNSView(context: Context) -> Host { Host() }
+    func updateNSView(_ host: Host, context: Context) {
         let session = self.session ?? self.model.bootstrapTerminal(for: self.record)
         let terminal = session.view()
-        let previousRow = terminal.getTerminal().buffer.yDisp
-        let followingOutput = !terminal.canScroll || terminal.scrollPosition >= 1
         if terminal.superview !== host {
             host.subviews.forEach { $0.removeFromSuperview() }
-            terminal.removeFromSuperview(); host.addSubview(terminal)
-            terminal.autoresizingMask = [.width, .height]
+            terminal.removeFromSuperview()
+            terminal.autoresizingMask = []
+            host.addSubview(terminal)
         }
-        session.configure(fontSize: self.fontSize, dark: self.colorScheme == .dark, increasedContrast: self.contrast == .increased, appearance: self.appearance)
-        session.setInputEnabled(false)
-        if self.visible { terminal.frame = host.bounds }
+        host.balancesHorizontalMargins = self.balancesHorizontalMargins
         terminal.isHidden = !self.visible
-        if followingOutput { terminal.scrollTo(row: Int.max, notifyAccessibility: false) }
-        else { terminal.scrollTo(row: previousRow, notifyAccessibility: false) }
-        session.setInputEnabled(self.visible && self.record.status == .running)
-        if self.visible, self.record.status == .running, host.bounds.width > 0, host.bounds.height > 0 {
-            self.model.resize(id: self.record.id, columns: terminal.getTerminal().cols, rows: terminal.getTerminal().rows)
-        }
+        let canInput = self.visible && self.record.status == .running
+        host.resizePTY = canInput ? { [weak model = self.model, id = self.record.id] columns, rows in
+            model?.resize(id: id, columns: columns, rows: rows)
+        } : nil
+        session.setInputEnabled(canInput)
+        host.updatePresentation = (self.fontSize, { [fontSize, dark = self.colorScheme == .dark, increasedContrast = self.contrast == .increased, appearance] in
+            session.configure(fontSize: fontSize, dark: dark, increasedContrast: increasedContrast, appearance: appearance)
+        })
+        host.needsLayout = true
         if !self.visible, host.window?.firstResponder === terminal { host.window?.makeFirstResponder(nil) }
+    }
+
+    final class Host: NSView {
+        var balancesHorizontalMargins = false
+        var resizePTY: ((Int, Int) -> Void)?
+        var updatePresentation: (fontSize: CGFloat, apply: () -> Void)?
+
+        override func setFrameSize(_ newSize: NSSize) {
+            let changed = frame.size != newSize
+            super.setFrameSize(newSize)
+            if changed { needsLayout = true }
+        }
+
+        override func layout() {
+            super.layout()
+            guard let terminal = subviews.first as? TerminalView else { return }
+            let presentation = self.updatePresentation
+            self.updatePresentation = nil
+            let fontWillChange = presentation.map { terminal.font.pointSize != $0.fontSize } ?? false
+            self.place(terminal, fontWillChange: fontWillChange, updatePresentation: presentation?.apply)
+        }
+
+        /// SwiftTerm reserves the trailing scroller inside its frame. Match it at the leading edge.
+        private func place(_ terminal: TerminalView, fontWillChange: Bool, updatePresentation: (() -> Void)?) {
+            let scrollerWidth = NSScroller.scrollerWidth(for: .regular, scrollerStyle: terminal.scrollerStyle)
+            let leading = self.balancesHorizontalMargins ? scrollerWidth : 0
+            let frame = CGRect(x: bounds.minX + leading, y: bounds.minY, width: max(0, bounds.width - leading), height: bounds.height)
+            let canPlace = !terminal.isHidden && frame.width > scrollerWidth && frame.height > 0
+            let frameChanged = canPlace && terminal.frame != frame
+            if frameChanged || fontWillChange {
+                let scroll = ScrollAnchor(terminal)
+                // Frame and font changes can each emit a size callback. Report the final grid once.
+                let delegate = terminal.terminalDelegate
+                terminal.terminalDelegate = nil
+                if frameChanged { terminal.frame = frame }
+                updatePresentation?()
+                scroll.restore(in: terminal)
+                terminal.terminalDelegate = delegate
+            } else {
+                updatePresentation?()
+            }
+            if canPlace, frameChanged || updatePresentation != nil {
+                let grid = terminal.getTerminal()
+                self.resizePTY?(grid.cols, grid.rows)
+            }
+        }
+
+        /// Keeps a reader on the same logical line when earlier output takes more or fewer rows.
+        @MainActor private struct ScrollAnchor {
+            let followsOutput: Bool
+            let row: Int
+            let line: BufferLine?
+
+            init(_ view: TerminalView) {
+                let terminal = view.getTerminal()
+                self.followsOutput = !view.canScroll || view.scrollPosition >= 1
+                self.row = terminal.buffer.yDisp
+                let first = terminal.buffer.totalLinesTrimmed
+                var index = first + self.row
+                var line = self.followsOutput ? nil : terminal.getScrollInvariantLine(row: index)
+                while index > first, line?.isWrapped == true {
+                    index -= 1
+                    line = terminal.getScrollInvariantLine(row: index)
+                }
+                self.line = line
+            }
+
+            func restore(in view: TerminalView) {
+                if self.followsOutput {
+                    view.scrollTo(row: .max, notifyAccessibility: false)
+                    return
+                }
+                if let line = self.line {
+                    let terminal = view.getTerminal()
+                    let first = terminal.buffer.totalLinesTrimmed
+                    var index = first
+                    while let candidate = terminal.getScrollInvariantLine(row: index) {
+                        if candidate === line {
+                            view.scrollTo(row: index - first, notifyAccessibility: false)
+                            return
+                        }
+                        index += 1
+                    }
+                }
+                view.scrollTo(row: self.row, notifyAccessibility: false)
+            }
+        }
     }
 }

@@ -19,8 +19,13 @@ extension MimicIntegration {
     func agentRequest(_ request: MimicBridgeRequest) async throws -> BridgeValue {
         let p = request.parameters, method = request.method, thread = request.threadID
         let owner = request.threadID ?? (request.clientName == "Terminal" ? "terminal" : "desktop")
-        if let helper = request.helperIdentity, helper.toolSchemaRevision != AgentWorkflow.schemaRevision, AgentWorkflow.mutations.contains(method) {
+        if let helper = request.helperIdentity, helper.toolSchemaRevision != AgentWorkflow.schemaRevision, (AgentWorkflow.mutations.contains(method) || method == "get_ci_job_diagnostic") {
             return .object(["status": .string("blocked"), "code": .string("incompatibleToolSchema"), "delivery": AgentWorkflow.delivery(helper)])
+        }
+        if let workflow = p["workflowID"]?.string.flatMap(UUID.init(uuidString:)), let session = try? model.ciRepair.store.load(workflow), session.mode == .repairAndPush,
+           ["start_test_catalogue", "run_verified_tests"].contains(method) {
+            guard session.owner == thread, !["interrupted", "blocked", "cancelled", "pushed", "noChanges"].contains(session.stage),
+                  project(thread)?.path == session.worktree else { throw BuildError.context }
         }
         if WorkflowContract.tools.contains(method) { return try await selectionRequest(request) }
         let keys: [String: Set<String>] = [
@@ -168,11 +173,14 @@ extension MimicIntegration {
         var fields: [String: BridgeValue] = ["version": .number(2), "context": current.map { Self.context($0, profile: model.activeProfile) } ?? .null,
             "needsBinding": .bool(current == nil), "capabilities": AgentWorkflow.capabilities, "delivery": AgentWorkflow.delivery(helper), "blockers": .array(blockers),
             "active": .array(all), "queue": .object(["tasks": .number(Double(model.records.filter { [.running, .queued].contains($0.status) }.count)), "builds": .number(Double(model.builds.records.filter { $0.status.isPending || $0.status == .unknown && $0.queueReleased != true }.count)), "simulator": .number(Double(model.simulatorScreen.records.filter { $0.status.isPending || $0.holdsQueue }.count))]), "preparation": preparation,
-            "simulator": .object(["activeOperations": .number(Double(simulators.count)), "sessions": (try? .encode(simulatorBindings.values.filter { $0.project.path == current?.path })) ?? .array([])])]
+            "simulator": .object(["activeOperations": .number(Double(simulators.count)),
+                                  "sessions": (try? .encode(simulatorBindings.values.filter { $0.project.path == current?.path })) ?? .array([]),
+                                  "viewerSessions": .array(project(thread) == current ? model.simulatorScreen.agentViewerSessions(thread: thread, project: current) : [])])]
         model.work.bind(owner: thread ?? "desktop", project: current, profile: model.activeProfile)
         let work = model.work.contexts.snapshot(thread ?? "desktop")
         fields["work"] = .object(["phase": .string(work.phase), "issueKey": work.issue.map { .string($0.key) } ?? .null, "stale": .bool(work.stale)])
         fields["serviceToolCatalog"] = .array((model.activeProfile?.profile.serviceTools ?? []).filter { tool in tool.mcpAllowed && (current.map { tool.matches($0.path) } ?? false) }.map { .object(["id": .string($0.id), "title": .string($0.title)]) })
+        fields["lifecycle"] = model.lifecycleMetadata
         if includeActions { fields["actions"] = .array((model.activeProfile?.profile.actions.filter(\.allowsMCP) ?? []).map { .object(["id": .string($0.id), "title": .string($0.title), "parameters": (try? .encode($0.parameters)) ?? .null]) }) }
         return .object(fields)
     }

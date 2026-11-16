@@ -28,11 +28,12 @@ struct NativeRetroPrimitiveButtonStyle: PrimitiveButtonStyle {
     var height: CGFloat = 23
     var selected = false
     var caption: String? = nil
+    var horizontalPadding: CGFloat = 8
     private var theme = MimicTheme()
     @Environment(\.mimicTextScale) private var textScale
     func makeBody(configuration: Configuration) -> some View {
         NativeRetroActionBody(label: configuration.label, appearance: theme.appearance, height: height, scale: textScale,
-                              selected: selected, caption: caption, invoke: configuration.trigger)
+                              selected: selected, caption: caption, horizontalPadding: horizontalPadding, invoke: configuration.trigger)
     }
 }
 
@@ -45,6 +46,7 @@ private struct NativeRetroActionBody<Label: View>: View {
     let scale: CGFloat
     let selected: Bool
     let caption: String?
+    let horizontalPadding: CGFloat
     let invoke: () -> Void
     @Environment(\.isEnabled) private var enabled
     @State private var pressed = false
@@ -52,7 +54,7 @@ private struct NativeRetroActionBody<Label: View>: View {
     var body: some View {
         label.font(Font(NativeRetro.font(appearance, scale: scale)))
             .foregroundStyle(Color(nsColor: NativeRetro.color(enabled ? "ink" : "muted", appearance: appearance)))
-            .padding(.horizontal, caption == nil ? 8 : 0)
+            .padding(.horizontal, caption == nil ? horizontalPadding : 0)
             .frame(minHeight: height * (caption == nil ? scale : 1))
             .offset(x: pressed && appearance == .windows95 && caption == nil ? 1 : 0,
                     y: pressed && appearance == .windows95 && caption == nil ? 1 : 0)

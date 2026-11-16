@@ -17,7 +17,7 @@ struct MacroPinHoverFeedback: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay {
-            if hovered { shape.strokeBorder(theme.color("accent"), lineWidth: 2).allowsHitTesting(false) }
+            if hovered { shape.strokeBorder(theme.color(.accent), lineWidth: 2).allowsHitTesting(false) }
         }.onHover { hovered = $0 }
     }
 }
@@ -521,12 +521,12 @@ private struct NativeRetroHelpMarker: NSViewRepresentable {
         pointerWatch = watch
         RunLoop.main.add(watch, forMode: .common)
         let warm = lastHoverExit.map {
-            ProcessInfo.processInfo.systemUptime - $0 < MimicTheme.metric("tooltipWarmMS") / 1000
+            ProcessInfo.processInfo.systemUptime - $0 < MimicTheme.metric(.tooltipWarmMS) / 1000
         } ?? false
         if keyboard || warm {
             present(revision: revision, animate: false)
         } else {
-            let next = Timer(timeInterval: MimicTheme.metric("tooltipHoverMS") / 1000, repeats: false) { [weak self] _ in
+            let next = Timer(timeInterval: MimicTheme.metric(.tooltipHoverMS) / 1000, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.generation == revision else { return }
                     self.refreshPointer()
@@ -588,12 +588,12 @@ private struct NativeRetroHelpMarker: NSViewRepresentable {
         timer = nil
 
         let available = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
-        let inset = MimicTheme.metric("spaceMedium")
-        let gap = MimicTheme.metric("tooltipGap")
+        let inset = MimicTheme.metric(.spaceMedium)
+        let gap = MimicTheme.metric(.tooltipGap)
         let choice = target.choice
         let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let content = NativeRetroTooltipText(message: target.message, appearance: choice, dark: dark, scale: target.scale)
-        let size = content.measure(width: min(MimicTheme.metric("tooltipMaxWidth"), available.width - 2 * inset),
+        let size = content.measure(width: min(MimicTheme.metric(.tooltipMaxWidth), available.width - 2 * inset),
                                    height: available.height - 2 * inset)
         let above = frame.maxY + gap
         let below = frame.minY - gap - size.height
@@ -625,9 +625,10 @@ private struct NativeRetroHelpMarker: NSViewRepresentable {
         panel.orderFront(nil)
         if panel.alphaValue == 0 {
             NSAnimationContext.runAnimationGroup { context in
-                let policy = MimicMotionPolicy(source: .pointer, reduceMotion: false)
-                context.duration = choice == .windowsXP ? 0.15 : policy.duration(.feedback)
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                let motion = PanelDesignTokens.shared.motion
+                context.duration = choice == .windowsXP ? 0.15 : motion.feedbackMS / 1000
+                let curve = motion.easeOut.map(Float.init)
+                context.timingFunction = CAMediaTimingFunction(controlPoints: curve[0], curve[1], curve[2], curve[3])
                 panel.animator().alphaValue = 1
             }
         }
@@ -646,20 +647,20 @@ private final class NativeRetroTooltipText: NSView {
     init(message: String, appearance: PanelAppearance, dark: Bool, scale: CGFloat) {
         let retro = appearance.isRetro
         let font = retro ? NativeRetro.font(appearance, scale: scale) :
-            .systemFont(ofSize: MimicTheme.metric("body"))
-        lineHeight = retro ? 14 * scale : MimicTheme.metric("tooltipLineHeight")
-        paddingX = retro ? 5 : MimicTheme.metric("tooltipPaddingX")
-        paddingY = retro ? 4 : MimicTheme.metric("tooltipPaddingY")
-        radius = retro ? 0 : MimicTheme.metric("tooltipRadius")
-        fill = Self.color("tooltipBackground", appearance: appearance, dark: dark)
-        border = Self.color("tooltipBorder", appearance: appearance, dark: dark)
+            .systemFont(ofSize: MimicTheme.metric(.body))
+        lineHeight = retro ? 14 * scale : MimicTheme.metric(.tooltipLineHeight)
+        paddingX = retro ? 5 : MimicTheme.metric(.tooltipPaddingX)
+        paddingY = retro ? 4 : MimicTheme.metric(.tooltipPaddingY)
+        radius = retro ? 0 : MimicTheme.metric(.tooltipRadius)
+        fill = MimicTheme.resolved(.tooltipBackground, appearance: appearance, dark: dark)
+        border = MimicTheme.resolved(.tooltipBorder, appearance: appearance, dark: dark)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.minimumLineHeight = lineHeight
         paragraph.maximumLineHeight = lineHeight
         self.message = NSAttributedString(string: message, attributes: [
             .font: font, .paragraphStyle: paragraph,
-            .foregroundColor: Self.color("tooltipForeground", appearance: appearance, dark: dark)
+            .foregroundColor: MimicTheme.resolved(.tooltipForeground, appearance: appearance, dark: dark)
         ])
         super.init(frame: .zero)
         // The trigger already owns the accessible name and description.
@@ -668,12 +669,6 @@ private final class NativeRetroTooltipText: NSView {
 
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
-
-    private static func color(_ role: String, appearance: PanelAppearance, dark: Bool) -> NSColor {
-        guard appearance.isRetro else { return MimicTheme.native(role, dark: dark) }
-        let value = PanelDesignTokens.shared.retroPalettes[appearance.rawValue]![role]!
-        return NativeRetro.rgb(Int(value.dropFirst(), radix: 16)!)
-    }
 
     func measure(width: CGFloat, height: CGFloat) -> CGSize {
         let textWidth = max(1, width - 2 * paddingX)

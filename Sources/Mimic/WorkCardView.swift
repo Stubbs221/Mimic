@@ -47,7 +47,7 @@ struct WorkCardView: View {
                 Button((snapshot.issue?.key ?? text("work.choose")) + " ⌄") { popup = "actions" }
                     .buttonStyle(WorkCardButtonStyle(width: 114, leading: true))
                     .lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                Text(status).mimicFont(.caption).foregroundStyle(theme.color("muted")).lineLimit(1)
+                Text(status).mimicFont(.caption).foregroundStyle(theme.color(.muted)).lineLimit(1)
                     .mimicHelp(statusDetail)
                 Spacer(minLength: 0)
             }
@@ -56,7 +56,7 @@ struct WorkCardView: View {
                     Text(issue.title).mimicFont(full ? .workTitle : .body, weight: .semibold)
                         .lineLimit(2).truncationMode(.tail).lineSpacing(2 * textScale)
                         .frame(maxWidth: .infinity, minHeight: (full ? 23 : 34) * textScale, alignment: .topLeading)
-                }.buttonStyle(.plain).mimicHelp(issue.title)
+                }.buttonStyle(.plain)
                 HStack(spacing: 8) {
                     Button(text(full ? "work.context.copy" : "work.context")) { copy(issue.contextText) }
                         .buttonStyle(WorkCardButtonStyle(primary: true, width: full ? 164 : 96))
@@ -169,7 +169,7 @@ struct WorkCardView: View {
                     Button(page.title + (popup == "reader" ? "" : " ↗")) { if popup == "reader" { load(page) } else { open(page.url) } }
                         .buttonStyle(RowButtonStyle()).frame(maxWidth: .infinity, alignment: .leading)
                     Button { copy(page.url, message: "work.link.copied") } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(MimicAuxiliaryButtonStyle(height: 32, horizontalPadding: 8)).mimicHelp(text("work.link.copy"))
+                        .buttonStyle(MimicAuxiliaryButtonStyle(height: 32, horizontalPadding: 8)).mimicActionHelp(text("work.link.copy"), describing: true)
                 }
             }
             if popup != "reader" { Button(text("work.readHere")) { popup = "reader" }.buttonStyle(MimicAuxiliaryButtonStyle()) }
@@ -178,8 +178,8 @@ struct WorkCardView: View {
     }
     private var report: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(model.workEvidence(project: model.project)) { evidence in Toggle(evidence.title + " · " + evidence.result, isOn: Binding(get: { selected.contains(evidence.id) }, set: { if $0 { selected.insert(evidence.id) } else { selected.remove(evidence.id) } })).toggleStyle(MimicCheckboxStyle()) }
-            Button(text("work.report.prepare")) { Task { await operation { draft = try await model.workReport(owner: owner, project: model.project, selected: selected.sorted()); reportReady = true } } }.buttonStyle(MimicAuxiliaryButtonStyle()).disabled(busy)
+            ForEach(model.workEvidence(project: model.project)) { evidence in Toggle(evidence.title + " · " + evidence.result, isOn: Binding(get: { selected.contains(evidence.id) }, set: { if $0 { selected.insert(evidence.id) } else { selected.remove(evidence.id) } })).toggleStyle(MimicCheckboxStyle()).mimicActionHelp(evidence.title + " · " + evidence.result) }
+            Button(text("work.report.prepare")) { Task { await operation(requiresClient: false) { draft = try await model.workReport(owner: owner, project: model.project, selected: selected.sorted()); reportReady = true } } }.buttonStyle(MimicAuxiliaryButtonStyle()).disabled(busy)
             if reportReady {
                 TextEditor(text: $draft).frame(minHeight: 180).mimicInput()
                 Button(text("work.copy")) { copy(draft) }.buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
@@ -196,9 +196,19 @@ struct WorkCardView: View {
         else { result = try await work.contexts.client(owner).search(query, service: service, cursor: cursor) }
     } } }
     private func load(_ page: WorkDocument, offset: Int = 0) { Task { await operation { let next = try await work.contexts.client(owner).page(page.id, offset: offset); document = next; popup = "documents" } } }
-    private func operation(_ body: () async throws -> Void) async {
-        guard !busy else { return }; busy = true; let oldIdentity = identity; defer { busy = false }
-        do { try await body(); if identity != oldIdentity { result = .init(); document = nil; popup = "" } }
+    private func operation(requiresClient: Bool = true, _ body: () async throws -> Void) async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
+        let project = model.project, profile = model.activeProfile
+        do {
+            if requiresClient {
+                guard await work.prepareRead(owner: owner, project: project, profile: profile),
+                      model.project == project, model.activeProfile == profile else { return }
+            }
+            let oldIdentity = identity
+            try await body()
+            if identity != oldIdentity { result = .init(); document = nil; popup = "" }
+        }
         catch { notice = text("work.error." + ((error as? AtlassianError)?.rawValue ?? "network")) }
     }
 }
@@ -233,9 +243,9 @@ private struct WorkCardButtonArtwork: ButtonStyle {
         configuration.label.mimicFont(.body, weight: .semibold).lineLimit(1)
             .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: leading ? .leading : .center)
             .padding(.horizontal, 8).frame(width: width, height: 32 * scale, alignment: leading ? .leading : .center)
-            .foregroundStyle(theme.color(primary ? "surface" : "ink"))
-            .background(primary ? theme.color("ink") : hovered ? theme.color("accentSoft") : .clear, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.color("accent").opacity(focused ? 1 : 0), lineWidth: 2))
+            .foregroundStyle(theme.color(primary ? .surface : .ink))
+            .background(primary ? theme.color(.ink) : hovered ? theme.color(.accentSoft) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.color(.accent).opacity(focused ? 1 : 0), lineWidth: 2))
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.75 : 1)
             .contentShape(RoundedRectangle(cornerRadius: 10)).onHover { hovered = $0 }
     }

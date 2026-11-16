@@ -39,9 +39,10 @@ import MimicCore
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screenChanged() } }
     }
     var isPresented: Bool { motion.desiredVisible }
+    func show() { currentID = model.builds.overlayActivity?.id; hiddenID = nil; update() }
     func update() {
         guard let record = model.builds.overlayActivity else { return }
-        if currentID != record.id { timer?.cancel(); timer = nil; deadlineID = nil; hiddenID = nil; currentID = record.id }
+        if currentID != record.id { timer?.cancel(); timer = nil; deadlineID = nil; hiddenID = model.builds.pinned ? nil : record.id; currentID = record.id }
         if model.builds.pinned { timer?.cancel(); timer = nil; deadlineID = nil }
         guard hiddenID != record.id else { return }
         let visible = anchor() ?? NSScreen.main?.visibleFrame ?? .zero
@@ -111,9 +112,9 @@ struct BuildOverlayContent: View {
                     .buttonStyle(MimicCaptionButtonStyle(caption: "action"))
                     .accessibilityLabel(text(builds.pinned ? "build.pin.autoHide" : "build.pin.keep"))
                     .accessibilityValue(text(builds.pinned ? "build.pinned" : "build.unpinned"))
-                    .mimicHelp(text(builds.pinned ? "build.pin.autoHide.help" : "build.pin.keep.help"))
+                    .mimicActionHelp(text(builds.pinned ? "build.pin.autoHide.help" : "build.pin.keep.help"), describing: true)
                     .accessibilityIdentifier("build.overlay.pin")
-                Button(action: hide) { Image(systemName: "xmark") }.buttonStyle(MimicCaptionButtonStyle(caption: "close")).accessibilityLabel(text("build.hide"))
+                Button(action: hide) { Image(systemName: "xmark") }.buttonStyle(MimicCaptionButtonStyle(caption: "close")).accessibilityLabel(text("build.hide")).mimicIconHelp(text("build.hide"))
             }.mimicRetroHeading()
             HStack(spacing: 8) {
                 Text(status(record)).lineLimit(1).truncationMode(.middle).mimicHelp(status(record))
@@ -121,9 +122,10 @@ struct BuildOverlayContent: View {
                 clock(record).fixedSize()
             }.mimicFont(.body).foregroundStyle(buildColor(record))
             // Compilation uses Xcode's reported fraction, never elapsed time or a previous build estimate.
-            MimicProgressBar(value: record.progressFraction ?? 0, color: buildColor(record), label: text("build.overlay.progress"))
+            if record.status != .unknown { MimicProgressBar(value: record.progressFraction ?? 0, color: buildColor(record), label: text("build.overlay.progress"))
                 .mimicHelp(text("build.overlay.progress.help"))
                 .accessibilityIdentifier("build.overlay.progress")
+            }
             if record.status.isPending, record.stage == .compilation, let fraction = record.executionProgress?.fraction {
                 Text(String(format: text("build.progress.compilation"), fraction * 100)).mimicFont(.caption).foregroundStyle(.secondary)
             } else if record.status.isPending, record.stage == .compilation, record.parameters.backend == .xcodeMCP {
@@ -133,13 +135,15 @@ struct BuildOverlayContent: View {
                 Text(String(format: text("build.progress.tests"), count, total)).mimicFont(.caption).foregroundStyle(.secondary)
             } else if record.status.isPending, record.stage == .compilation, let count = record.executionProgress?.completedOperations, count > 0 {
                 Text(String(format: text("build.progress.operations"), count)).mimicFont(.caption).foregroundStyle(.secondary)
+            } else if record.status == .unknown { BuildProgressView(record: record)
             } else if record.parameters.intent == .run {
                 Text(String(format: text("build.progress.stages"), record.status == .succeeded ? record.progressTotal : record.completedStages ?? 0, record.progressTotal)).mimicFont(.caption).foregroundStyle(.secondary)
             }
             Text(URL(fileURLWithPath: record.project.path).lastPathComponent + " · " + record.project.branch).mimicFont(.caption).lineLimit(1).truncationMode(.middle).mimicHelp(record.project.path + " · " + record.project.branch)
             Text([record.parameters.scheme, record.destinationName ?? text("build.destination.selected"), buildInitiator(record)].filter { !$0.isEmpty }.joined(separator: " · ")).mimicFont(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 .mimicHelp([record.parameters.scheme, record.destinationName ?? text("build.destination.selected"), buildInitiator(record)].joined(separator: " · "))
-            if let error = record.errorCode { Text(text("build.error." + error)).mimicFont(.caption).foregroundStyle(.orange) }
+            if let error = record.errorCode { Text(text("build.error." + error)).mimicFont(.caption).mimicForeground(.warning) }
+            BuildXcodeRecoveryView(builds: builds, record: record)
             if record.stage == .products, let products = record.products, products.count > 1 {
                 Menu(text("build.chooseProduct")) { ForEach(products) { product in Button(product.name) { try? builds.chooseProduct(product.id, activityID: record.id) } } }
                     .mimicMenu(text("build.chooseProduct"), items: products.map { product in .init(product.name, id: product.id, enabled: { builds.overlayActivity?.id == record.id && builds.overlayActivity?.stage == .products }) { try? builds.chooseProduct(product.id, activityID: record.id) } })
@@ -150,8 +154,8 @@ struct BuildOverlayContent: View {
                 Button(text("build.output")) { builds.showResult(record.id) }
             }.controlSize(.small).buttonStyle(MimicAuxiliaryButtonStyle())
         }.padding(MimicMetrics.cardInsets).frame(width: builds.overlayWidth).fixedSize(horizontal: false, vertical: true)
-            .background { if theme.retro || theme.tiled { theme.color("surface") } else if reduceTransparency || contrast == .increased { Color(nsColor: .windowBackgroundColor) } else if #available(macOS 26.0, *) { Rectangle().fill(.clear).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12)) } else { Rectangle().fill(.regularMaterial) } }
-            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : theme.tiled ? 18 : 12)).overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : theme.tiled ? 18 : 12).stroke(.primary.opacity(contrast == .increased ? 0.5 : 0.12)))
+            .background { theme.color(.surface) }
+            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18)).overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18).stroke(.primary.opacity(contrast == .increased ? 0.5 : 0.12)))
             .modifier(NativeRetroSurface())
             .accessibilityIdentifier("build.overlay")
             .background(GeometryReader { proxy in Color.clear.preference(key: BuildOverlayHeight.self, value: proxy.size.height) })

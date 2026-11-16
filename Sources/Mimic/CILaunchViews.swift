@@ -14,15 +14,11 @@ struct CILaunchButton: View {
     var helpKey: String? = nil
     let action: () -> Void
     var body: some View {
-        Button(action: self.action) {
-            HStack {
-                Text(text(self.kind.localizationKey)).mimicFont(.body, weight: .semibold)
-                Spacer(minLength: 4)
-                Image(systemName: self.isExpanded ? "chevron.up" : "chevron.down").frame(width: 28, height: 28)
-            }.contentShape(Rectangle())
-        }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets())).disabled(self.disabled)
+        Button(text("ci.launch." + self.kind.rawValue), action: self.action)
+            .buttonStyle(MimicAuxiliaryButtonStyle()).disabled(self.disabled)
             .background(PanelControlRegion())
-            .mimicHelp(text(self.helpKey ?? "ci.launch." + self.kind.rawValue))
+            .mimicActionHelp(text(self.helpKey ?? "ci.launch." + self.kind.rawValue), describing: true)
+            .accessibilityValue(disclosureValue(self.isExpanded))
             .accessibilityIdentifier("ci.launch." + self.kind.rawValue)
     }
 }
@@ -53,21 +49,18 @@ struct CILaunchActions: View {
     @FocusState private var branchFocused: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(self.preferences.kinds, id: \.self) { kind in
-                CILaunchButton(kind: kind, isExpanded: self.launch.selected == kind,
-                               disabled: self.launch.contracts[kind] == nil || self.launch.checking.contains(kind) || self.launch.submitting,
-                               helpKey: self.launch.capabilityErrors[kind]) { self.launch.open(kind) }
-                if self.launch.selected == kind { self.form(kind) }
-            }
-            if !self.launch.checking.isEmpty, self.launch.contracts.isEmpty { CISkeleton(presented: self.presented) }
-            ForEach(self.preferences.kinds, id: \.self) { kind in
-                if let error = self.launch.capabilityErrors[kind], !(self.launch.credentialBlocked && ["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(error)) {
-                    HStack(alignment: .top) {
-                        Text(text(kind.localizationKey) + ": " + text(error)).foregroundStyle(.secondary)
-                        Spacer(minLength: 4)
-                        Button(text("ci.details.retry")) { self.launch.refreshCapabilities() }
-                            .buttonStyle(.plain).accessibilityLabel(text("refresh"))
-                    }
+            if let selected = self.launch.selected {
+                self.form(selected)
+            } else {
+                ForEach(self.preferences.kinds, id: \.self) { kind in
+                    CILaunchButton(kind: kind,
+                                   disabled: self.launch.contracts[kind] == nil || self.launch.checking.contains(kind) || self.launch.submitting,
+                                   helpKey: self.launch.capabilityErrors[kind]) { self.launch.open(kind) }
+                }
+                if !self.launch.checking.isEmpty, self.launch.contracts.isEmpty { CISkeleton(presented: self.presented) }
+                if let error = self.preferences.kinds.compactMap({ self.launch.capabilityErrors[$0] }).first,
+                   !(self.launch.credentialBlocked && ["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(error)) {
+                    self.unavailable(error) { self.launch.refreshCapabilities() }
                 }
             }
         }.mimicFont(.caption)
@@ -77,7 +70,9 @@ struct CILaunchActions: View {
     }
 
     private func form(_ kind: RemoteCIKind) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(text("ci.launch." + kind.rawValue)).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+            Text(text("ci.launch.branch")).mimicFont(.caption).mimicForeground(.muted)
             Button {
                 self.query = ""; self.showingBranches = true; self.launch.searchBranches("")
             } label: {
@@ -87,12 +82,15 @@ struct CILaunchActions: View {
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
                 }.frame(maxWidth: .infinity).frame(minHeight: 28)
-            }.buttonStyle(RowButtonStyle()).accessibilityIdentifier("ci.launch.branch")
-                .mimicHelp(self.launch.branch).popover(isPresented: self.$showingBranches) { self.branchPicker }
+            }.buttonStyle(MimicAuxiliaryButtonStyle()).accessibilityIdentifier("ci.launch.branch")
+                .mimicActionHelp(self.launch.branch, describing: true).popover(isPresented: self.$showingBranches) { self.branchPicker }
             if kind == .uiTests {
+                Text(text("ci.launch.plan")).mimicFont(.caption).mimicForeground(.muted)
                 Picker(text("ci.launch.plan"), selection: self.$launch.plan) {
                     ForEach(self.launch.availablePlans, id: \.self) { plan in Text(plan.rawValue).tag(plan) }
-                }.mimicSelection(text("ci.launch.plan"), selection: self.$launch.plan, options: self.launch.availablePlans.map { .init($0.rawValue, $0) })
+                }.labelsHidden()
+                    .mimicSelection(text("ci.launch.plan"), selection: self.$launch.plan,
+                                    options: self.launch.availablePlans.map { .init($0.rawValue, $0) }, labelsHidden: true)
             }
             if kind == .qualityGates {
                 ForEach(QualityGate.allCases, id: \.self) { gate in
@@ -100,19 +98,42 @@ struct CILaunchActions: View {
                 }
             }
             if kind == .beta, self.launch.reviewedContract != nil {
-                LabeledContent(text("ci.launch.product"), value: self.launch.betaValue(.target) ?? "—")
-                LabeledContent(text("ci.launch.rebase"), value: self.launch.betaValue(.rebase).flatMap { $0.isEmpty ? nil : $0 } ?? text("ci.launch.none"))
-                LabeledContent("Firebase", value: text(self.launch.betaValue(.upload) == "TRUE" ? "ci.launch.enabled" : "ci.launch.disabled"))
+                Text(text("ci.launch.product") + " · " + (self.launch.betaValue(.target) ?? "—"))
+                Text(text("ci.launch.rebase") + " · " + (self.launch.betaValue(.rebase).flatMap { $0.isEmpty ? nil : $0 } ?? text("ci.launch.none")))
+                Text("Firebase · " + text(self.launch.betaValue(.upload) == "TRUE" ? "ci.launch.enabled" : "ci.launch.disabled"))
             }
-            if let message = self.launch.message, !(self.launch.credentialBlocked && ["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(message)) { Text(text(message)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-            HStack {
-                Button(text(self.launch.submitting ? "ci.launch.submitting" : "ci.launch.submit")) { self.launch.submit() }.disabled(!self.launch.canSubmit)
-                    .accessibilityIdentifier("ci.launch.submit")
+            let branchUnavailable = self.launch.branchError != nil && self.launch.branch.isEmpty
+            if let error = self.launch.branchError, branchUnavailable {
+                self.unavailable(error) { self.launch.searchBranches(self.query) }
+            } else {
+                let message = self.launch.hasUnconfirmedSubmission ? "ci.launch.submissionUnknown"
+                    : self.launch.message == "ci.launch.submissionUnknown" ? nil : self.launch.message
+                if let message, !(self.launch.credentialBlocked && ["ci.error.credential", "jenkins.error.credential", "ci.error.authentication", "jenkins.error.authentication"].contains(message)) {
+                    Text(text(message)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
+                }
             }
-        }.padding(MimicMetrics.medium).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+            MimicActionLayout {
+                if !branchUnavailable {
+                    Button(text(self.launch.submitting ? "ci.launch.submitting" : "ci.launch.submit")) { self.launch.submit() }
+                        .buttonStyle(MimicAuxiliaryButtonStyle(primary: true)).disabled(!self.launch.canSubmit)
+                        .accessibilityIdentifier("ci.launch.submit")
+                }
+                Button(text("ci.launch.close")) { self.launch.close() }
+                    .buttonStyle(MimicAuxiliaryButtonStyle()).accessibilityIdentifier("ci.launch.close")
+            }
+        }.mimicFont(.body)
             .background(PanelControlRegion())
             .disabled(self.launch.submitting)
     }
+    private func unavailable(_ error: String, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text("ci.launch.unavailable")).mimicFont(.heading)
+            Text(text(error)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
+            Button(text("ci.feed.retry"), action: retry).buttonStyle(MimicAuxiliaryButtonStyle())
+                .disabled(!self.launch.checking.isEmpty || self.launch.searchingBranches)
+        }
+    }
+
     private var branchPicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text("ci.launch.branch")).mimicFont(.heading)
@@ -121,7 +142,9 @@ struct CILaunchActions: View {
                 .onChange(of: self.query) { _, value in self.launch.searchBranches(value) }
                 .onKeyPress(.downArrow) { self.branchFocused = self.launch.branches.first; return .handled }
             if self.launch.searchingBranches { CISkeleton(presented: self.showingBranches) }
-            else if self.launch.branches.isEmpty { Text(text("ci.launch.noBranches")).foregroundStyle(.secondary) }
+            else if let error = self.launch.branchError {
+                self.unavailable(error) { self.launch.searchBranches(self.query) }
+            } else if self.launch.branches.isEmpty { Text(text("ci.launch.noBranches")).foregroundStyle(.secondary) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(self.launch.branches, id: \.self) { branch in
@@ -133,7 +156,7 @@ struct CILaunchActions: View {
                                 Spacer(minLength: 4)
                                 if self.launch.branch == branch { Image(systemName: "checkmark") }
                             }.frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                        }.buttonStyle(BranchSelectionButtonStyle(current: self.launch.branch == branch)).focused(self.$branchFocused, equals: branch).mimicHelp(branch)
+                        }.buttonStyle(BranchSelectionButtonStyle(current: self.launch.branch == branch)).focused(self.$branchFocused, equals: branch)
                             .accessibilityAddTraits(self.launch.branch == branch ? .isSelected : [])
                             .onKeyPress(.downArrow) { self.moveBranchFocus(from: branch, by: 1); return .handled }
                             .onKeyPress(.upArrow) { self.moveBranchFocus(from: branch, by: -1); return .handled }

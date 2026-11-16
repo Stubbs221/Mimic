@@ -249,14 +249,13 @@ import MimicCore
         let output = URL(fileURLWithPath: "/private/tmp/mimic-cleanup-native")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for (skin, color) in [(PanelAppearance.tileGrid, ColorScheme.light), (.tileGrid, .dark), (.windows95, .light), (.windowsXP, .light)] {
-            for scale in [CGFloat(1), 2] {
-                let width: CGFloat = scale == 2 ? 288 : 528
+            for width in [CGFloat(288), 528] {
                 let frames = PanelFrameStore()
                 model.panelLayout.begin()
                 model.panelLayout.edit(preserving: .cleanup) { $0.rows = [.init(slots: [nil, .cleanup]), .init(slots: [.builds])] }
                 model.panelLayout.finish()
                 let view = NSHostingView(rootView: PanelGrid(model: model, layout: model.panelLayout, frameStore: frames).frame(width: width)
-                    .environment(\.mimicTextScale, scale).environment(\.mimicPanelAppearance, skin).environment(\.colorScheme, color))
+                    .environment(\.mimicPanelAppearance, skin).environment(\.colorScheme, color))
                 view.frame = NSRect(x: 0, y: 0, width: width, height: view.fittingSize.height)
                 view.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(25))
@@ -265,11 +264,11 @@ import MimicCore
                 let gap = MimicMetrics.large
                 #expect(abs(card.width - (width - gap) / 2) < 1)
                 #expect(abs(card.maxX - width) < 1)
-                #expect(abs(card.height - 160 * scale) < 1)
+                #expect(abs(card.height - 160) < 1)
                 let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 let tone = color == .dark ? "dark" : "light"
-                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(skin.rawValue)-\(tone)-\(Int(scale)).png"))
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(skin.rawValue)-\(tone)-\(Int(width)).png"))
 
                 var running = TaskRecord(action: .derivedDataCleanup, project: project)
                 running.status = .running
@@ -291,97 +290,108 @@ import MimicCore
     // MARK: - Compact favorite geometry
 
     @Test(arguments: [1, 2, 3])
-    func favoritesFillAvailableHeightAndExcludePaddingFromDragging(count: Int) async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolsCards-" + UUID().uuidString)
-        let name = "ToolsCards-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+    func compactAFixedRowsAndIndependentActions(count: Int) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolsA-" + UUID().uuidString)
+        let name = "ToolsA-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
         let model = TaskCoordinator(directory: root, defaults: defaults)
-        defer { model.stopAndExit(); defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        model.aiUsage.stop(); model.motionSettings.reduceMotionOverride = true
+        defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
         model.activeProfile = try Profile11Fixture.snapshot(directory: root)
         let project = ProjectContext(path: root.path)
         model.projects = [project]; model.selectedProjectPath = project.path
-        let favorites = Array([ProjectTool.generation, .derivedDataCleanup, .localization].prefix(count))
-        _ = try model.toolsPreferences.save(favorites, expectedRevision: 0)
-        let output = URL(fileURLWithPath: "/private/tmp/Mimic-tools-cards-native")
+        _ = try model.toolsPreferences.save(Array([ProjectTool.generation, .localization, .format].prefix(count)), expectedRevision: 0)
+        let output = URL(fileURLWithPath: "/private/tmp/MimicToolsA-20261030/native")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let statuses: [TaskStatus] = [.queued, .running, .succeeded, .failed, .cancelled, .interrupted]
-        for full in [false, true] {
-            model.panelLayout.begin()
-            model.panelLayout.edit { layout in
-                for block in layout.blocks where block != .utils { layout.remove(block) }
-                try layout.resize(.utils, to: full ? .full : .mini)
-            }
-            model.panelLayout.finish()
+        for width in [258.0, 288.0, 528.0] {
             for dark in [false, true] {
-                for scale in [1.0, 2.0] {
-                    for appearance in [PanelAppearance.legacy, .tileGrid] {
-                        model.records = favorites.enumerated().map { index, tool in
-                            var record = TaskRecord(action: tool.action, project: project)
-                            record.status = statuses[(index + (dark ? 3 : 0)) % statuses.count]
-                            record.startedAt = Date().addingTimeInterval(-125)
-                            if record.status != .running && record.status != .queued { record.finishedAt = Date() }
-                            return record
-                        }
-                        let width: CGFloat = full ? 488 : 158
-                        let height: CGFloat = appearance == .tileGrid ? 160 * scale : 160
-                        let panelWidth = full ? width : width * 2 + 12
-                        let cardWidth = appearance == .tileGrid && scale > 1.2 ? panelWidth : width
-                        let view = PanelGrid(model: model, layout: model.panelLayout)
-                            .frame(width: panelWidth, height: height + 100, alignment: .topLeading)
-                            .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, scale)
-                            .environment(\.colorScheme, dark ? .dark : .light)
-                        let host = NSHostingView(rootView: view)
-                        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: panelWidth, height: height + 100), styleMask: .borderless, backing: .buffered, defer: false)
-                        window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                        window.contentView = host; window.orderFront(nil)
-                        try await Task.sleep(for: .milliseconds(20)); host.layoutSubtreeIfNeeded()
-                        var frames: [CGRect] = []
-                        var headers: [CGRect] = []
-                        func collect(_ node: NSView) {
-                            if node is PanelControlRegion.MarkerView, !node.visibleRect.isEmpty { frames.append(host.convert(node.bounds, from: node)) }
-                            if node is PanelDragHeaderRegion.MarkerView, !node.visibleRect.isEmpty { headers.append(host.convert(node.bounds, from: node)) }
-                            node.subviews.forEach(collect)
-                        }
-                        collect(host); frames.sort { $0.minY < $1.minY }
-                        #expect(frames.count == count)
-                        let first = try #require(frames.first), last = try #require(frames.last)
-                        let header = try #require(headers.first)
-                        let cardBounds = CGRect(x: header.minX - 12, y: header.minY - 10, width: cardWidth, height: height)
-                        #expect(abs(first.width - (cardWidth - 24)) < 0.5)
-                        #expect(abs(first.minY - header.maxY - 6) < 0.5)
-                        #expect(abs(last.maxY - (cardBounds.maxY - 12)) <= 1)
-                        for (index, frame) in frames.enumerated() {
-                            // AppKit rounds equal fractional row heights to the nearest screen pixel.
-                            #expect(abs(frame.height - first.height) <= 1)
-                            #expect(host.bounds.contains(frame))
-                            if index > 0 { #expect(abs(frame.minY - frames[index - 1].maxY - 8) < 0.5) }
-                            for x in [frame.minX + 4, frame.maxX - 4] {
-                                let point = host.convert(CGPoint(x: x, y: frame.midY), to: nil)
-                                #expect(PanelControlRegion.MarkerView.contains(point, in: host))
-                            }
-                        }
-                        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: cardBounds))
-                        host.cacheDisplay(in: cardBounds, to: bitmap)
-                        try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(count)-\(full ? "full" : "mini")-\(dark ? "dark" : "light")-\(scale)-\(appearance.rawValue).png"))
-                        if full && !dark && scale == 1 && appearance == .tileGrid {
-                            let point = host.convert(CGPoint(x: first.minX + 4, y: first.midY), to: nil)
-                            let recordIDs = model.records.map(\.id)
-                            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                                let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                                window.sendEvent(event)
-                            }
-                            try await Task.sleep(for: .milliseconds(20))
-                            #expect(model.selectedProjectTool == favorites[0])
-                            #expect(model.records.map(\.id) == recordIDs)
-                            #expect(model.panelLayout.dragging == nil)
-                            model.selectedProjectTool = nil; model.panelLayout.expanded = nil
-                        }
-                        window.close()
+                let full = width == 528
+                let view = ToolsCompactView(model: model, preferences: model.toolsPreferences, full: full)
+                    .padding(MimicTheme.metric(.toolCardInset))
+                    .frame(width: width, height: 160)
+                    .background(Color(nsColor: MimicTheme.resolved(.surface, appearance: .tileGrid, dark: dark)))
+                    .environment(\.colorScheme, dark ? .dark : .light)
+                let host = NSHostingView(rootView: view)
+                let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: width, height: 160), styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+                try await Task.sleep(for: .milliseconds(30)); host.layoutSubtreeIfNeeded()
+                var rows: [CGRect] = []
+                func collect(_ node: NSView) {
+                    if node is PanelControlRegion.MarkerView, !node.visibleRect.isEmpty {
+                        let frame = host.convert(node.bounds, from: node)
+                        if abs(frame.height - 32) < 0.5 { rows.append(frame) }
                     }
+                    node.subviews.forEach(collect)
                 }
+                collect(host); rows.sort { $0.minY < $1.minY }
+                #expect(rows.count == count)
+                for (index, row) in rows.enumerated() {
+                    #expect(abs(row.width - (width - 20)) < 0.5)
+                    #expect(abs(row.height - 32) < 0.5)
+                    #expect(abs(row.minY - (46 + Double(index) * 36)) < 0.5)
+                    #expect(host.bounds.contains(row))
+                }
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(count)-\(width)-100-\(dark ? "dark" : "light").png"))
+                window.contentView = nil; window.close()
             }
         }
-        model.records = []
-        #expect(model.selectedProjectTool == nil)
+        // Routing is tested without executing a profile adapter or changing card navigation.
+        model.readiness[.format] = []
+        #expect(model.compactToolIntent(.format) == .launch)
+        #expect(model.compactToolIntent(.generation) == .parameters)
+        #expect(model.compactToolIntent(.derivedDataCleanup) == .parameters)
+        for status in [TaskStatus.queued, .running, .failed, .interrupted] {
+            var record = TaskRecord(action: .format, project: project); record.status = status; model.records = [record]
+            #expect(model.compactToolIntent(.format) == ([.queued, .running].contains(status) ? .cancel(record.id) : .parameters))
+        }
+        model.generatorName = "Fixture"
+        var preview = TaskRecord(action: .generation, project: project)
+        preview.profileExecution = try model.profileExecution(.generation, preview: true); preview.status = .running
+        model.records = [preview]
+        #expect(model.toolRecord(.generation) == nil)
+        #expect(model.compactToolIntent(.generation) == .cancel(preview.id))
+        model.records = []; model.readiness[.format] = ["fixture-missing"]
+        #expect(model.compactToolIntent(.format) == .parameters)
+        #expect(model.panelLayout.expanded == nil && model.selectedProjectTool == nil)
+    }
+
+    @Test func compactAPopoverUsesExistingDraftAndDoesNotExpandCard() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ToolsPopover-" + UUID().uuidString)
+        let suite = "ToolsPopover-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        model.aiUsage.stop(); model.motionSettings.reduceMotionOverride = true
+        defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        model.activeProfile = try Profile11Fixture.snapshot(directory: root)
+        model.projects = [ProjectContext(path: root.path)]; model.selectedProjectPath = root.path
+        model.generatorName = "InfrastructureRegistry"
+        let host = NSHostingView(rootView: ToolsCompactView(model: model, preferences: model.toolsPreferences, full: true)
+            .padding(10).frame(width: 528, height: 160).modifier(MimicAppearanceRoot(store: model.appearance)))
+        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 528, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
+        defer { window.contentView = nil; window.close() }
+        try await Task.sleep(for: .milliseconds(80)); host.layoutSubtreeIfNeeded()
+        let previousWindows = Set(NSApp.windows.map { ObjectIdentifier($0) })
+        let point = host.convert(CGPoint(x: 470, y: 62), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            window.sendEvent(event)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.panelLayout.expanded == nil && model.selectedProjectTool == nil && model.records.isEmpty)
+        let popup = try #require(NSApp.windows.first { !previousWindows.contains(ObjectIdentifier($0)) && $0.isVisible })
+        let responder = popup.firstResponder
+        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
+            model.appearance.select(appearance)
+            try await Task.sleep(for: .milliseconds(40))
+            #expect(model.generatorName == "InfrastructureRegistry")
+            #expect(popup.isVisible && popup.firstResponder === responder)
+        }
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: popup.windowNumber, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        popup.sendEvent(escape)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!popup.isVisible)
+        #expect(model.generatorName == "InfrastructureRegistry" && model.records.isEmpty && model.panelLayout.expanded == nil)
     }
 
     @Test func cardsAndFormsRenderWithoutChangingExecution() throws {
@@ -400,7 +410,7 @@ import MimicCore
                 else if mode == "generation" { model.selectedProjectTool = .generation; model.generatorName = "InfrastructureDependencyRegistryConfiguration" }
                 else { model.selectedProjectTool = nil }
                 let view: AnyView
-                if mode == "mini" || mode == "full" { view = AnyView(ToolsCompactView(model: model, preferences: model.toolsPreferences, full: mode == "full").padding(12).frame(width: mode == "mini" ? 238 : 488, height: 120)) }
+                if mode == "mini" || mode == "full" { view = AnyView(ToolsCompactView(model: model, preferences: model.toolsPreferences, full: mode == "full").padding(10).frame(width: mode == "mini" ? 258 : 528, height: 160)) }
                 else { view = AnyView(ToolsDetailView(model: model).padding(12).frame(width: 488)) }
                 let hosting = NSHostingView(rootView: view.frame(maxHeight: .infinity, alignment: .topLeading).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light))
                 hosting.frame = NSRect(x: 0, y: 0, width: mode == "mini" ? 238 : 488, height: mode == "mini" || mode == "full" ? 120 : 800)

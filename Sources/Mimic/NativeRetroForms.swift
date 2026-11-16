@@ -41,7 +41,7 @@ private struct NativeRetroEditorMarker: NSViewRepresentable {
 }
 
 @MainActor final class NativeRetroEditorDecoration: NSView {
-    var choice = PanelAppearance.legacy
+    var choice = PanelAppearance.tileGrid
     var scale: CGFloat = 1
     private weak var editor: NSView?
     private var restoration: (() -> Void)?
@@ -211,7 +211,7 @@ extension View {
     }
 }
 
-/// The original Picker stays mounted for Tile Grid/legacy. No reflection of SwiftUI tags is needed.
+/// The original Picker stays mounted for B. No reflection of SwiftUI tags is needed.
 struct MimicSelection<Value: Hashable, Original: View>: View {
     let title: String
     @Binding var selection: Value

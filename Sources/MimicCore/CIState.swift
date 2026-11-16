@@ -102,6 +102,19 @@ public final class CIState: ObservableObject {
         return try await service.evidence(snapshot: snapshot, connection: connection, token: token(connection))
     }
 
+    /// Separate opt-in diagnostic path; the stored credential must already be available silently.
+    public func collectJobDiagnostic(_ input: CIJobDiagnosticRequest, snapshot: CIAnalysisSnapshot) async throws -> CIJobDiagnostic {
+        guard let connection = snapshot.connection, context?.connection == connection, let service = client as? any CIJobDiagnosticService else { throw CIError.boundedRetrievalUnavailable }
+        try input.validate(snapshot: snapshot, connection: connection)
+        return try await service.diagnostic(input, snapshot: snapshot, connection: connection, token: token(connection))
+    }
+
+    /// Resolves only the source MR associated with this immutable pipeline.
+    public func repairSource(_ snapshot: CIAnalysisSnapshot) async throws -> CISourceBranch {
+        guard let connection = snapshot.connection, context?.connection == connection, let service = client as? any CIRepairSourceService else { throw CIError.invalidConfiguration }
+        return try await service.repairSource(snapshot: snapshot, connection: connection, token: token(connection))
+    }
+
     // MARK: - Committed presentation and feed cache
 
     public let compactPresentation = CICompactPresentation()
@@ -332,6 +345,16 @@ public final class CIState: ObservableObject {
     public var canShowMore: Bool {
         self.feedEntries.count > self.historyLimit || self.nextHistoryPage != nil || self.initiatedNextPage != nil || !self.trackedNextPages.isEmpty
     }
+    public var hasMorePersonalHistory: Bool { self.nextHistoryPage != nil || self.initiatedNextPage != nil }
+
+    /// A web panel pages through the shared personal cache with its own limit and selection.
+    public func requestPersonalHistory(limit: Int, retry: Bool) {
+        if retry {
+            self.loadFeed(manual: true, continuing: false, personalLimit: limit)
+        } else if self.personalEntries.count < limit, self.hasMorePersonalHistory {
+            self.loadFeed(manual: true, continuing: true, personalLimit: limit)
+        }
+    }
     /// Explicit run navigation reveals whole history pages before selecting its details.
     public func revealPipeline(_ id: Int) {
         if let index = self.feedEntries.firstIndex(where: { $0.pipeline?.id == id || $0.run?.pipelineID == id }) {
@@ -386,7 +409,7 @@ public final class CIState: ObservableObject {
         Set(self.pipelines.map(\.id) + self.trackedUsers.flatMap { $0.pipelines.map(\.id) } + self.scopedRuns.compactMap(\.pipelineID))
     }
 
-    private func loadFeed(manual: Bool, continuing: Bool) {
+    private func loadFeed(manual: Bool, continuing: Bool, personalLimit: Int? = nil) {
         guard self.polling, let context, !self.loading else { return }
         if manual { self.pollingPaused = false }
         guard !self.pollingPaused, self.retryAt.map({ $0 <= Date() }) ?? true else { return }
@@ -394,7 +417,7 @@ public final class CIState: ObservableObject {
         let startingPage = continuing ? self.nextHistoryPage ?? 1 : 1
         let previousBranches = self.branchPipelines
         let previousNextPage = self.nextHistoryPage
-        let target = self.historyLimit + 1
+        let target = (personalLimit ?? self.historyLimit) + 1
         self.task = Task { [weak self, client, token] in
             do {
                 let credential = try token(context.connection)

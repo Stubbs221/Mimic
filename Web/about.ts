@@ -1,6 +1,7 @@
 // Created by Василий Маслов on 13.10.2026.
+import type {SimulatorDelivery} from './simulator-connection';
 /** The existing delivery metadata can omit native identity when connected to an older app. */
-export type MimicDelivery = {native?: {version?: unknown;build?: unknown}|null}|null;
+export type MimicDelivery = SimulatorDelivery;
 
 /** Settings show the running native app's identity, even when an older helper is connected. */
 export class MimicAbout {

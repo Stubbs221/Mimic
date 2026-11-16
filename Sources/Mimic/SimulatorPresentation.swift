@@ -187,4 +187,6 @@ struct SimulatorPanelOperation {
 struct SimulatorPanelFailure {
     let message: String
     let taskID: UUID?
+    /// Nil represents opening a device window, which is independent of boot and shutdown tasks.
+    let action: MimicAction?
 }

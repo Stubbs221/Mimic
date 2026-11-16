@@ -49,7 +49,7 @@ import MimicCore
         try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
         let field = try #require(descendants(host).compactMap { $0 as? NSTextField }.first { $0.stringValue == model.generatorName })
         window.makeFirstResponder(field); let responder = window.firstResponder
-        for appearance in [PanelAppearance.legacy, .tileGrid, .legacy, .tileGrid] {
+        for appearance in [PanelAppearance.windows95, .windowsXP, .tileGrid] {
             model.appearance.select(appearance)
             try await Task.sleep(for: .milliseconds(70)); host.layoutSubtreeIfNeeded()
             #expect(descendants(host).contains { $0 === field })
@@ -72,7 +72,7 @@ import MimicCore
         model.activeProfile = try Profile11Fixture.snapshot(directory: root)
         model.installSimulatorPreview((1...4).map { .init(id: UUID(), name: "iPhone \($0)", runtime: "iOS 27", state: "Booted") })
         model.motionSettings.reduceMotionOverride = true
-        let output = URL(fileURLWithPath: "/private/tmp/MimicTileGrid-20261008/native")
+        let output = URL(fileURLWithPath: "/private/tmp/MimicDesignSystem-20261029/native")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for appearance in PanelAppearance.allCases {
             model.appearance.select(appearance)
@@ -104,11 +104,9 @@ import MimicCore
         let menu = NSMenu(); menu.autoenablesItems = false
         for title in ["Bootstrap iOS", "Bootstrap tvOS", "Полная очистка", "Derived Data", "Карта интерфейса", "Настройка Mimic", "Завершить Mimic"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         menu.items[2].isEnabled = false
-        let scale: CGFloat = ProcessInfo.processInfo.environment["MIMIC_TEXT_SCALE"] == "2" ? 2 : 1
-        let output = URL(fileURLWithPath: "/private/tmp/MimicTileGrid-20261008/native/" + (scale == 2 ? "auxiliary-large" : "auxiliary"))
+        let output = URL(fileURLWithPath: "/private/tmp/MimicDesignSystem-20261029/native/auxiliary")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for appearance in PanelAppearance.allCases {
-            if scale == 2 && appearance == .legacy { continue }
             model.appearance.select(appearance)
             for scheme in [ColorScheme.light, .dark] {
                 var pages: [(String, AnyView, CGFloat)] = [
@@ -124,13 +122,22 @@ import MimicCore
                 for (name, content, width) in pages {
                     if name.hasPrefix("onboarding-"), let step = Int(name.suffix(1)) { setup.step = step }
                     let canvas = appearance == .tileGrid ? MimicTheme.native("paper", dark: scheme == .dark) : NSColor.windowBackgroundColor
-                    let host = NSHostingView(rootView: content.mimicFont(.body).buttonStyle(MimicButtonStyle()).frame(width: width).background(Color(nsColor: canvas)).modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.colorScheme, scheme).environment(\.mimicTextScale, scale))
+                    let host = NSHostingView(rootView: content.mimicFont(.body).buttonStyle(MimicButtonStyle()).frame(width: width).background(Color(nsColor: canvas)).modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.colorScheme, scheme))
                     let size = CGSize(width: width, height: max(200, host.fittingSize.height))
                     let window = NSWindow(contentRect: .init(origin: .init(x: -10000, y: -10000), size: size), styleMask: .borderless, backing: .buffered, defer: false)
                     window.isReleasedWhenClosed = false; window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua); window.contentView = host; window.orderFront(nil)
                     try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded()
                     window.setContentSize(.init(width: width, height: max(200, host.fittingSize.height))); host.layoutSubtreeIfNeeded()
-                    #expect(abs(host.fittingSize.width - width) < 1)
+                    // The retro window adapter owns a border around the hosting view.
+                    // Measure the complete window and ensure its hosted content stays inside it.
+                    let windowContent = try #require(window.contentView)
+                    #expect(abs(windowContent.bounds.width - width) < 1, "\(appearance.rawValue) / \(name)")
+                    let visibleFrame = host.convert(host.bounds, to: windowContent)
+                    #expect(visibleFrame.minX >= -1 && visibleFrame.maxX <= windowContent.bounds.width + 1, "\(appearance.rawValue) / \(name)")
+                    for button in descendants(host).compactMap({ $0 as? NSButton }) where !button.isHidden && !button.bounds.isEmpty {
+                        let frame = button.convert(button.bounds, to: host)
+                        #expect(frame.minX >= -1 && frame.maxX <= host.bounds.width + 1, "\(appearance.rawValue) / \(name): \(button.title)")
+                    }
                     let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
                     try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(appearance.rawValue)-\(scheme == .dark ? "dark" : "light")-\(name).png"))
                     window.contentView = nil; window.close()
@@ -160,26 +167,7 @@ import MimicCore
         #expect(options.notifications == "setup.disabled" && !defaults.bool(forKey: "setupNotifications"))
     }
 
-    @Test func nativeLargeTextScalesTypographyAndKeepsPanelWidth() async throws {
-        let suite = "TileGridLargeText-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        let model = TaskCoordinator(directory: root, defaults: defaults)
-        defer { model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
-        model.projects = [.init(path: root.path, branch: "feature/очень-длинная-ветка-開発-🧩-TileGrid")]; model.selectedProjectPath = root.path
-        model.activeProfile = try Profile11Fixture.snapshot(directory: root)
-        model.motionSettings.reduceMotionOverride = true
-        let normal = NSHostingView(rootView: Text("Tile Grid").mimicFont(.body).modifier(MimicAppearanceRoot(store: model.appearance)))
-        let large = NSHostingView(rootView: Text("Tile Grid").mimicFont(.body).modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.mimicTextScale, 2))
-        #expect(large.fittingSize.height > normal.fittingSize.height * 1.5)
-        let host = NSHostingView(rootView: MimicPanel(model: model).frame(height: 1400).modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.mimicTextScale, 2))
-        let window = NSWindow(contentRect: .init(x: -10000, y: -10000, width: 560, height: 1400), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(350)); host.layoutSubtreeIfNeeded()
-        #expect(host.fittingSize.width == 560)
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: bitmap)
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: "/private/tmp/MimicTileGrid-20261008/native/large-text.png"))
-    }
+
 }
 
 @MainActor private final class AppearanceSystemFixture: MimicSetupSystem {

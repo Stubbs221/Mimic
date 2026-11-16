@@ -155,7 +155,12 @@ import MimicCore
         _ = try await call(); _ = try await call()
         #expect(fixture.builds.records.count == 1); #expect(fixture.builds.records[0].parameters.testTarget == "FixtureTests"); #expect(fixture.builds.records[0].parameters.testIdentifiers.isEmpty)
         payload["requestID"] = .string(UUID().uuidString)
-        await #expect(throws: BuildError.capacity) { try await call() }
+        do {
+            _ = try await call()
+            Issue.record("A second request must observe the active test activity.")
+        } catch let error as WorkflowFieldError {
+            #expect(error.code == "busy" && error.field == "enqueue" && error.existingActivityID == id)
+        }
         fixture.builds.cancel(id)
         fields["developerDirectory"] = .string("/stale/Developer"); payload["parameters"] = .object(fields)
         await #expect(throws: BuildError.context) { try await call() }
@@ -170,6 +175,9 @@ import MimicCore
         #expect(fixture.builds.testsCompatible)
         fixture.builds.draft.testPlan = ""; #expect(fixture.builds.testsCompatible)
         #expect(fixture.builds.draftFor(.test).testPlan == "Selected")
+        fixture.builds.draft.scheme = "Another"
+        #expect(!fixture.builds.testsCompatible && fixture.builds.panelTestTargets.isEmpty)
+        fixture.builds.draft.scheme = "Fixture"
         fixture.builds.draft.testTarget = "RemovedTests"; #expect(!fixture.builds.testsCompatible)
     }
     @Test func privateRunUsesXcodeMCPAndRetainsTheSelectedSimulatorOnRetry() async throws {
@@ -249,18 +257,21 @@ import MimicCore
         let model = TaskCoordinator(directory: fixture.root, buildCoordinator: fixture.builds, defaults: fixture.defaults)
         model.projects = [fixture.project]; model.selectedProjectPath = fixture.project.path
         defer { model.stopAndExit() }
+        fixture.builds.savePanelDraft(fixture.parameters, project: fixture.project, developer: "/fixture/Developer")
         await fixture.builds.restoreDraft(project: fixture.project)
         await fixture.builds.refreshCatalogue(project: fixture.project, includeTestPlans: true)
         fixture.builds.draft = fixture.parameters; fixture.builds.draft.testTarget = "FixtureTests"; fixture.builds.saveDraft(project: fixture.project)
-        let output = URL(fileURLWithPath: "/private/tmp/MimicBuildCards-20261023")
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIMIC_BUILD_CARD_EVIDENCE"] ?? "/private/tmp/MimicBuildCards-20261023")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         func render(_ state: String) async throws {
-            for full in [false, true] { for dark in [false, true] {
-                let width: CGFloat = full ? 488 : 238
-                let view = VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) { Image(systemName: "hammer"); Text("Сборки и тесты").font(.system(size: 13, weight: .semibold)); Spacer() }.frame(height: 20)
+            let themes: [(String, PanelAppearance, ColorScheme)] = [("light", .tileGrid, .light), ("dark", .tileGrid, .dark), ("win95", .windows95, .light), ("xp", .windowsXP, .light)]
+            for full in [false, true] { for (name, appearance, scheme) in themes {
+                let width: CGFloat = full ? 528 : 258
+                let view = VStack(alignment: .leading, spacing: 4) {
+                    Text(text("panel.block.builds")).mimicFont(.heading).frame(height: 19)
                     BuildCardView(model: model, builds: fixture.builds, full: full)
-                }.padding(12).frame(width: width, height: 160).background(dark ? Color.black : Color.white).environment(\.colorScheme, dark ? .dark : .light).environment(\.mimicPanelAppearance, .tileGrid)
+                }.padding(12).frame(width: width, height: 160).modifier(MimicCardBackground())
+                    .environment(\.colorScheme, scheme).environment(\.mimicPanelAppearance, appearance)
                 let host = NSHostingView(rootView: view)
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 160), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
@@ -270,7 +281,7 @@ import MimicCore
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 let data = try #require(bitmap.representation(using: .png, properties: [:]))
                 window.orderOut(nil); window.close()
-                try data.write(to: output.appendingPathComponent(state + "-" + (full ? "full" : "mini") + "-" + (dark ? "dark" : "light") + ".png"))
+                try data.write(to: output.appendingPathComponent(state + "-" + (full ? "full" : "mini") + "-" + name + ".png"))
             } }
         }
         try await render("idle")

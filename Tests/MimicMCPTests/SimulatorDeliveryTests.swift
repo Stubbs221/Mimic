@@ -10,13 +10,23 @@ import MimicCore
 
 struct SimulatorDeliveryTests {
     @Test func viewerDeliveryAndCompletionSkipRefreshButPublicActionsKeepIt() {
-        for name in ["get_simulator_activity", "simulator_ui_viewer_action", "simulator_ui_video_poll", "simulator_ui_viewer_heartbeat", "simulator_ui_video_size", "simulator_ui_video", "simulator_ui_video_stop", "simulator_ui_frame", "simulator_ui_input", "simulator_ui_input_event", "simulator_ui_input_cancel"] {
+        #expect(!MimicMCPMain.requiresProjectRefresh(method: "simulator_ui_release_unknown", arguments: [:]))
+        for name in ["get_simulator_activity", "simulator_ui_viewer_action", "simulator_ui_video_poll", "simulator_ui_viewer_heartbeat", "simulator_ui_video_size", "simulator_ui_video", "simulator_ui_video_stop", "simulator_ui_frame", "simulator_ui_masks", "simulator_ui_input", "simulator_ui_input_event", "simulator_ui_input_cancel"] {
             #expect(!MimicMCPMain.requiresProjectRefresh(method: name, arguments: [:]))
             #expect(!MimicMCPMain.requiresProjectRefresh(method: "simulator_ui_observe", arguments: ["operation": .string(name)]))
         }
-        for name in ["run_local_action", "perform_simulator_action", "simulator_ui_action", "simulator_ui_attach", "get_state"] {
+        for name in ["run_local_action", "perform_simulator_action", "simulator_ui_action", "simulator_ui_attach"] {
             #expect(MimicMCPMain.requiresProjectRefresh(method: name, arguments: [:]))
             #expect(MimicMCPMain.requiresProjectRefresh(method: "simulator_ui_observe", arguments: ["operation": .string(name)]))
+        }
+    }
+    @Test func panelReadsDoNotLoadTheDesktopSnapshotAsPreflight() {
+        for name in ["panel_poll_state", "panel_branch_heartbeat", "panel_terminal_poll", "panel_work_context",
+                     "panel_service_configuration", "get_state", "open_panel", "bind_project"] {
+            #expect(!MimicMCPMain.requiresProjectRefresh(method: name, arguments: [:]))
+        }
+        for name in ["panel_switch_branch", "panel_run_tool", "panel_generate", "run_local_action"] {
+            #expect(MimicMCPMain.requiresProjectRefresh(method: name, arguments: [:]))
         }
     }
     private var reply: MimicBridgeReply {

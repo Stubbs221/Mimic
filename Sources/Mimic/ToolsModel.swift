@@ -31,7 +31,26 @@ import MimicCore
     }
 }
 
+/// Compact actions route through the existing task owner, never through Extended navigation.
+enum ToolCompactIntent: Equatable {
+    case parameters, launch, cancel(UUID)
+}
+
 extension TaskCoordinator {
+    /// Previews stay separate from execution history, but their active task must remain cancellable.
+    func compactToolRecord(_ tool: ProjectTool) -> TaskRecord? {
+        let execution = toolRecord(tool)
+        if let execution, [.queued, .running].contains(execution.status) { return execution }
+        return records.filter {
+            $0.project.path == selectedProjectPath && ProjectTool.identify($0) == tool && $0.profileExecution?.preview == true && [.queued, .running].contains($0.status)
+        }.min { $0.createdAt < $1.createdAt } ?? execution
+    }
+    func compactToolIntent(_ tool: ProjectTool) -> ToolCompactIntent {
+        if toolActive(tool), let record = compactToolRecord(tool), [.queued, .running].contains(record.status) { return .cancel(record.id) }
+        if tool == .generation || tool.isCleanup || !canLaunchTool(tool) || toolRecord(tool)?.status == .failed || toolRecord(tool)?.status == .interrupted { return .parameters }
+        return .launch
+    }
+
     func toolTitle(_ tool: ProjectTool) -> String { activeProfile?.profile.interface?.toolTitles?[tool.rawValue] ?? text(tool.titleKey) }
     func generatorTitle(_ kind: GeneratorKind) -> String { activeProfile?.profile.interface?.generatorTitles?[kind.rawValue] ?? text("tools.generator." + kind.rawValue) }
     func toolDescription(_ tool: ProjectTool) -> String { activeProfile?.profile.interface?.toolDescriptions?[tool.rawValue] ?? text(tool.descriptionKey) }

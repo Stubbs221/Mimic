@@ -86,9 +86,13 @@ import os
     var queuePositionForActivity: (UUID) -> Int? = { _ in nil }
     var otherLocalBlocker: (ProjectContext) -> UUID? = { _ in nil }
     var showResult: (UUID) -> Void = { _ in }
+    var showOverlay: (UUID) -> Void = { _ in }
+    var overlaySelection: UUID?
     var showSimulator: (BuildActivity) -> Void = { _ in }
     /// Fresh evidence that the Xcode owning an uncertain activity is idle; unset keeps the manual acknowledgement only.
     var confirmsXcodeIdle: ((BuildActivity) async -> Bool)?
+    var inspectXcodeState: ((BuildActivity) async -> XcodeRecoveryObservation)?
+    private var xcodeChecks: [UUID: Task<XcodeRecoveryObservation, Never>] = [:]
     private var unknownResolver: Task<Void, Never>?
     var terminalOutput: ((UUID, Data) -> Void)?
     private var terminalOwner: UUID?
@@ -130,7 +134,7 @@ import os
     var next: BuildActivity? { records.filter { $0.status == .queued }.min { $0.createdAt < $1.createdAt } }
     var active: BuildActivity? { records.first { $0.id == launchID } }
     var pendingCount: Int { records.filter { $0.status == .queued }.count }
-    var overlayActivity: BuildActivity? { active ?? records.last { $0.startedAt != nil } }
+    var overlayActivity: BuildActivity? { overlaySelection.flatMap(activity) ?? active ?? records.last { $0.startedAt != nil } }
     /// History is immutable presentation input; viewing a failure only changes its durable acknowledgement.
     func panelActivity(project: ProjectContext) -> BuildActivity? {
         let scoped = records.filter { $0.project == project }
@@ -159,9 +163,14 @@ import os
         return catalogueContext == currentProject() && catalogueScheme == draft.scheme && (try? catalogue.validate(draftFor(.build))) != nil
     }
     var testsCompatible: Bool {
-        guard catalogueContext == currentProject(), draft.testTarget != nil else { return false }
+        guard catalogueContext == currentProject(), catalogueScheme == draft.scheme, draft.testTarget != nil else { return false }
         let parameters = draftFor(.test)
         return (try? parameters.validate()) != nil && (try? catalogue.validate(parameters)) != nil
+    }
+    /// An older scheme's catalogue can remain visible to build settings while its target list reloads.
+    var panelTestTargets: [BuildTestTarget] {
+        guard catalogueContext == currentProject(), catalogueScheme == draft.scheme else { return [] }
+        return catalogue.testTargets ?? []
     }
     var availableTests: BuildTestCatalogue? {
         guard let project = currentProject() else { return nil }
@@ -490,7 +499,7 @@ import os
                 }
                 if record.parameters.backend == .cli {
                     var captured = record.project; captured.developerDirectory = record.selectedDeveloperDirectory
-                    let catalog = try await validateSelection(captured, record.parameters.scheme, record.parameters.operation == .test || record.parameters.intent == .catalogue, record.profileID, record.profileRevision)
+                    let catalog = try await validateSelection(captured, record.parameters.scheme, record.parameters.operation.usesTestPlan || record.parameters.intent == .catalogue, record.profileID, record.profileRevision)
                     guard !Task.isCancelled, launchID == record.id else { return }
                     try catalog.validate(record.parameters)
                     try await verifyStartContext(record)
@@ -505,6 +514,10 @@ import os
                 let started = records.first { $0.id == record.id }?.startedAt != nil
                 let remoteStarted = active?.xcodeRequestID != nil
                 let failure = error as? XcodeRunFailure
+                if let failure { update(record.id) { $0.runDiagnostic = failure.diagnostic } }
+                else if started, record.parameters.intent == .run, !Task.isCancelled {
+                    update(record.id) { $0.runDiagnostic = .init(category: remoteStarted ? .connection : .context, step: remoteStarted ? "mcp.transport" : "preflight", message: String(describing: error)) }
+                }
                 // Xcode's explicit build failure is a known outcome even after the remote request started.
                 let status: BuildStatus = Task.isCancelled && (!started || record.parameters.intent == .run && !remoteStarted) ? .cancelled : failure?.buildFailed == true ? .failed : started && record.parameters.backend == .xcodeMCP && (record.parameters.intent != .run || remoteStarted) ? .unknown : .failed
                 // The failed step and Xcode's own error text are the diagnostic; the public code stays coarse.
@@ -873,25 +886,60 @@ import os
     /// Xcode-owned uncertain outcomes release the queue once Xcode itself shows no work in progress.
     /// Nothing is retried; other backends keep the manual acknowledgement.
     func resolveUnknownWhenIdle() {
-        guard unknownResolver == nil, confirmsXcodeIdle != nil else { return }
+        guard unknownResolver == nil, confirmsXcodeIdle != nil || inspectXcodeState != nil else { return }
         unknownResolver = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, let confirms = self.confirmsXcodeIdle else { return }
+                guard let self else { return }
                 let pending = self.records.filter { $0.status == .unknown && $0.queueReleased != true && $0.parameters.backend == .xcodeMCP }
                 guard !pending.isEmpty else { self.unknownResolver = nil; return }
                 for record in pending where self.launchID == nil {
-                    if await confirms(record), self.launchID == nil { self.acknowledgeUnknown(record.id) }
+                    _ = try? await self.checkUnknown(record.id)
                 }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+    }
+    /// All observers share one read-only check of this activity's pinned Xcode and workspace.
+    /// A late reply can neither change another activity nor convert an unknown Run into success.
+    func checkUnknown(_ id: UUID) async throws -> XcodeRecoveryObservation {
+        guard !stopped, let record = records.first(where: { $0.id == id }), record.status == .unknown,
+              record.queueReleased != true, record.parameters.backend == .xcodeMCP else { throw BuildError.context }
+        if let check = xcodeChecks[id] { return await check.value }
+        let inspect = inspectXcodeState, confirms = confirmsXcodeIdle
+        let check = Task { [weak self] in
+            let observation: XcodeRecoveryObservation
+            if let inspect { observation = await inspect(record) }
+            else if let confirms { observation = .init(await confirms(record) ? .idle : .busy) }
+            else { observation = .init(.unavailable, message: "No Xcode state observer is available") }
+            guard let self else { return observation }
+            self.xcodeChecks[id] = nil
+            guard !self.stopped, !Task.isCancelled, let current = self.records.first(where: { $0.id == id }),
+                  current.project == record.project, current.selectedDeveloperDirectory == record.selectedDeveloperDirectory,
+                  current.status == .unknown, current.queueReleased != true else { return observation }
+            self.update(id) { $0.xcodeRecovery = observation }
+            if observation.state == .idle, self.launchID == nil { self.acknowledgeUnknown(id) }
+            else { self.persist() }
+            return observation
+        }
+        xcodeChecks[id] = check
+        objectWillChange.send()
+        return await check.value
     }
     /// Explicit acknowledgement releases an uncertain operation; it never asserts that Xcode stopped.
     func acknowledgeUnknown(_ id: UUID) {
         guard records.first(where: { $0.id == id })?.status == .unknown else { return }
         update(id) { $0.queueReleased = true }; persist(); schedule()
     }
+    /// The app-only escape hatch requires an explicit confirmation after an unavailable check.
+    func releaseUnknown(_ id: UUID, confirmed: Bool) throws {
+        guard confirmed, let record = records.first(where: { $0.id == id }), record.status == .unknown,
+              record.parameters.backend == .xcodeMCP, record.queueReleased != true,
+              record.xcodeRecovery?.state == .unavailable, xcodeChecks[id] == nil else { throw BuildError.context }
+        acknowledgeUnknown(id)
+    }
     func stop() {
+        unknownResolver?.cancel(); unknownResolver = nil
+        for check in xcodeChecks.values { check.cancel() }; xcodeChecks.removeAll()
         buildEventsMonitor?.cancel(); buildEventsMonitor = nil
         buildEvents?.stop(); buildEvents = nil
         preloadTask?.cancel(); preloadTask = nil
@@ -963,6 +1011,7 @@ import os
     /// Queue positions are current presentation facts, not persisted execution provenance.
     func presentation(_ record: BuildActivity) -> BuildActivity {
         var value = record
+        value.xcodeCheckInProgress = xcodeChecks[record.id] != nil
         value.queuePosition = record.status == .queued ? queuePositionForActivity(record.id) ?? records.filter { $0.status == .queued }.sorted { $0.createdAt < $1.createdAt }.firstIndex { $0.id == record.id }.map { $0 + 1 } : nil
         if let workflow = record.workflowID { value.workflowPendingCount = records.filter { $0.id != record.id && $0.owner == record.owner && $0.workflowID == workflow && $0.status == .queued }.count }
         return value

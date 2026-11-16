@@ -80,9 +80,7 @@ private final class ServiceNoRedirect: NSObject, URLSessionTaskDelegate, @unchec
         let scope = Self.scope(owner: owner, tool: tool.id, context: context)
         var parameters: [String: String] = [:]
         for field in variant.fields {
-            var value = values[field.id] ?? ""
-            if !field.secret { value = value.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if value.isEmpty { value = field.source == "appVersion" ? context.appVersion : field.defaultValue }
+            let value = field.resolvedValue(values[field.id], appVersion: context.appVersion)
             guard field.accepts(value) else { throw ServiceToolError.arguments }
             if !value.isEmpty { parameters[field.id] = value }
         }
@@ -139,9 +137,19 @@ private final class ServiceNoRedirect: NSObject, URLSessionTaskDelegate, @unchec
                 if phase == "success" { phase = variant.method == "GET" ? "failed" : "unknown" }
             }
             phases[id] = phase
-            let response: BridgeValue = .object(["requestID": .string(id), "phase": .string(phase), "actionID": .string(actionID), "uid": .string(uid), "namespace": .string(context.namespace), "httpStatus": .number(Double(status)), "data": output])
+            var response: [String: BridgeValue] = [
+                "requestID": .string(id), "phase": .string(phase), "actionID": .string(actionID),
+                "variantID": .string(variantID), "uid": .string(action.usesUID ? uid : ""),
+                "namespace": .string(context.namespace), "httpStatus": .number(Double(status)), "data": output
+            ]
+            if let field = variant.fields.first(where: { $0.id == "subscription_id" && !$0.secret }),
+               let subscriptionID = parameters[field.id] {
+                response["subscriptionID"] = .string(subscriptionID)
+            }
+            // Authorization codes can be returned as a bare value or under a profile-specific key.
+            if variant.responseKind == "code" { response["secretPayload"] = .bool(true) }
             guard stillCurrent() else { return }
-            last[scope] = response
+            last[scope] = .object(response)
             if phase == "success", action.returnsUID {
                 let newUID = Self.string(output["uid"]), old = state(scope: scope)
                 let contact = Self.string(output["email"]).isEmpty ? Self.string(output["phone"]) : Self.string(output["email"])

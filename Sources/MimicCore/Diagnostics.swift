@@ -31,10 +31,18 @@ public enum DiagnosticText {
         return value
     }
 
-    public static func clean(_ input: String) -> String {
+    public static func clean(_ input: String, preservingLineNumbers: Bool = false) -> String {
         var value = input.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         for (regex, replacement) in patterns {
-            value = regex.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: replacement)
+            if preservingLineNumbers {
+                // Remote diagnostics must keep source line addresses even when a multiline key is removed.
+                for match in regex.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {
+                    guard let range = Range(match.range, in: value) else { continue }
+                    let newlines = value[range].filter { $0 == "\n" }.count
+                    let filtered = regex.replacementString(for: match, in: value, offset: 0, template: replacement)
+                    value.replaceSubrange(range, with: filtered + String(repeating: "\n", count: max(0, newlines - filtered.filter { $0 == "\n" }.count)))
+                }
+            } else { value = regex.stringByReplacingMatches(in: value, range: NSRange(value.startIndex..., in: value), withTemplate: replacement) }
         }
         return value
     }

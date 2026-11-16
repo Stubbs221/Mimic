@@ -1,13 +1,14 @@
 // Created by Василий Маслов on 07.10.2026.
-import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import MimicCore
+import UniformTypeIdentifiers
 
 /// Reads installed device profiles, keyed by the exact type identifier. No model-name heuristics or invented cutouts.
 enum SimulatorDeviceGeometry {
     /// Assets remain app-only, bounded and sourced from the exact installed device type.
-    static func masks(identifier: String, developer: String) -> BridgeValue {
+    @concurrent static func masks(identifier: String, developer: String) async -> BridgeValue {
         for root in roots(developer) {
             let bundles = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             for bundle in bundles where bundle.pathExtension == "simdevicetype" {
@@ -33,8 +34,11 @@ enum SimulatorDeviceGeometry {
             context.translateBy(x: Double(width) / 2, y: Double(height) / 2)
             context.rotate(by: angle); context.scaleBy(x: scale, y: scale)
             context.translateBy(x: -bounds.midX, y: -bounds.midY); context.drawPDFPage(page)
-            guard let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), data.count <= 64_000 else { return .null }
-            result[orientation] = .string(data.base64EncodedString())
+            guard let image = context.makeImage(), let data = CFDataCreateMutable(nil, 0),
+                  let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return .null }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination), CFDataGetLength(data) <= 64_000 else { return .null }
+            result[orientation] = .string((data as Data).base64EncodedString())
         }
         return .object(result)
     }

@@ -115,7 +115,7 @@ class DevelopmentDeployTests(unittest.TestCase):
     def test_handoff_excludes_another_owner_and_releases_on_failure(self):
         with tempfile.TemporaryDirectory(prefix='MimicHandoffFixture-') as directory:
             root = pathlib.Path(directory)
-            with patch.object(deploy, 'SUPPORT', root), patch.object(deploy, 'wait_for_exit') as wait, \
+            with patch.object(deploy, 'SUPPORT', root), patch.object(deploy, 'wait_for_exit', side_effect=lambda _, claim: claim()) as wait, \
                  patch.object(deploy, 'process_ids', return_value=[]):
                 path = root / 'Bridge/native-instance.lock'
                 with self.assertRaisesRegex(RuntimeError, 'fixture'):
@@ -133,6 +133,15 @@ class DevelopmentDeployTests(unittest.TestCase):
                     fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 finally:
                     os.close(descriptor)
+
+    def test_handoff_claims_lock_before_exiting_process_disappears(self):
+        with patch.object(deploy, 'process_ids', return_value=['123']), \
+             patch.object(deploy, 'prepare_exit', return_value=True) as prepare, \
+             patch.object(deploy.time, 'sleep') as sleep:
+            claim = iter([False, True])
+            deploy.wait_for_exit(10, lambda: next(claim))
+            prepare.assert_called_once()
+            sleep.assert_called_once_with(0.05)
 
     def test_handoff_rejects_symlink_without_touching_target(self):
         with tempfile.TemporaryDirectory(prefix='MimicHandoffLink-') as directory:

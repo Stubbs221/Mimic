@@ -13,8 +13,8 @@ import Testing
         let codex = layouts.load(.codex)
         let appearance = PanelAppearanceStore(defaults: defaults)
         #expect(appearance.selection == .tileGrid)
-        appearance.select(.legacy)
-        #expect(PanelAppearanceStore(defaults: defaults).selection == .legacy)
+        appearance.select(.windows95)
+        #expect(PanelAppearanceStore(defaults: defaults).selection == .windows95)
         appearance.select(.tileGrid)
         #expect(PanelAppearanceStore(defaults: defaults).selection == .tileGrid)
         #expect(layouts.load(.desktop) == desktop && layouts.load(.codex) == codex)
@@ -22,7 +22,7 @@ import Testing
     }
     @Test func sharedTokensCoverBothThemesAndAcceptedGeometry() throws {
         let tokens = PanelDesignTokens.shared
-        #expect(PanelAppearance.tileGrid.panelWidth == 560 && PanelAppearance.legacy.panelWidth == 520)
+        #expect(PanelAppearance.tileGrid.panelWidth == 560 && PanelAppearance.windows95.panelWidth == 520)
         #expect(tokens.metrics["collapsedHeight"] == 160)
         #expect(tokens.metrics["inset"] == 16 && tokens.metrics["gap"] == 12)
         #expect(tokens.palettes["light"]?.keys.sorted() == tokens.palettes["dark"]?.keys.sorted())

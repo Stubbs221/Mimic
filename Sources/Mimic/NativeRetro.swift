@@ -4,48 +4,49 @@
 //
 //  Created by Василий Маслов on 13.10.2026.
 import AppKit
+import CoreText
 import SwiftUI
 import MimicCore
 
 // MARK: - Approved R1 artwork
 
 /// Native R1 uses the same SVG artwork and pixel geometry as the accepted Web themes.
-/// Fonts are resolved locally; these copyrighted fonts are never bundled with the app.
+/// Win95 uses bundled Wine-derived pixel fonts; XP resolves the system's local fonts.
 enum NativeRetro {
+    private static let windows95FontNames = ["MimicWin95-Regular", "MimicWin95-Bold"]
+    /// Process scope keeps other applications and the user's font library untouched.
+    private static let windows95FontsRegistered: Bool = {
+        for style in ["regular", "bold"] {
+            guard let url = MimicResources.bundle.url(forResource: "mimic-win95-" + style, withExtension: "ttf") else { return false }
+            var error: Unmanaged<CFError>?
+            let registered = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &error)
+            let registrationError = error?.takeRetainedValue()
+            guard registered || registrationError.map({ CFErrorGetCode($0) == CTFontManagerError.alreadyRegistered.rawValue }) == true else { return false }
+        }
+        return true
+    }()
+
     static func rgb(_ value: Int) -> NSColor {
         NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
                 green: CGFloat((value >> 8) & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: 1)
     }
     static func color(_ key: String, appearance: PanelAppearance) -> NSColor {
-        let xp = appearance == .windowsXP
-        let value = switch key {
-        case "ink": 0x000000
-        case "muted": 0x6d6d6d
-        case "line": xp ? 0xaca899 : 0x808080
-        case "inputLine": xp ? 0x7f9db9 : 0x808080
-        case "accent", "title": xp ? 0x0050ee : 0x000080
-        case "accentSoft": xp ? 0xd5e2fa : 0xdfdfdf
-        case "terminal": 0x000000
-        case "terminalText": 0xc0c0c0
-        case "onAccent": 0xffffff
-        case "error": 0x800000
-        case "warning": 0x806000
-        case "success", "progress": xp ? 0x2fbe2f : 0x000080
-        case "usagePurple": 0x663399
-        case "usageRose": 0x993366
-        default: xp ? 0xece9d8 : 0xc0c0c0
-        }
-        return rgb(value)
+        guard let role = PanelColorRole(rawValue: key) else { preconditionFailure("Unknown design color: " + key) }
+        let hex = PanelDesignTokens.shared.color(role, appearance: appearance)
+        return rgb(Int(hex.dropFirst(), radix: 16)!)
     }
+
     static func font(_ appearance: PanelAppearance, role: MimicFontRole = .body, bold: Bool = false, scale: CGFloat = 1) -> NSFont {
+        if appearance == .windows95 { _ = windows95FontsRegistered }
         let caption = appearance == .windowsXP && role == .heading
-        let name = appearance == .windows95 ? (bold || role == .heading ? "MS Sans Serif 95 Bold" : "MS Sans Serif 95 Regular")
+        let name = appearance == .windows95 ? windows95FontNames[bold || role == .heading ? 1 : 0]
             : caption ? "TrebuchetMS-Bold" : bold ? "Tahoma-Bold" : "Tahoma"
         return NSFont(name: name, size: (caption ? 13 : 11) * scale)
             ?? .systemFont(ofSize: (caption ? 13 : 11) * scale, weight: bold || role == .heading ? .bold : .regular)
     }
     static func missingFonts(_ appearance: PanelAppearance) -> [String] {
-        let names = appearance == .windows95 ? ["MS Sans Serif 95 Regular", "MS Sans Serif 95 Bold"]
+        if appearance == .windows95 && !windows95FontsRegistered { return windows95FontNames }
+        let names = appearance == .windows95 ? windows95FontNames
             : appearance == .windowsXP ? ["Tahoma", "Tahoma-Bold", "TrebuchetMS-Bold"] : []
         return names.filter { NSFont(name: $0, size: 11) == nil }
     }
@@ -208,20 +209,25 @@ struct NativeRetroTitle: View {
     let block: PanelBlockKind
     let title: String
     let expanded: Bool
+    var detail: String? = nil
     let action: () -> Void
     private var theme = MimicTheme()
     @Environment(\.mimicTextScale) private var textScale
     var body: some View {
         let xp = theme.appearance == .windowsXP
         HStack(spacing: 4) {
-            if let image = NativeRetro.image(NativeRetro.icon(block), appearance: theme.appearance) {
+            if let image = NativeRetro.image(block == .ci && !expanded ? "folder" : NativeRetro.icon(block), appearance: theme.appearance) {
                 Image(nsImage: image).interpolation(.none).frame(width: 16, height: 16).accessibilityHidden(true)
             }
             Text(title).font(Font(NativeRetro.font(theme.appearance, role: .heading, bold: true, scale: textScale)))
-                .foregroundStyle(.white).lineLimit(1)
+                .foregroundStyle(.white).lineLimit(1).mimicHelp(title)
                 .shadow(color: xp ? Color(nsColor: NativeRetro.rgb(0x0f0f8a)) : .clear, radius: 0, x: 1, y: 1)
+            if let detail {
+                Text("· " + detail).mimicFont(.caption).foregroundStyle(.white)
+                    .lineLimit(1).mimicHelp(detail)
+            }
             Spacer(minLength: 0)
-            if !block.isMiniOnly {
+            if block.supportsExpansion {
                 Button(action: action) { Color.clear.frame(width: xp ? 21 : 16, height: xp ? 21 : 14) }
                     .buttonStyle(NativeRetroPrimitiveButtonStyle(height: xp ? 21 : 14, caption: expanded ? "restore" : "maximize"))
                     .accessibilityLabel(text(expanded ? "panel.collapsed" : "panel.expanded") + ": " + title)
@@ -230,7 +236,7 @@ struct NativeRetroTitle: View {
         }.padding(.leading, xp ? 7 : 5).padding(.trailing, 3)
             .frame(height: NativeRetro.titleHeight(theme.appearance) * textScale)
             .background(NativeRetroArtwork(appearance: theme.appearance, kind: .title))
-            .background(PanelDragHeaderRegion()).accessibilityValue(block.isMiniOnly ? "" : disclosureValue(expanded))
+            .background(PanelDragHeaderRegion()).accessibilityValue(block.supportsExpansion ? disclosureValue(expanded) : "")
     }
 }
 
@@ -248,7 +254,7 @@ struct MimicActivityProgressStyle: ProgressViewStyle {
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if theme.retro {
             if let fraction = configuration.fractionCompleted {
-                MimicProgressBar(value: fraction, color: theme.color("progress"), label: text("build.progress"))
+                MimicProgressBar(value: fraction, color: theme.color(.progress), label: text("build.progress"))
             } else { Text("…").mimicFont(.caption).accessibilityLabel(text("build.progress.active")) }
         } else { ProgressView(configuration).progressViewStyle(.automatic) }
     }

@@ -37,7 +37,7 @@ private struct AnalysisEditor: View {
     private var accessibilityFocused: Bool
     private var session: AnalysisSession? { self.coordinator.sessions[self.id] }
     private var active: Bool { self.coordinator.activeTaskID == self.id }
-    private var providerName: String { self.session?.provider == .claude ? "Claude" : "Codex" }
+    private var providerName: String { self.session?.provider.displayName ?? AIProvider.codex.displayName }
 
     var body: some View {
         if let session {
@@ -55,7 +55,7 @@ private struct AnalysisEditor: View {
                             Text(text("ai.analysis.provider.label")).foregroundStyle(.secondary)
                             HStack(spacing: 4) {
                                 ForEach(AIProvider.allCases, id: \.self) { provider in
-                                    Button(provider == .codex ? "Codex" : "Claude") { self.coordinator.edit(id: self.id, provider: provider) }
+                                    Button(provider.displayName) { self.coordinator.edit(id: self.id, provider: provider) }
                                         .buttonStyle(BootstrapControlStyle(selected: session.provider == provider)).disabled(self.active)
                                         .accessibilityValue(text(session.provider == provider ? "bootstrap.platform.selected" : "bootstrap.platform.unselected"))
                                         .accessibilityIdentifier("ai.analysis.provider." + provider.rawValue)
@@ -99,9 +99,9 @@ private struct AnalysisEditor: View {
                         } else if session.state == .cancelled { Text(text("ai.state.cancelled")).foregroundStyle(.secondary) }
                         if self.coordinator.isActive, !self.active { Text(text("ai.error.busy")).foregroundStyle(.secondary) }
                         if let error = session.error, error != .cancelled {
-                            Text(text(error.localizationKey)).foregroundStyle(.orange).textSelection(.enabled).accessibilityIdentifier("ai.analysis.error")
+                            Text(text(error.localizationKey)).mimicForeground(.warning).textSelection(.enabled).accessibilityIdentifier("ai.analysis.error")
                         } else if let error = self.settings.errors[session.provider] {
-                            Text(text(error.localizationKey)).foregroundStyle(.orange)
+                            Text(text(error.localizationKey)).mimicForeground(.warning)
                         }
                     }
                 }
@@ -156,13 +156,13 @@ struct AIIntegrationsSettingsView: View {
             SettingsCard {
                 SettingsField(title: text("settings.ai.default")) {
                     Picker(text("settings.ai.default"), selection: self.$settings.settings.provider) {
-                        Text("Codex").tag(AIProvider.codex); Text("Claude").tag(AIProvider.claude)
+                        ForEach(AIProvider.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }.labelsHidden().accessibilityIdentifier("ai.settings.provider")
-                        .mimicSelection(text("settings.ai.default"), selection: self.$settings.settings.provider, options: [.init("Codex", .codex), .init("Claude", .claude)], labelsHidden: true)
+                        .mimicSelection(text("settings.ai.default"), selection: self.$settings.settings.provider, options: AIProvider.allCases.map { .init($0.displayName, $0) }, labelsHidden: true)
                         .disabled(self.settings.checking != nil || self.analysis.isActive)
                 }
             }
-            ForEach(AIProvider.allCases, id: \.self) { provider in
+            ForEach(AIProvider.cliProviders, id: \.self) { provider in
                 SettingsCard {
                     Text(provider == .codex ? "Codex CLI" : "Claude CLI").mimicFont(.heading).accessibilityAddTraits(.isHeader)
                     AIProviderSettingsView(provider: provider, settings: self.settings, analysis: self.analysis)
@@ -182,6 +182,7 @@ struct AIIntegrationsSettingsView: View {
             if let integration = self.model.integration {
                 SettingsCard { MimicIntegrationSettingsView(integration: integration, framed: false) }
             }
+            SettingsCard { OpenCodeSettingsView(settings: self.settings, analysisActive: self.analysis.isActive) }
             Text(text("ai.cli.auth")).mimicFont(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }.mimicFont(.body)
@@ -201,7 +202,7 @@ private struct AIProviderSettingsView: View {
                 HStack {
                     TextField(text("settings.ai.path.placeholder"), text: self.path).mimicInput().accessibilityIdentifier("ai.settings.path." + self.provider.rawValue)
                     Button { self.choose() } label: { Image(systemName: "folder") }
-                        .mimicHelp(text("ai.cli.choose")).accessibilityLabel(text("ai.cli.choose"))
+                        .mimicIconHelp(text("ai.cli.choose")).accessibilityLabel(text("ai.cli.choose"))
                         .accessibilityIdentifier("ai.settings.choose." + self.provider.rawValue)
                 }
             }
@@ -218,7 +219,7 @@ private struct AIProviderSettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error = self.settings.errors[self.provider] {
-                Text(text(error.localizationKey)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(text(error.localizationKey)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
             }
         }.disabled(self.settings.checking != nil || self.analysis.isActive)
     }

@@ -57,7 +57,7 @@ final class AIUsageCoordinator: @MainActor ObservableObject {
     }
     var statusDescription: String {
         let provider = self.activeProvider, snapshot = self.snapshots[provider]
-        var parts = [provider == .codex ? "Codex" : "Claude Code", snapshot?.plan ?? text("usage.plan.unknown"), text("usage.period." + self.activePeriod.rawValue), self.percentage + " " + text("usage.remaining")]
+        var parts = [provider.displayName, snapshot?.plan ?? text("usage.plan.unknown"), text("usage.period." + self.activePeriod.rawValue), self.percentage + " " + text("usage.remaining")]
         if let reset = snapshot?.window(self.activePeriod)?.resetsAt { parts.append(text("usage.reset") + " " + reset.formatted(date: .abbreviated, time: .shortened)) }
         if self.percentage == "—" { parts.append(self.errors[provider].map { text($0.localizationKey) } ?? text("usage.unavailable")) }
         return parts.joined(separator: " · ")
@@ -96,7 +96,7 @@ final class AIUsageCoordinator: @MainActor ObservableObject {
         }
     }
     func setPreference(_ preference: AIUsagePreference, for provider: AIProvider) {
-        if provider == .codex { self.settings.codex = preference } else { self.settings.claude = preference }
+        switch provider { case .codex: self.settings.codex = preference; case .claude: self.settings.claude = preference; case .glm: self.settings.glm = preference }
         self.persist()
     }
     func record(_ activity: AIUsageActivity) {

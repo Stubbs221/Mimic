@@ -11,24 +11,64 @@ public struct AgentHelperIdentity: Codable, Equatable, Sendable {
     public let build: String
     public let toolSchemaRevision: Int
     public var executableDigest: String?
+    public var identitySource: String?
+    public var executableOrigin: String?
+    public var panelResourceDigest: String?
+    /// Process-local provenance; the path is never encoded into MCP metadata.
+    public static var mappedExecutableURL: URL? { ExecutableProvenance.mappedURL }
     public static let current: Self = {
         var value = Self(version: MimicVersion.version, build: MimicVersion.build, toolSchemaRevision: AgentWorkflow.schemaRevision)
-        if let url = Bundle.main.executableURL, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 128 * 1024 * 1024, let data = try? Data(contentsOf: url, options: .mappedIfSafe) { value.executableDigest = SourceRevisionReader.hash(data) }
+        let mapped = ExecutableProvenance.mappedURL
+        if let mapped {
+            let contents = mapped.deletingLastPathComponent().deletingLastPathComponent()
+            let plist = contents.appendingPathComponent("Resources/Mimic_MimicCore.bundle/Version.plist")
+            if let data = try? Data(contentsOf: plist), let values = try? PropertyListDecoder().decode([String: String].self, from: data), let version = values["version"], let build = values["build"] {
+                value = Self(version: version, build: build, toolSchemaRevision: AgentWorkflow.schemaRevision)
+            }
+        }
+        value.executableDigest = ExecutableProvenance.digest(mapped)
+        value.panelResourceDigest = mapped.flatMap { ExecutableProvenance.digest($0.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Mimic_MimicMCP.bundle/panel.html")) }
+        value.identitySource = mapped == nil ? nil : "mappedExecutable"
+        value.executableOrigin = mapped.map { $0.path.contains("/Mimic.backup.") ? "backup" : $0.path.hasPrefix("/Applications/Mimic.app/") ? "installed" : "development" }
+
         return value
     }()
     public init(version: String, build: String, toolSchemaRevision: Int) { self.version = version; self.build = build; self.toolSchemaRevision = toolSchemaRevision }
 }
 
 public enum AgentWorkflow {
-    public static let schemaRevision = 4
+    public static let schemaRevision = 6
     public static let tools = ["get_agent_state", "list_activity_history", "start_test_catalogue", "get_test_catalogue", "validate_selected_tests", "run_verified_tests", "get_preparation_state", "get_activity_changes", "preview_artifact_cleanup", "cleanup_activity_artifacts", "get_build_products", "select_build_product", "run_simulator_app", "open_simulator_deeplink", "prepare_simulator_scenario", "start_simulator_check", "get_simulator_check", "finish_simulator_check", "start_simulator_recording", "stop_simulator_recording"] + WorkflowContract.tools
-    public static let mutations: Set<String> = Set(["start_test_catalogue", "run_verified_tests", "cleanup_activity_artifacts", "select_build_product", "run_simulator_app", "open_simulator_deeplink", "prepare_simulator_scenario", "start_simulator_check", "finish_simulator_check", "start_simulator_recording", "stop_simulator_recording"]).union(WorkflowContract.mutations)
+    public static let mutations: Set<String> = Set(["build_for_testing", "start_test_catalogue", "run_verified_tests", "cleanup_activity_artifacts", "select_build_product", "run_simulator_app", "open_simulator_deeplink", "prepare_simulator_scenario", "start_simulator_check", "finish_simulator_check", "start_simulator_recording", "stop_simulator_recording"]).union(WorkflowContract.mutations)
     public static var capabilities: BridgeValue {
-        .object(["serviceToolWorkflowVersion": .number(1), "atlassianWorkflowVersion": .number(1), "buildWorkflowVersion": .number(1), "agentWorkflowVersion": .number(2), "toolSchemaRevision": .number(Double(schemaRevision)), "projectBinding": .bool(true), "buildReadiness": .bool(true), "buildWait": .bool(true), "buildResults": .bool(true), "workflowCorrelation": .bool(true), "testCatalogue": .bool(true), "verifiedTestsCLI": .bool(true), "verifiedTestsXcodeMCP": .bool(false), "sourceRevision": .bool(true), "compactState": .bool(true), "preparationReceipts": .bool(true), "simulatorChecks": .bool(true), "artifactCleanup": .bool(true)])
+        .object(["serviceToolWorkflowVersion": .number(1), "atlassianWorkflowVersion": .number(1), "buildWorkflowVersion": .number(1), "agentWorkflowVersion": .number(2), "toolSchemaRevision": .number(Double(schemaRevision)), "projectBinding": .bool(true), "buildReadiness": .bool(true), "buildForTesting": .bool(true), "ciJobDiagnostic": .bool(true), "ciRepair": .bool(true), "buildWait": .bool(true), "buildResults": .bool(true), "workflowCorrelation": .bool(true), "testCatalogue": .bool(true), "verifiedTestsCLI": .bool(true), "verifiedTestsXcodeMCP": .bool(false), "sourceRevision": .bool(true), "compactState": .bool(true), "preparationReceipts": .bool(true), "simulatorChecks": .bool(true), "artifactCleanup": .bool(true)])
     }
+    /// Compare helper-to-helper digests; the native executable necessarily has another digest.
+    public static func helperFreshness(_ helper: AgentHelperIdentity?, native: AgentHelperIdentity, expectedDigest: String?, expectedPanelDigest: String? = nil) -> String {
+        guard let helper else { return "unknown" }
+        if helper.version != native.version || helper.build != native.build { return "outdated" }
+        guard let actual = helper.executableDigest, let expectedDigest else { return "unknown" }
+        if actual != expectedDigest { return "outdated" }
+        if let expectedPanelDigest, let panel = helper.panelResourceDigest, panel != expectedPanelDigest { return "outdated" }
+        guard helper.identitySource == "mappedExecutable", expectedPanelDigest == nil || helper.panelResourceDigest != nil else { return "unknown" }
+        return "current"
+    }
+    private static let expectedHelperDigest: String? = {
+        guard let executable = Bundle.main.executableURL, executable.lastPathComponent == "Mimic" else { return nil }
+        return ExecutableProvenance.digest(executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Helpers/MimicMCP"))
+    }()
     public static func delivery(_ helper: AgentHelperIdentity?) -> BridgeValue {
+        let native = AgentHelperIdentity.current
         let compatible = helper?.toolSchemaRevision == schemaRevision
-        return .object(["native": (try? .encode(AgentHelperIdentity.current)) ?? .null, "helper": (try? .encode(helper)) ?? .null, "requiredToolSchemaRevision": .number(Double(schemaRevision)), "compatibility": .string(helper == nil ? "unknown" : compatible ? "compatible" : "incompatible"), "hostCatalogueVerified": .bool(false), "nextStep": compatible ? .null : .object(["code": .string("reconnectPlugin"), "target": .string("Mimic"), "panelReopenRestartsMCP": .bool(false)])])
+        let freshness = helperFreshness(helper, native: native, expectedDigest: expectedHelperDigest, expectedPanelDigest: native.panelResourceDigest)
+        let reconnect = !compatible || freshness == "outdated"
+        return .object(["native": (try? .encode(native)) ?? .null, "helper": (try? .encode(helper)) ?? .null,
+                        "expectedHelperDigest": expectedHelperDigest.map(BridgeValue.string) ?? .null,
+                        "helperFreshness": .string(freshness), "requiredToolSchemaRevision": .number(Double(schemaRevision)),
+                        "compatibility": .string(helper == nil ? "unknown" : compatible ? "compatible" : "incompatible"),
+                        "hostCatalogueVerified": .bool(false), "nextStep": reconnect ? .object([
+                            "code": .string("reconnectPlugin"), "target": .string("Mimic"), "panelReopenRestartsMCP": .bool(false),
+                            "instructions": .string("Reconnect the Mimic plugin in Codex settings. If reconnect is unavailable, fully quit Codex and open it again. Reopening the panel only reloads HTML; it does not restart MCP. Then read get_agent_state to compare native/helper versions, builds and toolSchemaRevision, and inspect the host tools/list names and input schemas separately. Matching revisions do not verify the host catalogue.")]) : .null])
     }
 }
 

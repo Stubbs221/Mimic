@@ -1,4 +1,5 @@
 // Created by Василий Маслов on 13.10.2026.
+import {setTooltip} from './ui-kit';
 type WorkDocument={id:string;title:string;url:string;version?:number;content?:string;nextOffset?:number;incomplete?:boolean};
 type WorkIssue={key:string;title:string;status:string;url:string;description:string;requirements:Record<string,string>;documents:WorkDocument[];incomplete:boolean};
 export type WorkSnapshot={presetID?:string;phase:string;candidates:string[];issue?:WorkIssue;fetchedAt?:string;stale:boolean;error?:string;manual:boolean;connecting?:boolean;message?:string;presets?:{id:string;title:string}[]};
@@ -30,8 +31,8 @@ export class WorkPanel {
   const issue=this.snapshot.issue;this.selector.textContent=(issue?.key??this.t('work.choose'))+' ⌄';this.title.textContent=issue?.title??this.t('work.phase.'+this.snapshot.phase);this.title.disabled=!issue;
   const error=this.snapshot.error;
   this.status.textContent=error?this.t('work.stale'):this.snapshot.stale?this.t('work.stale'):this.snapshot.phase==='loading'?this.t('work.phase.loading'):this.snapshot.message??issue?.status??'';
-  this.status.title=[error?this.t('work.error.'+error):'',this.status.textContent,this.snapshot.fetchedAt?new Date(this.snapshot.fetchedAt).toLocaleString():'',issue?.incomplete?this.t('work.incomplete'):''].filter(Boolean).join(' · ');
-  this.title.title=issue?.title??this.title.textContent??'';
+  setTooltip(this.status, [error?this.t('work.error.'+error):'',this.status.textContent,this.snapshot.fetchedAt?new Date(this.snapshot.fetchedAt).toLocaleString():'',issue?.incomplete?this.t('work.incomplete'):''].filter(Boolean).join(' · '));
+  setTooltip(this.title, issue?.title??this.title.textContent??'');
   this.copyAction.hidden=this.documentsAction.hidden=!issue;
   this.connectionAction.hidden=!!issue||this.snapshot.phase==='loading';
   this.copyAction.textContent=this.t(full?'work.context.copy':'work.context');
@@ -67,7 +68,7 @@ export class WorkPanel {
   }else{dialog.showModal();dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});}
   return dialog;
  }
- private async operation(body:()=>Promise<void>){if(this.busy)return;const generation=this.generation;this.busy=true;this.host.setAttribute('aria-busy','true');try{await body();}catch(e){if(generation===this.generation){this.status.textContent=e instanceof Error?e.message:this.t('work.error.network');this.status.title=this.status.textContent;this.status.setAttribute('role','status');}}finally{this.busy=false;this.host.removeAttribute('aria-busy');}}
+ private async operation(body:()=>Promise<void>){if(this.busy)return;const generation=this.generation;this.busy=true;this.host.setAttribute('aria-busy','true');try{await body();}catch(e){if(generation===this.generation){this.status.textContent=e instanceof Error?e.message:this.t('work.error.network');setTooltip(this.status, this.status.textContent);this.status.setAttribute('role','status');}}finally{this.busy=false;this.host.removeAttribute('aria-busy');}}
  private async refresh(){await this.operation(async()=>{const generation=this.generation,result=await this.call<WorkSnapshot>('panel_work_context',{refresh:true});if(generation===this.generation){this.snapshot=result;this.update(this.host.parentElement!,this.full,result,JSON.parse(this.identity).length?{checkoutId:JSON.parse(this.identity)[0],branch:JSON.parse(this.identity)[1],profileRevision:JSON.parse(this.identity)[2]}:null);}});}
  private async select(issue:string){await this.operation(async()=>{const generation=this.generation;const result=await this.call<WorkSnapshot>('panel_work_select',{issue});if(generation===this.generation){this.snapshot=result;this.dialog?.close();await this.refreshAfterAction();}});}
  private async refreshAfterAction(){const generation=this.generation;const result=await this.call<WorkSnapshot>('panel_work_context',{});if(generation===this.generation){this.snapshot=result;this.update(this.host.parentElement!,this.full,result,{checkoutId:JSON.parse(this.identity)[0],branch:JSON.parse(this.identity)[1],profileRevision:JSON.parse(this.identity)[2]});}}
@@ -80,7 +81,7 @@ export class WorkPanel {
  private documents(){
   const dialog=this.popup(this.t('work.documents'),this.documentsAction),pages=this.snapshot.issue?.documents??[];
   if(!pages.length)dialog.append(node('p',this.t('work.documents.empty'),'work-status'));
-  for(const page of pages){const row=node('div','','work-document-row'),copy=this.button('⧉',()=>void this.copy(page.url,'work.link.copied'));copy.title=this.t('work.link.copy');copy.setAttribute('aria-label',this.t('work.link.copy')+' · '+page.title);row.append(this.button(page.title+' ↗',()=>void this.open(page.url)),copy);dialog.append(row);}
+  for(const page of pages){const row=node('div','','work-document-row'),copy=this.button('⧉',()=>void this.copy(page.url,'work.link.copied'));setTooltip(copy, this.t('work.link.copy'));copy.setAttribute('aria-label',this.t('work.link.copy')+' · '+page.title);row.append(this.button(page.title+' ↗',()=>void this.open(page.url)),copy);dialog.append(row);}
   dialog.append(this.button(this.t('work.readHere'),()=>this.reader()),this.button(this.t('work.search.confluence'),()=>this.search('confluence')));
  }
  private reader(){const dialog=this.popup(this.t('work.readHere'));for(const page of this.snapshot.issue?.documents??[])dialog.append(this.button(page.title,()=>void this.read(page),'secondary'));}

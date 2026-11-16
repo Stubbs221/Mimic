@@ -10,16 +10,19 @@ import {transform} from 'esbuild';
 
 // Exercise the real visibility/heartbeat methods with deferred native acknowledgements.
 const code=(await transform(await readFile(new URL('./simulator.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs',target:'es2022'})).code;
-const context=vm.createContext({module:{exports:{}},require:()=>({}),document:{hidden:false},setTimeout,clearTimeout,TextEncoder,Error,performance});
+const helperModule={exports:{}};vm.runInNewContext((await transform(await readFile(new URL('./simulator-connection.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs'})).code,{module:helperModule});
+const document={hidden:false};
+const context=vm.createContext({module:{exports:{}},require:name=>name==='./simulator-connection'?helperModule.exports:name==='./panel-visibility'?{panelIsHidden:()=>document.hidden}:{},document,setTimeout,clearTimeout,TextEncoder,Error,performance});
 vm.runInContext(code,context);
 const {SimulatorPanel}=context.module.exports;
 const flush=async()=>{for(let n=0;n<20;n++)await Promise.resolve();};
-function fixture(){
+function fixture(videoAccess={mode:'video'}){
  const heartbeats=[],captures=[],transports=[];let nativeVisible=true,attaches=0;
- const panel=Object.create(SimulatorPanel.prototype);
+ const panel=Object.create(SimulatorPanel.prototype),node=()=>({textContent:'',hidden:false,disabled:false});
+ Object.assign(panel,{choices:{querySelectorAll:()=>[]},config:null,selectedDeviceID:null,phase:'idle',workspace:node(),connectButton:node(),workspaceButton:node(),cancelWorkspaceButton:node(),helperNotice:node(),helperDetails:node()});
  Object.assign(panel,{viewerID:'viewer',touch:{geometry:null,ready:false,active:false},keyboardInput:{reset(){}},visible:true,attached:true,disposed:false,delivering:false,deliveryEpoch:0,generation:0,geometry:0,capturing:false,session:{id:'session',revision:1},heartbeatChain:Promise.resolve(),keyboard:{value:''},host:{dataset:{}},message:{},get:()=>({simulator:{visible:true}}),update(){},fit(){},syncSourceControls(){},prepareTouch:async()=>{},setExpanded(){},stopDelivery(){this.deliveryEpoch++;this.delivering=false;},capture:async()=>{assert.equal(nativeVisible,true,'Capture must wait until native visibility is acknowledged');captures.push('fresh');},player:{attach:async(_access,transport,poll)=>{attaches++;transports.push(transport);assert.equal(typeof poll,'function','Default MCP delivery must have a private packet reader');}},tool:async(_name,args)=>{
   if(args.operation==='simulator_ui_viewer_heartbeat')return new Promise(resolve=>heartbeats.push({visible:args.visible,release(){nativeVisible=args.visible;resolve({session:{id:'session',revision:1}});}}));
-  assert.equal(args.operation,'simulator_ui_video');return {mode:'video'};
+  assert.equal(args.operation,'simulator_ui_video');return videoAccess;
  }});
  return {panel,heartbeats,captures,transports,attaches:()=>attaches};
 }
@@ -28,6 +31,16 @@ function fixture(){
  f.panel.setVisible(true);await flush();assert.equal(f.captures.length,0);assert.equal(f.heartbeats.length,1,'Visibility heartbeats must not overtake each other');
  f.heartbeats[0].release();await flush();assert.equal(f.heartbeats.length,2);assert.equal(f.heartbeats[1].visible,true);assert.equal(f.captures.length,0);
  f.heartbeats[1].release();await flush();assert.equal(f.captures.length,1);assert.equal(f.attaches(),1);assert.deepEqual(f.transports,['mcp']);
+}
+{
+ const f=fixture({mode:'video',url:'ws://127.0.0.1:1234',token:'fixture',openCodeSocket:true});
+ const failures=[];
+ Object.assign(f.panel,{visible:false,imageSource:'auto',fallback:reason=>failures.push(reason)});
+ f.panel.setVisible(true);await flush();f.heartbeats[0].release();await flush();
+ assert.deepEqual(f.transports,['websocket']);
+ f.panel.videoFailed('videoDisconnected');await flush();
+ assert.deepEqual(f.transports,['websocket','mcp']);assert.deepEqual(failures,[]);
+ f.panel.videoFailed('videoDisconnected');assert.deepEqual(failures,['videoDisconnected']);
 }
 {
  const f=fixture();f.panel.visible=false;f.panel.setVisible(true);await flush();assert.equal(f.heartbeats.length,1);
@@ -40,15 +53,14 @@ function fixture(){
  const f=fixture();f.panel.visible=false;f.panel.setVisible(true);await flush();f.panel.disposed=true;f.panel.stopDelivery();f.heartbeats[0].release();await flush();
  assert.equal(f.captures.length,0);assert.equal(f.attaches(),0);
 }
-// Exercise actual passive capture failure handling. Recovery is bounded and never
-// runs after collapse/disposal or while a device command owns the observation.
+// Exercise passive capture failures while the viewer has remained visible.
 for(const reason of ['connectionLost','noSession','invalidResponse']){
  const f=fixture(),connections=[];
  Object.assign(f.panel,{session:{id:'session',deviceID:'selected-device',revision:1},recoveredCapture:false,loading:false,acting:false,benchmarking:false,get:()=>({simulator:{visible:true,busy:false}}),tool:async()=>{throw Object.assign(new Error('lost'),{code:reason});},disconnect:async function(){this.generation++;this.deliveryEpoch++;this.attached=false;this.session=null;},connect:async function(device,recovery){connections.push({device,recovery});this.recoveredCapture=recovery;this.attached=true;this.session={id:'replacement',deviceID:device,revision:1};}});
  await SimulatorPanel.prototype.capture.call(f.panel);
- assert.deepEqual(connections,[{device:'selected-device',recovery:true}]);
+ assert.deepEqual(connections,[]);assert.equal(f.panel.phase,'error');
  await SimulatorPanel.prototype.capture.call(f.panel);
- assert.equal(connections.length,1,'A permanently unavailable device must not enter a reconnect loop');
+ assert.equal(connections.length,0,'A permanently unavailable device must await explicit reconnection');
  assert.equal(f.panel.message.title,reason);
 }
 {
@@ -58,20 +70,32 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
  f.panel.setVisible(false);rejectRead(Object.assign(new Error('lost'),{code:'connectionLost'}));await read;
  assert.equal(reconnects,0,'A late hidden read must not reattach a viewer');
 }
-// A hidden host can suspend timers until native expires the viewer. Resume's
-// heartbeat must recover just like a passive frame, without replaying any input.
+// Heartbeat failures unrelated to a visibility change still expose manual recovery.
 for(const reason of ['connectionLost','noSession','invalidResponse']){
  const f=fixture(),connections=[];
  Object.assign(f.panel,{session:{id:'session',deviceID:'selected-device',revision:1},recoveredCapture:false,loading:false,acting:false,benchmarking:false,tool:async()=>{throw Object.assign(new Error('expired'),{code:reason});},disconnect:async function(){this.generation++;this.deliveryEpoch++;this.attached=false;this.session=null;},connect:async function(device,recovery){connections.push({device,recovery});this.recoveredCapture=recovery;this.attached=true;this.session={id:'replacement',deviceID:device,revision:1};}});
  await f.panel.heartbeat();await flush();
- assert.deepEqual(connections,[{device:'selected-device',recovery:true}]);
- await f.panel.heartbeat();await flush();assert.equal(connections.length,1,'Expired heartbeat recovery must be bounded');
+ assert.deepEqual(connections,[]);assert.equal(f.panel.phase,'error');
+ await f.panel.heartbeat();await flush();assert.equal(connections.length,0,'Expired heartbeat must await explicit reconnection');
  assert.equal(f.panel.host.dataset.connectionLostCode,reason);
 }
 {
  const f=fixture();let reconnects=0;
  Object.assign(f.panel,{visible:false,session:{id:'session',deviceID:'selected-device',revision:1},tool:async()=>{throw Object.assign(new Error('expired'),{code:'noSession'});},connect:async()=>{reconnects++;}});
  await f.panel.heartbeat();await flush();assert.equal(reconnects,0);assert.equal(f.panel.session.deviceID,'selected-device','Hidden expiry must retain the selection for visible recovery');
+}
+{
+ const f=fixture(),connections=[];
+ Object.assign(f.panel,{visible:false,resumeAfterHide:true,session:{id:'session',deviceID:'original-device',revision:1},
+  config:{devices:[{id:'original-device',state:'Booted'},{id:'other-device',state:'Booted'}],selectedDeviceID:'other-device',workspaceSelected:true},
+  tool:async()=>{throw Object.assign(new Error('expired'),{code:'noSession'});},
+  disconnect:async function(){this.generation++;this.stopDelivery();this.attached=false;this.session=null;},
+  connect:async function(deviceID){connections.push(deviceID);this.attached=true;this.session={id:'replacement',deviceID,revision:1};}});
+ f.panel.setVisible(true);await flush();
+ assert.deepEqual(connections,['original-device'],'Returning reattaches the same iPhone even if another device was selected elsewhere');
+ await f.panel.heartbeat();await flush();
+ assert.deepEqual(connections,['original-device'],'An expired viewer gets one automatic reattach after returning');
+ assert.equal(f.panel.phase,'error');
 }
 {
  const f=fixture();let rejectHeartbeat,reconnects=0;
@@ -96,11 +120,11 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
 // Render the real status logic: a disconnected panel has no stream metrics or unrelated busy label.
 {
  const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{}});
- Object.assign(f.panel,{loading:true,connectionStatus:'Ожидание в очереди…',acting:false,frame:null,session:null,mode:'connecting',home:node(),rotate:node(),expand:node(),disconnectButton:node(),notice:{...node(),dataset:{}},title:node(),detail:node(),surface:node(),keyboard:node(),status:node(),viewport:node(),picker:node(),selector:node(),metrics:node(),get:()=>({simulator:{busy:true}}),syncCardTitle(){},blocked:()=>true,showMetrics(){},renderMenu(){},fit(){}});
+ Object.assign(f.panel,{loading:true,phase:'queued',connectionStatus:'Ожидание в очереди…',acting:false,frame:null,session:null,mode:'connecting',home:node(),rotate:node(),expand:node(),disconnectButton:node(),notice:{...node(),dataset:{}},title:node(),detail:node(),surface:node(),keyboard:node(),status:node(),viewport:node(),picker:node(),selector:node(),metrics:node(),get:()=>({simulator:{busy:true}}),syncCardTitle(){},blocked:()=>true,showMetrics(){},renderMenu(){},fit(){}});
  SimulatorPanel.prototype.update.call(f.panel);
- assert.equal(f.panel.status.textContent,'Ожидание в очереди…');assert.equal(f.panel.metrics.hidden,true);
- f.panel.loading=false;SimulatorPanel.prototype.update.call(f.panel);
- assert.equal(f.panel.status.textContent,'sim.v2.disconnected');
+ assert.equal(f.panel.status.textContent,'sim.connection.queued');assert.equal(f.panel.metrics.hidden,true);
+ f.panel.loading=false;f.panel.phase='idle';SimulatorPanel.prototype.update.call(f.panel);
+ assert.equal(f.panel.status.textContent,'sim.connection.idle');
 }
 {
  const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{}});let reads=0,busy=true;
@@ -109,4 +133,4 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
  busy=false;SimulatorPanel.prototype.update.call(f.panel);assert.equal(reads,1,'A video viewer must recover its post-command observation after native becomes idle');
  f.panel.delivering=false;SimulatorPanel.prototype.update.call(f.panel);assert.equal(reads,1,'Stopped delivery must not fetch a new observation');
 }
-console.log('PASS: ordered visibility acknowledgement, fresh MCP resume, lifecycle guards, bounded passive reconnection, deferred command observation, long queue waiting and connection status');
+console.log('PASS: ordered visibility acknowledgement, fresh MCP resume, lifecycle guards, manual recovery after session loss, deferred command observation, long queue waiting and connection status');
