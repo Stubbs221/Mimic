@@ -63,7 +63,7 @@ struct GitLabTests {
         let project = try await GitLabClient(transport: fixture).project(baseURL: self.connection.baseURL, path: "team/mobile", token: "fixture-token")
         #expect(project.id == 272)
         let request = try #require(await fixture.requests.first)
-        #expect(request.url?.absoluteString.contains("projects/ios%2Fios") == true)
+        #expect(request.url?.absoluteString.contains("projects/team%2Fmobile") == true)
     }
 
     @Test
