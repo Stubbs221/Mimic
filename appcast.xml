@@ -1,10 +1,30 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <!-- Created by Василий Маслов on 11.11.2026. -->
+  <!-- Created by Василий Маслов on 10.12.2026. -->
   <channel>
     <title>Mimic</title>
     <link>https://github.com/Stubbs221/Mimic</link>
+    <item>
+      <title>Mimic 1.11.0</title>
+      <description sparkle:format="plain-text"># Mimic 1.11.0
+
+Сборка 221 для Apple Silicon.
+
+- Обновлено управление симулятором из Codex. Выбор устройства сохраняется, отправка ввода и команд учитывает разрывы соединения, а панель показывает состояние подключения и результат команды.
+- Добавлены редактирование шагов сохранённых макросов и плавающая панель запуска макросов в macOS.
+- Улучшены очередь сборок, восстановление результатов после перезапуска и отображение хода подготовки в Xcode.
+- Обновлены компактные карточки, настройки и отображение лимитов AI в macOS и Codex.
+
+Для новой установки скачайте `MimicSetup-1.11.0.zip`. В установленном Mimic обновление доступно через меню приложения.
+</description>
+      <pubDate>Thu, 10 Dec 2026 10:12:53 GMT</pubDate>
+      <sparkle:version>221</sparkle:version>
+      <sparkle:shortVersionString>1.11.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/Stubbs221/Mimic/releases/download/v1.11.0/Mimic-1.11.0.zip" length="26156931" type="application/octet-stream" sparkle:edSignature="qplHVAx4dL5SD/DLIXQOK+addqz0/yr6cEsSV/aVY4p2Gd3as0G+WMTa7nliATj5e7YpIchEE1my4eXu3fEwBA=="></enclosure>
+    </item>
     <item>
       <title>Mimic 1.10.1</title>
       <description sparkle:format="plain-text">&lt;!-- Created by Василий Маслов on 10.11.2026. --&gt;
@@ -219,6 +239,6 @@ Apple-разработка под рукой — в macOS и внутри Codex.
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /fHB4NmIHudvNfRHJjuLWzZIh91GsJjoE9aZLYvrHbJfFgCREmbh+a5znzG554bAScPdoyfSWGM+DTEpdWGzAg==
-length: 26870
+edSignature: Mem6s9kHizNR3152zLxBtfz101ZkEPBU8movZGMUAIa8zgZH/nLQTqyRYYYVZRuRjiBJitmYxLkBIGt1XpndDg==
+length: 28703
 -->
