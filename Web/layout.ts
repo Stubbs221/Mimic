@@ -1,6 +1,6 @@
 // Created by Василий Маслов on 06.10.2026.
 /** Serialized counterpart of MimicCore.PanelLayout. Mutations return validated transaction values. */
-export const catalog=['bootstrap','utils','builds','ci','simulators','workItem','generateUI','generateModule','generateFeature','localization','protocols','format','cleanup','uiTests','qualityGates','beta','macros'] as const;
+export const catalog=['bootstrap','utils','builds','ci','simulators','ai','workItem','generateUI','generateModule','generateFeature','localization','protocols','format','cleanup','uiTests','qualityGates','beta','macros'] as const;
 export type Block=typeof catalog[number]|`profile:${string}:${string}`;
 export type Row={id:string;slots:(Block|null)[]};
 export type Layout={version:number;revision:number;rows:Row[]};
@@ -16,29 +16,31 @@ export function replace(layout:Layout,block:Block,next:Block){if(layout.rows.som
 
 /** Mirrors PanelLayout.insert: rotate within a mini run; displace to a vacancy across full rows. */
 export function insert(layout:Layout,block:Block,destination:InsertionTarget,size?:'full'|'mini',miniSlot?:number,generatedRowIDs:string[]=[]){
- if(size!==undefined||miniSlot!==undefined){
-  if(miniSlot!==undefined&&![0,1].includes(miniSlot))throw new Error('layout.invalid');
-  const next=structuredClone(layout);if(size)resize(next,block,size);insert(next,block,destination);
-  if(!('slot'in destination)&&miniSlot!==undefined){const row=next.rows.find(r=>r.slots.length===2&&r.slots.filter(Boolean).length===1&&r.slots.includes(block));if(row)row.slots=miniSlot===0?[block,null]:[null,block];}
-  const existing=new Set(layout.rows.map(r=>r.id));let generated=0;for(const row of next.rows)if(!existing.has(row.id)&&generated<generatedRowIDs.length)row.id=generatedRowIDs[generated++];
-  validate(next);layout.rows=next.rows;return;
- }
- const source=layout.rows.findIndex(r=>r.slots.includes(block));if(source<0)throw new Error('layout.invalid');
- const sourceSlot=layout.rows[source].slots.indexOf(block),next=structuredClone(layout);
- if('before'in destination||!('slot'in destination)){
-  if(destination.before===layout.rows[source].id)return;
-  if(destination.before&&!layout.rows.some(r=>r.id===destination.before))throw new Error('layout.invalid');
-  const item=layout.rows[source].slots.length===1?structuredClone(layout.rows[source]):{id:crypto.randomUUID(),slots:[block,null]};
-  remove(next,block);const index=destination.before?next.rows.findIndex(r=>r.id===destination.before):next.rows.length;next.rows.splice(index,0,item);
+ const source=layout.rows.findIndex(row=>row.slots.includes(block));
+ if(source<0)throw new Error('layout.invalid');
+ const sourceRow=layout.rows[source];
+ const sourceSlot=sourceRow.slots.indexOf(block);
+ const destinationSize=size??(sourceRow.slots.length===1?'full':'mini');
+ if(block==='cleanup'&&destinationSize==='full'||miniSlot!==undefined&&![0,1].includes(miniSlot))throw new Error('layout.invalid');
+ const next=structuredClone(layout);
+ if(!('slot'in destination)){
+  const index=destination.before?layout.rows.findIndex(row=>row.id===destination.before):layout.rows.length;
+  if(index<0)throw new Error('layout.invalid');
+  if(size===undefined&&miniSlot===undefined&&index===source)return;
+  const reusesRow=sourceRow.slots.filter(Boolean).length===1;
+  const id=reusesRow?sourceRow.id:generatedRowIDs[0]??crypto.randomUUID();
+  const slots=destinationSize==='full'?[block]:miniSlot===1?[null,block]:[block,null];
+  remove(next,block);
+  next.rows.splice(reusesRow&&source<index?index-1:index,0,{id,slots});
  }else{
-  const target=layout.rows.findIndex(r=>r.id===destination.row),slot=destination.slot;
-  if(target<0||layout.rows[source].slots.length!==2||layout.rows[target].slots.length!==2||![0,1].includes(slot))throw new Error('layout.invalid');
+  const target=layout.rows.findIndex(row=>row.id===destination.row),slot=destination.slot;
+  if(target<0||destinationSize!=='mini'||layout.rows[target].slots.length!==2||![0,1].includes(slot))throw new Error('layout.invalid');
   if(source===target&&sourceSlot===slot)return;
   if(layout.rows[target].slots[slot]===null){next.rows[source].slots[sourceSlot]=null;next.rows[target].slots[slot]=block;}
   else{
    let start=target,end=target;while(start>0&&layout.rows[start-1].slots.length===2)start--;while(end+1<layout.rows.length&&layout.rows[end+1].slots.length===2)end++;
    if(source>=start&&source<=end){const slots=layout.rows.slice(start,end+1).flatMap(r=>r.slots);slots.splice((source-start)*2+sourceSlot,1);slots.splice((target-start)*2+slot,0,block);for(let index=start;index<=end;index++)next.rows[index].slots=slots.slice((index-start)*2,(index-start)*2+2);}
-   else{next.rows[source].slots[sourceSlot]=null;let carry:Block|null=block;for(let index=target;index<=end&&carry!==null;index++)for(let half=index===target?slot:0;half<2&&carry!==null;half++){const displaced=next.rows[index].slots[half];next.rows[index].slots[half]=carry;carry=displaced;}if(carry!==null)next.rows.splice(end+1,0,{id:crypto.randomUUID(),slots:[carry,null]});}
+   else{next.rows[source].slots[sourceSlot]=null;let carry:Block|null=block;for(let index=target;index<=end&&carry!==null;index++)for(let half=index===target?slot:0;half<2&&carry!==null;half++){const displaced=next.rows[index].slots[half];next.rows[index].slots[half]=carry;carry=displaced;}if(carry!==null)next.rows.splice(end+1,0,{id:generatedRowIDs[0]??crypto.randomUUID(),slots:[carry,null]});}
   }
   next.rows=next.rows.filter(r=>r.slots.some(Boolean));
  }
@@ -57,29 +59,19 @@ export function compact(layout:Layout,pinned?:Block){
  layout.rows=layout.rows.filter(r=>r.slots.some(Boolean));return layout;
 }
 
-/** Mirrors PanelDragTransaction: deterministic origin-based proposals and session-owned row identities. */
+/** Mirrors PanelDragTransaction: proposals use original row identities throughout preview reflow. */
 export class DragPreview {
  readonly origin:Layout;preview:Layout;target:InsertionTarget|null=null;valid=false;
- private size?:'full'|'mini';private side?:number;private readonly rowIDs=catalog.map(()=>crypto.randomUUID());
+ private size?:'full'|'mini';private side?:number;private readonly rowIDs=[crypto.randomUUID()];
  constructor(origin:Layout,readonly block:Block){this.origin=structuredClone(origin);this.preview=structuredClone(origin);}
  propose(destination:InsertionTarget|null,size?:'full'|'mini',miniSlot?:number){
   if(!destination){this.valid=false;return false;}
   if(this.block==='cleanup')size='mini';
   try{
-   const target=this.resolve(destination),side=miniSlot??0;
-   if(JSON.stringify(target)===JSON.stringify(this.target)&&this.size===size&&this.side===side){this.valid=true;return true;}
-   let next=change(this.origin,l=>{insert(l,this.block,target,size,miniSlot,this.rowIDs);compact(l,this.block);});
-   if(JSON.stringify(next.rows.map(r=>r.slots))===JSON.stringify(this.origin.rows.map(r=>r.slots)))next=structuredClone(this.origin);
-   this.preview=next;this.target=target;this.size=size;this.side=side;this.valid=true;return true;
+   if(JSON.stringify(destination)===JSON.stringify(this.target)&&this.size===size&&this.side===miniSlot){this.valid=true;return true;}
+   let next=change(this.origin,layout=>insert(layout,this.block,destination,size,miniSlot,this.rowIDs));
+   if(JSON.stringify(next.rows.map(r=>r.slots))===JSON.stringify(this.origin.rows.map(r=>r.slots)))next=this.origin;
+   this.preview=next;this.target=destination;this.size=size;this.side=miniSlot;this.valid=true;return true;
   }catch{this.valid=false;return false;}
- }
- private resolve(destination:InsertionTarget):InsertionTarget{
-  const id='slot'in destination?destination.row:destination.before;
-  if(!id||this.origin.rows.some(r=>r.id===id))return destination;
-  const row=this.preview.rows.find(r=>r.id===id);if(!row)throw new Error('layout.invalid');
-  if(row.slots.includes(this.block)&&this.target)return this.target;
-  const neighbour=row.slots.find(b=>b&&b!==this.block),original=this.origin.rows.find(r=>neighbour&&r.slots.includes(neighbour));
-  if(!original)throw new Error('layout.invalid');
-  return 'slot'in destination?{row:original.id,slot:destination.slot}:{before:original.id};
  }
 }

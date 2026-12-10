@@ -27,7 +27,7 @@ await assert.rejects(context.tool('simulator_ui_action',{}),error=>error.code===
 console.log('PASS: private simulator command activities and native error codes survive the MCP response adapter');
 
 const simulatorSource=await readFile(new URL('./simulator.ts',import.meta.url),'utf8');
-const simulatorContext=vm.createContext({module:{exports:{}},require:()=>({}),Error,document:{hidden:false,activeElement:null,body:{}},crypto:{randomUUID:()=> 'new-request'},TextEncoder,setTimeout,clearTimeout,performance});
+const simulatorContext=vm.createContext({module:{exports:{}},require:name=>name==='./panel-visibility'?{panelIsHidden:()=>false}:{},Error,document:{hidden:false,activeElement:null,body:{}},crypto:{randomUUID:()=> 'new-request'},TextEncoder,setTimeout,clearTimeout,performance});
 vm.runInContext((await transform(simulatorSource,{loader:'ts',format:'cjs',target:'es2022'})).code,simulatorContext);
 const {SimulatorPanel}=simulatorContext.module.exports;
 for(const checkout of [null,{checkoutId:'/fixture'}]){
@@ -36,7 +36,7 @@ for(const checkout of [null,{checkoutId:'/fixture'}]){
   calls.push(request);
   return request.name==='get_simulator_activity'?{content:[],structuredContent:{activity:{...activity,status:'succeeded'}}}:{content:[],_meta:{'mimic/simulator':activity}};
  };
- Object.assign(panel,{generation:1,viewerID:'selected-viewer',session:{id:'selected-session',ready:true},frame:{revision:7},host:{dataset:{}},message:{},keyboard:{},surface:{},visible:true,geometry:0,blocked:()=>false,get:()=>({context:checkout}),update(){},heartbeat:async()=>{},refresh:async()=>{},capture:async()=>{},tool:(name,args)=>context.tool(name,args)});
+ Object.assign(panel,{generation:1,viewerID:'selected-viewer',session:{id:'selected-session',ready:true},frame:{revision:7},manualActivities:new Set(),host:{dataset:{}},message:{},keyboard:{},surface:{},visible:true,geometry:0,blocked:()=>false,get:()=>({context:checkout}),update(){},heartbeat:async()=>{},refresh:async()=>{},capture:async()=>{},tool:(name,args)=>context.tool(name,args)});
  for(const action of [{type:'tap',x:12,y:34},{type:'swipe',x:20,y:40,endX:20,endY:90,duration:.25},{type:'text',text:'Я🙂'},{type:'key',key:'backspace'},{type:'key',key:'return'},{type:'home'},{type:'orientation',orientation:'landscapeLeft'}]){
   panel.frame={revision:7};
   assert.equal(await panel.command(action),true);

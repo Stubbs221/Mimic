@@ -65,10 +65,14 @@ struct MimicMotionPolicy: Equatable {
         guard !retro, self.source != .keyboard else { return 0 }
         if self.reduceMotion { return kind == .geometry || kind == .dragGeometry || kind == .progress ? 0 : PanelDesignTokens.shared.motion.reducedMS / 1000 * self.multiplier }
         let duration: Double = switch kind {
-        case .disclosure, .geometry, .progress: PanelDesignTokens.shared.motion.disclosureMS / 1000
-        case .dragGeometry: PanelDesignTokens.shared.metric(.dragGeometryMS) / 1000
-        case .status, .enter: PanelDesignTokens.shared.motion.statusMS / 1000
-        case .exit, .feedback: PanelDesignTokens.shared.motion.feedbackMS / 1000
+        case .disclosure: PanelDesignTokens.shared.motion.disclosureMS / 1000
+        case .geometry: PanelDesignTokens.shared.motion.geometryMS / 1000
+        case .progress: PanelDesignTokens.shared.motion.progressMS / 1000
+        case .dragGeometry: PanelDesignTokens.shared.motion.dragGeometryMS / 1000
+        case .status: PanelDesignTokens.shared.motion.statusMS / 1000
+        case .enter: PanelDesignTokens.shared.motion.enterMS / 1000
+        case .exit: PanelDesignTokens.shared.motion.exitMS / 1000
+        case .feedback: PanelDesignTokens.shared.motion.feedbackMS / 1000
         }
         return duration * self.multiplier
     }
@@ -217,32 +221,52 @@ struct MimicDisclosure<Label: View, Content: View>: View {
     @State private var source = MimicMotionSource.automatic
     private let usesLocal: Bool
     private let help: String
+    private let trailingIndicator: Bool
+    @Environment(\.mimicPanelAppearance) private var appearance
     let label: Label
     let content: Content
     init(isExpanded: Binding<Bool>, help: String, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self._expanded = isExpanded; self.usesLocal = false; self.content = content(); self.label = label()
-        self.help = help
+        self.help = help; self.trailingIndicator = false
     }
-    init(_ title: String, isExpanded: Binding<Bool>? = nil, @ViewBuilder content: () -> Content) where Label == Text {
+    init(_ title: String, isExpanded: Binding<Bool>? = nil, trailingIndicator: Bool = false, @ViewBuilder content: () -> Content) where Label == Text {
         self._expanded = isExpanded ?? .constant(false); self.usesLocal = isExpanded == nil
-        self.label = Text(title); self.content = content(); self.help = title
+        self.label = Text(title); self.content = content(); self.help = title; self.trailingIndicator = trailingIndicator
     }
     private var isExpanded: Bool { self.usesLocal ? self.localExpanded : self.expanded }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                self.source = .current
-                if self.usesLocal { self.localExpanded.toggle() } else { self.expanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: self.isExpanded ? "chevron.down" : "chevron.right").font(.system(size: 9)).accessibilityHidden(true)
-                    self.label
-                    Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(RowButtonStyle()).accessibilityValue(disclosureValue(self.isExpanded)).mimicActionHelp(self.help)
+            control
             MimicCollapse(expanded: self.isExpanded, source: self.source) { self.content.padding(.top, 8) }
         }
     }
+
+    @ViewBuilder private var control: some View {
+        let button = Button {
+            source = .current
+            if usesLocal { localExpanded.toggle() } else { expanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                if !trailingIndicator { indicator }
+                label
+                if trailingIndicator { indicator }
+                Spacer(minLength: 0)
+            }.frame(minHeight: trailingIndicator ? 24 : nil).contentShape(Rectangle())
+        }.accessibilityValue(disclosureValue(isExpanded))
+        if trailingIndicator && appearance.isRetro {
+            button.buttonStyle(MimicAuxiliaryButtonStyle())
+        } else if trailingIndicator {
+            button.buttonStyle(RowButtonStyle())
+        } else {
+            button.buttonStyle(RowButtonStyle()).mimicActionHelp(help)
+        }
+    }
+
+    private var indicator: some View {
+        Image(systemName: trailingIndicator ? (isExpanded ? "chevron.up" : "chevron.down") : (isExpanded ? "chevron.down" : "chevron.right"))
+            .font(.system(size: 9)).accessibilityHidden(true)
+    }
+
 }
 
 /// Presentation-only requests never forward publications to the domain coordinator.

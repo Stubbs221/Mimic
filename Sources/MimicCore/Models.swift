@@ -119,6 +119,7 @@ public struct TaskRecord: Codable, Equatable, Identifiable, Sendable {
     /// Validated non-secret form state returned by a profile adapter.
     public var panelResult: ProfilePanelResult?
     public var preparationReceipt: PreparationReceipt?
+    public var resourceRecovery: BuildResourceRecovery?
     public var changes: ActivityChanges?
     public let id: UUID
     public let action: MimicAction

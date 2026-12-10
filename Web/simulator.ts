@@ -32,7 +32,8 @@ export function deviceBody(identifier:string){const model=identifier.split('.').
 export class SimulatorPanel {
  readonly viewerID=crypto.randomUUID();
  private config:Config|null=null;private contextKey='';private xcodeKey='';private session:SimulatorSession|null=null;private frame:Frame|null=null;
- private visible=false;private attached=false;private loading=false;private acting=false;private generation=0;private geometry=0;private disposed=false;
+ private visible=false;private attached=false;private attaching=false;private loading=false;private acting=false;private generation=0;private geometry=0;private disposed=false;
+ private detachPending:Promise<void>|null=null;
  private imageSource:'auto'|'mcp'|'websocket'|'snapshots'='auto';private inputSource:'hid'|'apple'='hid';private inputSuspended=false;
  private sourceControls=el('div','sim-sources');private sourceButtons:HTMLButtonElement[]=[];private touch:SimulatorContinuousInput;private switchingSource=false;private hidFailure='';private videoSocketURL:string|null=null;
  private openCodeSocket=false;private automaticSocketFallback:VideoAccess|null=null;
@@ -66,7 +67,12 @@ export class SimulatorPanel {
  constructor(readonly host:HTMLElement,private tool:Tool,private get:()=>Snapshot,private refresh:()=>Promise<void>,private readonly developerControls=false,private viewerChanged?:(deviceID:string|null)=>void,private selectionChanged?:()=>void,private connectionChanged?:()=>void){
   host.classList.add('simulator-v2');
   this.touch=new SimulatorContinuousInput(this.viewerID,(op,args)=>this.call(op,args),error=>{if(error)this.useFallbackInput(error,'connectionLost');this.update();},geometry=>void this.touchEnded(geometry));
-  this.keyboardInput=new SimulatorKeyboardInput(async action=>{this.keyboardSending=true;try{return await this.command(action,true);}finally{this.keyboardSending=false;}},()=>{if(this.visible&&!panelIsHidden()&&!this.disposed){void this.refresh();void this.capture(false);}});
+  this.keyboardInput=new SimulatorKeyboardInput(async action=>{
+   const generation=this.generation;
+   this.keyboardSending=true;
+   try{return await this.command(action,true);}
+   finally{if(generation===this.generation)this.keyboardSending=false;}
+  },()=>{if(this.visible&&!panelIsHidden()&&!this.disposed){void this.refresh();void this.capture(false);}});
   if(this.developerControls)this.buildSourceControls();
   const identity=el('div','sim-identity');this.header.append(this.heading,this.menu);identity.append(this.selector);
   this.connectButton.type='button';this.connectButton.onclick=()=>void this.performConnectionAction();this.workspaceButton.type='button';this.workspaceButton.onclick=()=>void this.authorize();this.cancelWorkspaceButton.type='button';this.cancelWorkspaceButton.onclick=()=>void this.cancelWorkspace();this.connectionActions.append(this.connectButton,this.workspaceButton,this.cancelWorkspaceButton);
@@ -368,6 +374,11 @@ export class SimulatorPanel {
   catch(error){if(generation===this.generation){this.message.textContent=this.error(error);this.update();}}
  }
  private async connect(deviceID:string){
+  if(this.detachPending){
+   const generation=this.generation;
+   await this.detachPending;
+   if(generation!==this.generation)return;
+  }
   if(this.loading||this.selectingDevice||this.acting||this.disposed||helperHealth(this.get().delivery)==='incompatible')return;
   if(!this.developerControls)this.inputSource='hid';
   this.resumeAfterHide=false;this.commandError=null;this.hidFailure='';this.inputNotice.textContent='';delete this.host.dataset.hidFailure;delete this.host.dataset.connectionLostCode;
@@ -376,7 +387,25 @@ export class SimulatorPanel {
   const deviceType=device?.deviceTypeIdentifier??'';
   this.body.dataset.modelFrame=phoneFrames.get(deviceType)??'';
   this.loading=true;this.phase='queued';this.stopDelivery();const generation=++this.generation;this.geometry++;this.frame=null;this.session=null;this.masks=null;this.surface.style.maskImage='';this.surface.style.borderRadius='';this.body.style.borderRadius='';this.connectionFailure=null;this.message.textContent='';this.picker.open=false;this.update();
-  try{const result=await this.call('simulator_ui_attach',{viewerID:this.viewerID,deviceID,context:this.get().context,requestID:crypto.randomUUID()});if(generation!==this.generation||this.disposed)return;this.attached=true;if(result.activity)await this.wait(result.activity.id,generation,true);if(generation!==this.generation)return;const own=await this.call('simulator_ui_viewer_heartbeat',{viewerID:this.viewerID,visible:this.visible&&!panelIsHidden()});if(generation!==this.generation||this.disposed)return;this.session=own.session;if(!this.session)throw new Error(t('sim.v2.missingSession'));this.title.textContent=device?this.model(device):t('sim.v2.device');this.detail.textContent=device?`${device.name} · ${device.runtime}`:'';this.profile=this.config?.deviceProfiles?.[deviceType];this.body.className='sim-device '+(this.profile?.width?'profile':'neutral');try{const masks=await this.call('simulator_ui_masks',{viewerID:this.viewerID});if(generation!==this.generation)return;this.masks=masks;}catch{this.masks=null;}this.mode='connecting';this.phase='capture';this.message.textContent='';}
+  this.attaching=true;
+  try{
+   const result=await this.call('simulator_ui_attach',{viewerID:this.viewerID,deviceID,context:this.get().context,requestID:crypto.randomUUID()});
+   if(generation!==this.generation||this.disposed)return;
+   this.attaching=false;this.attached=true;
+   if(result.activity)await this.wait(result.activity.id,generation,true);
+   if(generation!==this.generation)return;
+   const own=await this.call('simulator_ui_viewer_heartbeat',{viewerID:this.viewerID,visible:this.visible&&!panelIsHidden()});
+   if(generation!==this.generation||this.disposed)return;
+   this.session=own.session;
+   if(!this.session)throw new Error(t('sim.v2.missingSession'));
+   this.title.textContent=device?this.model(device):t('sim.v2.device');this.detail.textContent=device?`${device.name} · ${device.runtime}`:'';
+   this.profile=this.config?.deviceProfiles?.[deviceType];this.body.className='sim-device '+(this.profile?.width?'profile':'neutral');
+   let masks:typeof this.masks=null;
+   try{masks=await this.call('simulator_ui_masks',{viewerID:this.viewerID});}catch{/* Device outlines are optional. */}
+   if(generation!==this.generation||this.disposed)return;
+   this.masks=masks;
+   this.mode='connecting';this.phase='capture';this.message.textContent='';
+  }
   catch(error){
    if(generation===this.generation){
     await this.detachViewer();
@@ -555,11 +584,11 @@ export class SimulatorPanel {
   if(this.blocked())return false;const keepFocus=document.activeElement===this.keyboard||document.activeElement===this.surface;const original=this.frame!,session=this.session!,revision=original.revision,generation=this.generation,epoch=this.deliveryEpoch,started=performance.now();let succeeded=false;
   this.acting=true;this.manualActivityID=crypto.randomUUID();this.rememberManualActivity(this.manualActivityID);this.commandError=null;this.host.dataset.lastActionStatus='pending';delete this.host.dataset.lastActionCode;if(!allowText)this.keyboardInput?.reset();this.update();
   try{const activity=await this.call('simulator_ui_viewer_action',{viewerID:this.viewerID,revision,requestID:this.manualActivityID,action});if(generation!==this.generation)return false;if(!activity||typeof activity.id!=='string')throw new Error(t('sim.v2.commandFailed'));this.manualActivityID=activity.id;this.rememberManualActivity(activity.id);const completed=await this.wait(activity.id,generation);if(generation!==this.generation)return false;if(action.type==='orientation'){this.orientation=String(action.orientation);this.geometry++;this.drag=null;}if(allowText&&completed.state?.session?.id===session.id&&completed.state.session.ready){this.session=completed.state.session;this.frame={...original,revision:this.session!.revision!};}else{await this.heartbeat();if(generation!==this.generation)return false;this.frame=null;}this.host.dataset.lastActionStatus='succeeded';this.host.dataset.manualCompletionMs=String(performance.now()-started);succeeded=true;return true;}
-  catch(error){if(generation===this.generation){this.commandError=this.error(error);this.message.textContent=this.commandError;this.host.dataset.lastActionStatus='failed';const code=(error as {code?:unknown})?.code;this.host.dataset.lastActionCode=typeof code==='string'&&/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(code)?code:'unavailable';}return false;}finally{if(generation===this.generation){if(!allowText)await this.refresh();if(generation===this.generation){this.acting=false;if(!allowText||!this.frame)await this.capture(false);this.manualActivityID=null;
+  catch(error){if(generation===this.generation){this.commandError=this.error(error);this.message.textContent=this.commandError;this.host.dataset.lastActionStatus='failed';const code=(error as {code?:unknown})?.code;this.host.dataset.lastActionCode=typeof code==='string'&&/^[a-zA-Z][a-zA-Z0-9]{0,63}$/.test(code)?code:'unavailable';}return false;}finally{if(generation===this.generation){if(!allowText)await this.refresh();if(generation===this.generation){this.acting=false;if(!allowText||!this.frame)await this.capture(false);}if(generation===this.generation){this.manualActivityID=null;
     // Only our confirmed scroll may rebase recent coalesced motion onto its fresh observation.
     if(this.wheelCommand&&this.wheel){if(succeeded&&epoch===this.deliveryEpoch&&this.session?.id===session.id&&this.frame?.revision===revision+1&&this.frame.width===original.width&&this.frame.height===original.height&&performance.now()-this.wheel.at<=200){this.wheel.geometry=this.geometry;this.wheel.revision=this.frame.revision;}else this.clearWheel();}
     this.update();if(keepFocus&&this.visible&&document.activeElement===document.body)this.keyboard.focus({preventScroll:true});}}}
-  }finally{this.inputSuspended=false;void this.prepareTouch();}
+  }finally{if(admittedGeneration===this.generation){this.inputSuspended=false;void this.prepareTouch();}}
  }
  // MARK: - Viewer commands and presentation
  private closeMenu(){
@@ -614,13 +643,49 @@ export class SimulatorPanel {
   }
   for(const check of this.menuChecks)check();
  }
- private async install(){if(this.blocked()||!this.session||!this.get().context)return;this.acting=true;this.update();try{const activity=await this.tool('install_simulator_app',{context:this.get().context,sessionID:this.session.id,requestID:crypto.randomUUID()});await this.wait(activity.id);await this.heartbeat();this.frame=null;}catch(error){this.message.textContent=this.error(error);}finally{this.acting=false;await this.refresh();await this.capture(false);this.update();}}
- private async detachViewer(){
-  if(!this.attached)return;
-  this.attached=false;
-  try{await this.call('simulator_ui_detach',{viewerID:this.viewerID});}catch{/* The native lease also expires without heartbeats. */}
+ private async install(){
+  const context=this.get().context;
+  if(this.blocked()||!this.session||!context)return;
+  const generation=this.generation,sessionID=this.session.id;
+  this.acting=true;this.update();
+  try{
+   const activity=await this.tool('install_simulator_app',{context,sessionID,requestID:crypto.randomUUID()});
+   if(generation!==this.generation)return;
+   await this.wait(activity.id,generation);
+   if(generation!==this.generation)return;
+   await this.heartbeat();
+   if(generation===this.generation)this.frame=null;
+  }catch(error){
+   if(generation===this.generation)this.message.textContent=this.error(error);
+  }finally{
+   if(generation===this.generation){
+    this.acting=false;
+    await this.refresh();
+    if(generation===this.generation)await this.capture(false);
+    if(generation===this.generation)this.update();
+   }
+  }
  }
- private async disconnect(){this.setExpanded(false);this.keyboardInput?.reset();this.hidFailure='';this.inputNotice.textContent='';delete this.host.dataset.hidFailure;delete this.body.dataset.modelFrame;this.generation++;this.loading=false;this.phase='idle';this.pickerPolling=null;this.connectionFailure=null;this.queueBlocked=false;this.stopDelivery();this.geometry++;this.session=null;this.frame=null;this.image.hidden=true;this.canvas.hidden=true;await this.detachViewer();this.title.textContent=t('sim.v2.title');this.detail.textContent='';this.profile=undefined;this.message.textContent='';this.update();}
+ private async detachViewer(){
+  if(this.detachPending)return this.detachPending;
+  if(!this.attached&&!this.attaching)return;
+  this.attached=false;this.attaching=false;
+  const pending=(async()=>{
+   try{await this.call('simulator_ui_detach',{viewerID:this.viewerID});}catch{/* The native lease also expires without heartbeats. */}
+  })();
+  this.detachPending=pending;
+  try{await pending;}finally{if(this.detachPending===pending)this.detachPending=null;}
+ }
+ private async disconnect(){
+  this.setExpanded(false);this.keyboardInput?.reset();this.hidFailure='';this.inputNotice.textContent='';
+  delete this.host.dataset.hidFailure;delete this.body.dataset.modelFrame;
+  this.generation++;this.loading=false;this.phase='idle';this.pickerPolling=null;this.connectionFailure=null;this.queueBlocked=false;
+  this.acting=false;this.inputSuspended=false;this.keyboardSending=false;this.manualActivityID=null;
+  this.stopDelivery();this.geometry++;this.session=null;this.frame=null;this.image.hidden=true;this.canvas.hidden=true;
+  const detaching=this.detachViewer();
+  this.title.textContent=t('sim.v2.title');this.detail.textContent='';this.profile=undefined;this.message.textContent='';this.update();
+  await detaching;
+ }
  private videoLabel(){return t(this.canvas.dataset.videoTransport==='mcp'?'sim.v3.videoMCP':'sim.v3.videoWebSocket');}
  private showMetrics(metrics?:VideoMetrics){if(!this.session){this.metrics.textContent=t('sim.v2.disconnected')+' · — FPS · — мс';return;}const sorted=[...this.snapshotLatencies].sort((a,b)=>a-b),fps=metrics?(metrics.frames>=30?metrics.fps:null):(this.snapshotCount>=3?this.snapshotCount/Math.max(.001,(performance.now()-this.snapshotStart)/1000):null),latency=metrics?.p95ms??(sorted.length>=3?sorted[Math.ceil(sorted.length*.95)-1]:null);this.metrics.textContent=`${this.mode==='video'?this.videoLabel():this.session?t('sim.v2.snapshots'):t('sim.v2.disconnected')} · ${fps!==null&&Number.isFinite(fps)?fps.toFixed(1):'—'} FPS · ${metrics?'≈ p95':t('sim.v3.requestPaint')} ${latency===null?'—':Math.round(latency)+' мс'}`;}
  // Keep the approved 326px viewport usable when controls exceed the host height;

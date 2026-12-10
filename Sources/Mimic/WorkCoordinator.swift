@@ -162,25 +162,41 @@ extension TaskCoordinator {
         }
         return Array(builds) + Array(simulator)
     }
+    /// One report compares every result in a source scope to the same observation.
     func workReport(owner: String, project: ProjectContext?, selected: [String]) async throws -> String {
+        struct SourceScope: Hashable { let path: String; let exclusions: [String] }
         guard selected.count <= 20, Set(selected).count == selected.count else { throw AtlassianError.invalidReference }
         let identity = work.contexts.currentIdentity(owner), available = workEvidence(project: project)
         var evidence: [WorkReportEvidence] = []
+        var buildEvidence: [(index: Int, record: BuildActivity)] = []
         for id in selected {
             guard var item = available.first(where: { $0.id == id }) else { throw AtlassianError.invalidReference }
             if id.hasPrefix("build:"), let uuid = UUID(uuidString: String(id.dropFirst(6))), let record = builds.activity(uuid) {
                 let result = try await builds.result(uuid)
                 if record.parameters.operation == .test { item.result = result.verification?.verdict ?? "unavailable" }
-                if let revision = record.sourceProvenance?.finished {
-                    let current = try? await Task.detached { try SourceRevisionReader.capture(path: record.project.path, exclusions: record.sourceExclusions ?? []) }.value
-                    item.result += " · " + (current == revision ? "current" : current == nil ? "unknown" : "stale")
-                } else { item.result += " · unknown" }
                 if let path = record.resultBundlePath { item.reference = path }
-                guard builds.activity(uuid)?.stateRevision == record.stateRevision else { throw AtlassianError.staleContext }
+                buildEvidence.append((evidence.count, record))
             }
             evidence.append(item)
         }
-        guard work.contexts.currentIdentity(owner) == identity else { throw AtlassianError.staleContext }
+        var observations: [SourceScope: SourceRevision?] = [:]
+        for (index, record) in buildEvidence {
+            guard let revision = record.sourceProvenance?.finished else { evidence[index].result += " · unknown"; continue }
+            let scope = SourceScope(path: record.project.path, exclusions: (record.sourceExclusions ?? []).sorted())
+            let current: SourceRevision?
+            if let observed = observations[scope] { current = observed }
+            else {
+                current = try? await SourceRevisionReader.observe(path: scope.path, exclusions: scope.exclusions)
+                try Task.checkCancellation()
+                observations.updateValue(current, forKey: scope)
+            }
+            evidence[index].result += " · " + (current == revision ? "current" : current == nil ? "unknown" : "stale")
+        }
+        guard work.contexts.currentIdentity(owner) == identity,
+              buildEvidence.allSatisfy({ item in
+                  guard let current = builds.activity(item.record.id) else { return false }
+                  return current.stateRevision == item.record.stateRevision
+              }) else { throw AtlassianError.staleContext }
         return WorkReport.draft(issue: work.contexts.snapshot(owner).issue, evidence: evidence)
     }
 }

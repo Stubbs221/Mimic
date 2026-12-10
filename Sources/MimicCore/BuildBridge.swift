@@ -35,17 +35,16 @@ public enum BuildBridge {
     }
     /// Polling and the model context carry counts instead of copying a potentially large selected-test list.
     public static func summary(_ record: BuildActivity) -> BridgeValue {
-        var value = metadata(record).object ?? [:]
-        var parameters = value["parameters"]?.object ?? [:]
-        parameters["testIdentifiers"] = nil
-        parameters["testCount"] = .number(Double(record.parameters.testIdentifiers.count))
-        value["parameters"] = .object(parameters)
-        return .object(value)
+        metadata(record, includesTestIdentifiers: false)
     }
     public static func metadata(_ record: BuildActivity) -> BridgeValue {
+        metadata(record, includesTestIdentifiers: true)
+    }
+    private static func metadata(_ record: BuildActivity, includesTestIdentifiers: Bool) -> BridgeValue {
         var publicParameters = record.parameters
-        publicParameters.testIdentifiers = Array(record.parameters.testIdentifiers.prefix(100))
+        publicParameters.testIdentifiers = includesTestIdentifiers ? Array(record.parameters.testIdentifiers.prefix(100)) : []
         var parameters = (try? BridgeValue.encode(publicParameters).object) ?? [:]
+        if !includesTestIdentifiers { parameters["testIdentifiers"] = nil }
         parameters["testCount"] = .number(Double(record.parameters.testIdentifiers.count))
         parameters["testIdentifiersTruncated"] = .bool(record.parameters.testIdentifiers.count > 100)
         var result: [String: BridgeValue] = ["id": .string(record.id.uuidString), "requestID": .string(record.id.uuidString), "title": .string(record.parameters.operation.rawValue), "status": .string(record.status.rawValue), "tracking": .string(record.tracking.rawValue), "phase": .string(record.phase), "source": .string(record.source), "createdAt": .string(record.createdAt.ISO8601Format()), "context": .object(["checkoutId": .string(record.project.path), "branch": .string(record.project.branch), "sha": .string(record.project.commit), "xcode": .string(record.project.developerDirectory ?? ""), "profileID": record.profileID.map(BridgeValue.string) ?? .null, "profileRevision": record.profileRevision.map(BridgeValue.string) ?? .null]), "parameters": .object(parameters), "diagnosticAvailable": .bool(record.diagnosticAvailable), "canCancel": .bool(record.canCancel), "truncated": .bool(record.truncated)]

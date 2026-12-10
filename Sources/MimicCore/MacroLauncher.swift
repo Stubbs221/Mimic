@@ -96,11 +96,11 @@ public struct MacroLauncherScope: Equatable, Sendable {
         self.userID = userID
     }
 
-    fileprivate var preferencesKey: String {
+    fileprivate func preferencesKey(_ setting: String) -> String {
         let identity = [profileID, gitLabBase.absoluteString, String(userID)]
         let bytes = Data(identity.flatMap { field in Array("\(field.utf8.count):\(field)".utf8) })
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        return "macroLauncher.pins." + digest
+        return "macroLauncher." + setting + "." + digest
     }
 }
 
@@ -116,6 +116,10 @@ public struct MacroLauncherPins: Codable, Equatable, Sendable {
     fileprivate init(revision: UInt64 = 0, ids: [String] = []) {
         self.revision = revision
         self.ids = ids
+    }
+
+    package func retaining(_ macroID: String) -> Self {
+        Self(revision: revision, ids: ids.filter { $0 == macroID })
     }
 
     fileprivate static func validID(_ value: String) -> Bool {
@@ -142,7 +146,7 @@ public final class MacroLauncherPreferences {
     }
 
     public func load(for scope: MacroLauncherScope) throws -> MacroLauncherPins {
-        guard let stored = defaults.object(forKey: scope.preferencesKey) else { return MacroLauncherPins() }
+        guard let stored = defaults.object(forKey: scope.preferencesKey("pins")) else { return MacroLauncherPins() }
         guard let data = stored as? Data,
               let pins = try? JSONDecoder().decode(MacroLauncherPins.self, from: data), pins.isValid
         else { throw MacroLauncherError.corruptPreferences }
@@ -170,8 +174,23 @@ public final class MacroLauncherPreferences {
         guard current.ids != ids else { return current }
         guard current.revision < UInt64.max else { throw MacroLauncherError.corruptPreferences }
         let updated = MacroLauncherPins(revision: current.revision + 1, ids: ids)
-        defaults.set(try JSONEncoder().encode(updated), forKey: scope.preferencesKey)
+        defaults.set(try JSONEncoder().encode(updated), forKey: scope.preferencesKey("pins"))
         return updated
+    }
+
+    /// Only explicitly enabled macro IDs are stored in this profile and account scope.
+    public func alwaysOnMacroIDs(for scope: MacroLauncherScope) -> Set<String> {
+        Set(defaults.stringArray(forKey: scope.preferencesKey("alwaysOn")) ?? [])
+    }
+
+    /// Sets a local display preference independently of pins and catalog revisions.
+    @discardableResult
+    public func setAlwaysOn(_ enabled: Bool, macroID: String, for scope: MacroLauncherScope) throws -> Set<String> {
+        guard MacroLauncherPins.validID(macroID) else { throw MacroLauncherError.invalidPins }
+        var ids = alwaysOnMacroIDs(for: scope)
+        if enabled { ids.insert(macroID) } else { ids.remove(macroID) }
+        defaults.set(ids.sorted(), forKey: scope.preferencesKey("alwaysOn"))
+        return ids
     }
 }
 

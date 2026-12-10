@@ -3,6 +3,7 @@
 """Exercise checker failures on temporary corrupted exports and source fixtures."""
 import argparse
 import copy
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -287,6 +288,34 @@ def main():
                 row[field] = 'passed'
         assert any('missing runtime evidence' in error for error in validate(c, r, complete=True))
         print('PASS complete flags without source-bound runtime evidence rejected')
+        count += 1
+        catalog = next(row for row in r['rows'] if row['id'] == 'tileCatalog')
+        theme, size, state = catalog['themes'][0], catalog['web']['sizes'][0], catalog['states'][0]
+        artifact = fixture_root / 'catalog-fixture.log'
+        artifact.write_text('fixture PASS\n')
+        proof = {
+            'sourceSnapshot': {'files': {
+                file: hashlib.sha256((fixture_root / file).read_bytes()).hexdigest()
+                for file in catalog['web']['files']
+            }},
+            'artifact': artifact.name,
+            'artifactSHA256': hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            'cases': [{
+                'host': 'codex', 'theme': theme, 'size': size, 'textScale': 1,
+                'state': state, 'result': 'PASS'
+            }]
+        }
+        catalog['runtimeEvidence'] = {'web': proof}
+        catalog_path = 'coverage.json/tileCatalog/web/'
+        errors = validate(c, r, fixture_root, complete=True)
+        assert any(catalog_path + f'openCode/{theme}/{size}/1/{state}' in error for error in errors)
+        assert not any(catalog_path + f'codex/{theme}/{size}/1/{state}' in error for error in errors)
+        print('PASS Codex evidence cannot cover the OpenCode case')
+        count += 1
+        artifact.write_text('changed fixture\n')
+        assert any(catalog_path + f'codex/{theme}/{size}/1/{state}: missing or changed runtime artifact' in error
+                   for error in validate(c, r, fixture_root, complete=True))
+        print('PASS complete gate rejects modified runtime artifact')
         count += 1
     print(f'PASS baseline + {count} intentional failures; temporary fixtures removed; no application action executed')
 

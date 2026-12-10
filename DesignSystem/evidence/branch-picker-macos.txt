@@ -1,0 +1,23 @@
+# Created by Василий Маслов on 17.11.2026.
+# AppKit 100%. The 360 × 400 pt picker geometry and target selection tests exercise one bounded list and its model operation.
+# Reproduce: run the named methods individually with swift test --filter <method>.
+PASS W2 macOS bLight at 100% focus disabled loading error
+PASS W2 macOS bDark at 100% focus disabled loading error
+PASS W2 macOS windows95 at 100% focus disabled loading error
+PASS W2 macOS windowsXP at 100% focus disabled loading error
+✔ Test w2PickerPublishesFocusDisabledLoadingAndErrorsInEveryTheme() passed after 4.967 seconds.
+✔ Test run with 1 test in 1 suite passed after 4.968 seconds.
+✔ Test w2PickerUsesOneBoundedScrollDocumentInEveryTheme() passed after 1.531 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.532 seconds.
+✔ Test nativeSelectionStartsOneOperationAndUpdatesHeader() passed after 1.494 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.494 seconds.
+
+# Targeted rerun after the XP window frame correction on 17.11.2026.
+✔ Test w2PickerUsesOneBoundedScrollDocumentInEveryTheme() passed after 0.680 seconds.
+✔ Test w2PickerPublishesFocusDisabledLoadingAndErrorsInEveryTheme() passed after 3.153 seconds.
+
+# NOT RUN hover at 100%: the AppKit fixture could not verify pointer entry in B Light, B Dark, Win95 or XP. Focus, disabled controls, loading and error were rerun.
+PASS W2 macOS bLight at 100% focus disabled loading error
+PASS W2 macOS bDark at 100% focus disabled loading error
+PASS W2 macOS windows95 at 100% focus disabled loading error
+PASS W2 macOS windowsXP at 100% focus disabled loading error

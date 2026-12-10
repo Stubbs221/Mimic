@@ -33,10 +33,11 @@ private actor LaunchHTTP: CIHTTPTransport {
         if request.httpMethod == "POST" {
             self.posts += 1
             let items = URLComponents(string: "?" + String(decoding: request.httpBody ?? Data(), as: UTF8.self))?.queryItems
-            let branch = items?.first { $0.name == "BRANCH" }?.value ?? ""
+            let branch = items?.first { ["BRANCH", "SELECTED_BRANCH"].contains($0.name) }?.value ?? ""
             self.submittedBranches.append(branch)
             // The production Git Parameter definition rejects the unqualified GitLab branch.
-            return CIHTTPResponse(data: Data(), status: self.submissionStatus ?? (branch == "origin/develop" ? 201 : 400), location: "/queue/item/7/")
+            let expectedBranch = path.contains("ios_ui_tests_simulator") ? "origin/develop" : "develop"
+            return CIHTTPResponse(data: Data(), status: self.submissionStatus ?? (branch == expectedBranch ? 201 : 400), location: "/queue/item/7/")
         }
         if path.contains("/queue/item/") { return CIHTTPResponse(data: Data(#"{"why":"Waiting for executor"}"#.utf8), status: 200) }
         if path.hasSuffix("/repository/branches/develop") { return CIHTTPResponse(data: Data(#"{"name":"develop"}"#.utf8), status: 200) }
@@ -280,6 +281,80 @@ private actor CIAppClient: GitLabService {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_COMPACT_AX_FIXTURE"] == "1"))
+    func standaloneMiniAndFullSubmitThroughTheirOwnControls() async throws {
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("bLight", .tileGrid, .light), ("bDark", .tileGrid, .dark),
+            ("windows95", .windows95, .light), ("windowsXP", .windowsXP, .light)
+        ]
+        for (theme, appearance, scheme) in themes {
+            let suite = "CIActionAcceptance-" + UUID().uuidString
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+            let project = ProjectContext(path: directory.path, branch: "develop")
+            let snapshot = try Profile11Fixture.snapshot(directory: directory, legacyCI: true)
+            let connection = GitLabConnection(baseURL: URL(string: "https://gitlab.example.invalid")!, projectID: 272, projectPath: "team/mobile")
+            let store = DefaultsCIConfigurationStore(defaults: defaults)
+            var config = CIConfiguration()
+            config.connections = [connection]
+            config.checkouts[project.path] = connection.id
+            store.save(config)
+            let credentials = LaunchCredentials()
+            try credentials.save("fixture", for: connection.id)
+            let settings = CISettingsModel(credentials: credentials, store: store)
+            settings.selectCheckout(project.path)
+            let http = LaunchHTTP()
+            let client = JenkinsClient(transport: http)
+            let jenkins = JenkinsSettings(defaults: defaults, credentials: credentials, client: client)
+            jenkins.address = "https://jenkins.example.invalid"
+            jenkins.username = "me"
+            jenkins.enteredToken = "fixture"
+            jenkins.check()
+            try await self.wait { !jenkins.checking && jenkins.verified }
+            jenkins.save()
+            let preferences = CILaunchPreferences(defaults: defaults)
+            for kind in RemoteCIKind.allCases {
+                for full in [false, true] {
+                    let size = full ? "Full" : "Mini"
+                    let ownerDirectory = directory.appendingPathComponent("\(kind.rawValue)-\(size)")
+                    let gitlab = GitLabClient(transport: http)
+                    let owner = ProfileRemoteCoordinator(directory: ownerDirectory, jenkins: client, gitlab: gitlab,
+                        jenkinsToken: { try jenkins.token(for: $0) }, gitlabToken: { try settings.token(for: $0) })
+                    defer { owner.stop() }
+                    let launch = CILaunchModel(preferences: preferences, settings: jenkins, gitlabSettings: settings,
+                        coordinator: owner, snapshot: { snapshot }, submitProfile: { profile, action, values, id, contract, checkout in
+                            try await owner.submit(id: id, checkout: checkout,
+                                execution: ProfileExecution(snapshot: profile, actionID: action.id, parameters: values),
+                                jenkins: try #require(jenkins.connection), gitlab: settings.connection, reviewed: contract, validate: {})
+                        }, client: client, gitlab: gitlab, project: { project }, validate: { _ in }, standaloneKind: kind)
+                    let previousPosts = await http.posts
+                    let panel = CompactPanelAcceptanceWindow(
+                        CILaunchActions(launch: launch, preferences: preferences, presented: true,
+                                        standalone: kind, full: full, project: project).padding(12),
+                        width: full ? 528 : 258, appearance: appearance, scheme: scheme)
+                    defer { panel.close(); launch.setVisible(false) }
+                    let context = "\(theme) \(size) \(kind.rawValue)"
+                    try await panel.wait(context) {
+                        panel.element("ci.launch.submit").map(panel.isEnabled) == true && launch.branch == "develop"
+                    }
+                    #expect(await http.posts == previousPosts)
+                    let submit = try #require(panel.element("ci.launch.submit"), Comment(rawValue: context))
+                    try await panel.focus(submit)
+                    try panel.pressSpace()
+                    try await panel.wait(context + " queued") {
+                        owner.runs.count == 1 && launch.latestRun?.status == "queued" && panel.element("ci.action.run") != nil
+                    }
+                    #expect(await http.posts == previousPosts + 1)
+                    #expect(launch.latestRun?.execution.binding?.role == kind.profileRole)
+                    #expect(launch.latestRun?.branch == "develop")
+                    #expect(panel.host.bounds.height == 160)
+                    print("PASS CI standalone macOS \(context) at 100% keyboard submit queued")
+                }
+            }
+        }
+    }
+
     @Test func extendedLaunchAndQueueRenderInFourThemes() async throws {
         let suite = "CIRenderApp-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -327,6 +402,16 @@ private actor CIAppClient: GitLabService {
                 launch.open(kind); try await self.wait("branch for " + kind.rawValue) { launch.branch == "develop" }
                 let form = Surface { CILaunchActions(launch: launch, preferences: preferences, presented: false) }
                 try render(form, width: 320, name: "native-" + name + "-" + kind.rawValue, output: output, appearance: appearance, scheme: scheme)
+                for full in [false, true] {
+                    let card = VStack(alignment: .leading, spacing: 6) {
+                        Text(text("ci.launch." + kind.rawValue)).mimicFont(.heading, weight: .semibold)
+                        CILaunchActions(launch: launch, preferences: preferences, presented: false,
+                                        standalone: kind, full: full, project: ProjectContext(path: "/fixture", branch: "develop"))
+                    }.padding(12).frame(height: 160)
+                    try render(card, width: full ? 528 : 258,
+                               name: "native-" + name + "-" + kind.rawValue + (full ? "-full" : "-mini"),
+                               output: output, appearance: appearance, scheme: scheme)
+                }
                 launch.close()
             }
             let queue = Surface { CIQueuedRun(branch: state.visibleEntries[0].branch, url: URL(string: "https://jenkins.example.invalid/queue/item/7/")) }

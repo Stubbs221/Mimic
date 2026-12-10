@@ -22,17 +22,30 @@ public enum XcodeBuildProfile {
             return required.isSubset(of: ["tabIdentifier"]) && properties["tabIdentifier"]["type"].string == "string" && output["properties"]["stopResult"]["type"].string == "string"
         case "XcodeListRunDestinations":
             let item = output["properties"]["destinations"]["items"]["properties"]
-            return required.isSubset(of: ["tabIdentifier"]) && properties["tabIdentifier"]["type"].string == "string" && output["properties"]["activeSchemeName"]["type"].string == "string" && output["properties"]["activeDestinationDisplayTitle"]["type"].string == "string" && output["properties"]["destinations"]["type"].string == "array" && item["displayTitle"]["type"].string == "string" && item["isActive"]["type"].string == "boolean" && item["isSimulator"]["type"].string == "boolean" && item["platformIdentifier"]["type"].string == "string"
+            return required.isSubset(of: ["tabIdentifier"]) && properties["tabIdentifier"]["type"].string == "string"
+                && output["properties"]["activeSchemeName"]["type"].string == "string" && output["properties"]["activeDestinationDisplayTitle"]["type"].string == "string"
+                && output["properties"]["destinations"]["type"].string == "array" && item["displayTitle"]["type"].string == "string"
+                && ["isActive", "isEligible", "isSimulator", "isGenericDevice"].allSatisfy { item[$0]["type"].string == "boolean" }
+                && item["platformIdentifier"]["type"].string == "string"
         default: return false
         }
     }
     /// Extract pairs only when the server explicitly supplies both identities in the same entry.
     public static func windows(_ message: String) -> [String: String] {
-        let regex = try! NSRegularExpression(pattern: #"tabIdentifier:\s*([^,\s]+),\s*workspacePath:\s*([^\n\r]+)"#)
+        let regex = try! NSRegularExpression(pattern: #"tabIdentifier:\h*([^,\s]+),\h*workspacePath:\h*([^\n\r]+)"#)
         var result: [String: String] = [:]
+        var ambiguous = Set<String>()
         for match in regex.matches(in: message, range: NSRange(message.startIndex..., in: message)) {
             guard let tab = Range(match.range(at: 1), in: message), let path = Range(match.range(at: 2), in: message) else { continue }
-            result[String(message[tab])] = String(message[path]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let identifier = String(message[tab])
+            let workspace = String(message[path]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !workspace.isEmpty, !ambiguous.contains(identifier) else { continue }
+            if let previous = result[identifier], previous != workspace {
+                result.removeValue(forKey: identifier)
+                ambiguous.insert(identifier)
+            } else {
+                result[identifier] = workspace
+            }
         }
         return result
     }

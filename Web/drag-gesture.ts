@@ -1,29 +1,73 @@
 // Created by Василий Маслов on 06.10.2026.
 import tokens from '../Sources/MimicCore/Resources/panel-design-tokens.json';
-export const dragHoldMS=tokens.metrics.dragHoldMS;
-/** Input-only hold state, independent of DOM capture and layout persistence. */
-export class HoldGesture {
- phase:'idle'|'waiting'|'dragging'|'cancelled'='idle';
- private origin={x:0,y:0};private deadline=0;
- press(x:number,y:number,time:number,eligible=true){if(!eligible||this.phase!=='idle')return;this.origin={x,y};this.deadline=time+dragHoldMS;this.phase='waiting';}
- move(x:number,y:number){if(this.phase==='waiting'&&Math.hypot(x-this.origin.x,y-this.origin.y)>12)this.phase='cancelled';return this.phase==='dragging';}
- activate(time:number){if(this.phase!=='waiting'||time<this.deadline)return false;this.phase='dragging';return true;}
- release(){const result={drop:this.phase==='dragging',click:this.phase==='waiting'};this.phase='idle';return result;}
-}
-export function scrollSpeed(y:number,height:number){if(y<48)return -400*Math.min(1,Math.max(0,(48-y)/48));if(y>height-48)return 400*Math.min(1,Math.max(0,(y-height+48)/48));return 0;}
+import type {InsertionTarget, Row} from './layout';
 
-/** Window/viewport coordinates keep document scrolling out of the dwell tolerance. */
-export type ResizeZone='left'|'center'|'right';
-export function resizeZone(x:number,width:number):ResizeZone|null{if(width<=0||x<0||x>width)return null;const edge=width*tokens.metrics.dragMiniZonePercent/100;return x<=edge?'left':x>=width-edge?'right':'center';}
-export class DragResize {
- pending:ResizeZone|null=null;progress=0;private anchor={x:0,y:0};private started=0;private hasMoved=false;private readonly liftPointer:{x:number;y:number};
- constructor(public size:'full'|'mini',pointer:{x:number;y:number}){this.liftPointer={...pointer};}
- update(zone:ResizeZone|null,pointer:{x:number;y:number},time:number){
-  if(pointer.x!==this.liftPointer.x||pointer.y!==this.liftPointer.y)this.hasMoved=true;
-  const requested=zone==='center'?'full':'mini';
-  if(!this.hasMoved||zone===null||requested===this.size){this.pending=null;this.progress=0;return false;}
-  if(zone!==this.pending||Math.hypot(pointer.x-this.anchor.x,pointer.y-this.anchor.y)>8){this.pending=zone;this.anchor={...pointer};this.started=time;this.progress=0;return false;}
-  this.progress=Math.min(1,Math.max(0,(time-this.started)/tokens.metrics.dragResizeMS));
-  if(this.progress<1)return false;this.size=requested;this.pending=null;this.progress=0;return true;
+export type Point={x:number;y:number};
+export type Cell=Point&{row:string;slot:number;width:number;height:number};
+type BlockSize='full'|'mini';
+export type Drop={target:InsertionTarget;size:BlockSize;miniSlot?:number};
+
+/** Pointer movement owns activation; a stationary press keeps its normal click. */
+export class DragGesture {
+ phase:'idle'|'waiting'|'dragging'='idle';
+ private origin:Point={x:0,y:0};
+
+ press(point:Point){
+  if(this.phase!=='idle')return;
+  this.origin=point;
+  this.phase='waiting';
+ }
+
+ /** Returns true only for the movement that lifts the card. */
+ move(point:Point){
+  if(this.phase!=='waiting'||Math.hypot(point.x-this.origin.x,point.y-this.origin.y)<4)return false;
+  this.phase='dragging';
+  return true;
+ }
+}
+
+export function scrollSpeed(y:number,height:number){
+ if(y<48)return -400*Math.min(1,Math.max(0,(48-y)/48));
+ if(y>height-48)return 400*Math.min(1,Math.max(0,(y-height+48)/48));
+ return 0;
+}
+
+/** Stable, collapsed measurements shared by pointer movement, autoscroll and pointer-up. */
+export class DropGeometry {
+ private readonly rows:{id:string;mini:boolean;top:number;bottom:number;cells:Cell[]}[];
+
+ constructor(rows:Row[],cells:Cell[],private readonly width:number){
+  this.rows=rows.flatMap(row=>{
+   const slots=cells.filter(cell=>cell.row===row.id);
+   if(slots.length===0)return [];
+   return [{
+    id:row.id,mini:row.slots.length===2,cells:slots,
+    top:Math.min(...slots.map(cell=>cell.y)),bottom:Math.max(...slots.map(cell=>cell.y+cell.height))
+   }];
+  });
+ }
+
+ /** Mini slots accept an exact half. Row gaps take the size from the horizontal position. */
+ drop(point:Point,sourceSize:BlockSize,miniOnly:boolean):Drop|null{
+  const last=this.rows.at(-1);
+  if(!last||this.width<=0||point.x<0||point.x>this.width||point.y<0||point.y>last.bottom+32)return null;
+  const edge=8,half=point.x<this.width/2?0:1;
+  const index=this.rows.findIndex(row=>point.y<row.bottom-edge);
+  const row=this.rows[index];
+  if(row&&point.y>row.top+edge){
+   if(row.mini){
+    const distance=(cell:Cell)=>Math.hypot(
+     Math.max(cell.x-point.x,0,point.x-cell.x-cell.width),
+     Math.max(cell.y-point.y,0,point.y-cell.y-cell.height)
+    );
+    const cell=row.cells.reduce((nearest,next)=>distance(next)<distance(nearest)?next:nearest);
+    return {target:{row:row.id,slot:cell.slot},size:'mini'};
+   }
+   const before=point.y<(row.top+row.bottom)/2?row.id:this.rows[index+1]?.id;
+   return {target:{before},size:sourceSize,miniSlot:sourceSize==='mini'?half:undefined};
+  }
+  const sideInset=this.width*tokens.metrics.dragMiniZonePercent/100;
+  const size=miniOnly||point.x<=sideInset||point.x>=this.width-sideInset?'mini':'full';
+  return {target:{before:row?.id},size,miniSlot:size==='mini'?half:undefined};
  }
 }

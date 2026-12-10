@@ -47,7 +47,7 @@ struct WorkflowMechanismTests {
     @Test func sharedSchemaValidationNamesTheInvalidField() throws {
         do { try WorkflowContract.validate(["selectionID": .string(UUID().uuidString), "limit": .number(101)], method: "get_test_selection"); Issue.record("accepted invalid limit") }
         catch let error as WorkflowFieldError { #expect(error.field == "limit" && error.limit == 100) }
-        #expect(WorkflowContract.rules.keys.sorted() == WorkflowContract.tools.sorted())
-        #expect(AgentWorkflow.schemaRevision == 5)
+        #expect(WorkflowContract.rules.keys.sorted() == (WorkflowContract.tools + WorkflowContract.macroReads + [WorkflowContract.startMacro]).sorted())
+        #expect(AgentWorkflow.schemaRevision == 7)
     }
 }

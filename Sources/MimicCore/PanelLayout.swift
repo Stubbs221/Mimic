@@ -84,7 +84,7 @@ public struct PanelBlockKind: RawRepresentable, Codable, CaseIterable, Hashable,
         }
     }
     public static func catalog(for surface: PanelSurface) -> [Self] {
-        allCases.filter { (surface == .desktop || $0 != .ai) && (surface != .openCode || $0 != .macros) }
+        allCases.filter { surface != .openCode || $0 != .macros }
     }
 }
 
@@ -171,41 +171,33 @@ public struct PanelLayout: Codable, Equatable, Sendable {
 
     /// Inserts without overwriting a block. Within a mini run only the traversed slots rotate;
     /// across full-row boundaries displacement ends at the next vacancy or a new mini row.
-    /// Optional size/side changes are atomic. Session-owned generated IDs stabilize transient rows;
-    /// omitted options preserve the source size and existing insertion behavior.
+    /// Size belongs to the destination. Resizing a moving block must not move its old neighbour.
+    /// Session-owned row IDs keep new rows stable when revisiting a destination.
     public mutating func insert(_ block: PanelBlockKind, at destination: PanelInsertionTarget, size: PanelBlockSize? = nil, miniSlot: Int? = nil, generatedRowIDs: [UUID] = []) throws {
-        // Size and placement commit together; IDs supplied by a drag remain stable across previews.
-        if size != nil || miniSlot != nil {
-            if let miniSlot, !(0...1).contains(miniSlot) { throw PanelLayoutError.invalid }
-            var next = self
-            if let size { try next.resize(block, to: size) }
-            try next.insert(block, at: destination)
-            if case .boundary = destination, let miniSlot,
-               let index = next.rows.firstIndex(where: { $0.blocks == [block] && $0.size == .mini }) {
-                next.rows[index].slots = miniSlot == 0 ? [block, nil] : [nil, block]
-            }
-            let originalIDs = Set(rows.map(\.id))
-            var generated = generatedRowIDs.makeIterator()
-            next.rows = next.rows.map { row in
-                guard !originalIDs.contains(row.id), let id = generated.next() else { return row }
-                return PanelLayoutRow(id: id, slots: row.slots)
-            }
-            self = next
-            return
-        }
         guard let source = rows.firstIndex(where: { $0.blocks.contains(block) }),
               let sourceSlot = rows[source].slots.firstIndex(of: block) else { throw PanelLayoutError.missing }
+        let sourceRow = rows[source]
+        let destinationSize = size ?? sourceRow.size
+        guard (!block.isMiniOnly || destinationSize == .mini),
+              miniSlot.map({ (0...1).contains($0) }) ?? true else { throw PanelLayoutError.invalid }
         var next = self
         switch destination {
         case .boundary(let before):
-            if before == rows[source].id { return }
-            if let before, !rows.contains(where: { $0.id == before }) { throw PanelLayoutError.missing }
-            let item = rows[source].size == .full ? rows[source] : PanelLayoutRow(slots: [block, nil])
+            let index: Int
+            if let before {
+                guard let boundary = rows.firstIndex(where: { $0.id == before }) else { throw PanelLayoutError.missing }
+                index = boundary
+            } else {
+                index = rows.count
+            }
+            if size == nil && miniSlot == nil && index == source { return }
+            let reusesRow = sourceRow.blocks.count == 1
+            let id = reusesRow ? sourceRow.id : generatedRowIDs.first ?? UUID()
+            let slots: [PanelBlockKind?] = destinationSize == .full ? [block] : miniSlot == 1 ? [nil, block] : [block, nil]
             next.remove(block)
-            let index = before.flatMap { id in next.rows.firstIndex { $0.id == id } } ?? next.rows.count
-            next.rows.insert(item, at: index)
+            next.rows.insert(PanelLayoutRow(id: id, slots: slots), at: reusesRow && source < index ? index - 1 : index)
         case .slot(let rowID, let slot):
-            guard rows[source].size == .mini, (0...1).contains(slot),
+            guard destinationSize == .mini, (0...1).contains(slot),
                   let target = rows.firstIndex(where: { $0.id == rowID }), rows[target].size == .mini else { throw PanelLayoutError.invalid }
             if target == source && slot == sourceSlot { return }
             if rows[target].slots[slot] == nil {
@@ -230,7 +222,9 @@ public struct PanelLayout: Codable, Equatable, Sendable {
                         }
                         if carry == nil { break }
                     }
-                    if let carry { next.rows.insert(PanelLayoutRow(slots: [carry, nil]), at: end + 1) }
+                    if let carry {
+                        next.rows.insert(PanelLayoutRow(id: generatedRowIDs.first ?? UUID(), slots: [carry, nil]), at: end + 1)
+                    }
                 }
             }
             next.rows.removeAll { $0.blocks.isEmpty }
@@ -292,7 +286,7 @@ public struct PanelLayout: Codable, Equatable, Sendable {
 // MARK: - Drag transaction
 
 /// A drag owns its original value, generated row identities and the last accepted preview.
-/// Destinations from reflowed rows resolve through stable neighbours; persistence sees only the layout.
+/// Every destination refers to the original rows so preview reflow cannot change the next proposal.
 public struct PanelDragTransaction: Sendable {
     public let origin: PanelLayout
     public let block: PanelBlockKind
@@ -301,7 +295,7 @@ public struct PanelDragTransaction: Sendable {
     public private(set) var valid = false
     private var size: PanelBlockSize?
     private var side: Int?
-    private let rowIDs = PanelBlockKind.allCases.map { _ in UUID() }
+    private let rowIDs = [UUID()]
 
     public init(origin: PanelLayout, block: PanelBlockKind) {
         self.origin = origin; self.block = block; preview = origin
@@ -313,33 +307,14 @@ public struct PanelDragTransaction: Sendable {
         guard let destination else { valid = false; return false }
         let size = block.isMiniOnly ? .mini : size
         do {
-            let resolved = try resolve(destination)
-            let side = miniSlot ?? 0
-            if resolved == target && self.size == size && self.side == side { valid = true; return true }
+            if destination == target && self.size == size && side == miniSlot { valid = true; return true }
             var next = origin
-            try next.insert(block, at: resolved, size: size, miniSlot: miniSlot, generatedRowIDs: rowIDs)
-            next.compact(preserving: block)
+            try next.insert(block, at: destination, size: size, miniSlot: miniSlot, generatedRowIDs: rowIDs)
             try next.validate(for: surface)
             if next.rows.map(\.slots) == origin.rows.map(\.slots) { next = origin }
-            preview = next; target = resolved; self.size = size; self.side = side; valid = true
+            preview = next; target = destination; self.size = size; side = miniSlot; valid = true
             return true
         } catch { valid = false; return false }
-    }
-
-    private func resolve(_ destination: PanelInsertionTarget) throws -> PanelInsertionTarget {
-        let id: UUID?
-        switch destination { case .slot(let row, _): id = row; case .boundary(let before): id = before }
-        guard let id else { return destination }
-        if origin.rows.contains(where: { $0.id == id }) { return destination }
-        guard let row = preview.rows.first(where: { $0.id == id }) else { throw PanelLayoutError.missing }
-        // A generated placeholder still refers to the insertion that created it, including a reverse resize.
-        if row.blocks.contains(block), let target { return target }
-        guard let neighbour = row.blocks.first(where: { $0 != block }),
-              let original = origin.rows.first(where: { $0.blocks.contains(neighbour) }) else { throw PanelLayoutError.missing }
-        switch destination {
-        case .slot(_, let slot): return .slot(row: original.id, slot: slot)
-        case .boundary: return .boundary(before: original.id)
-        }
     }
 }
 

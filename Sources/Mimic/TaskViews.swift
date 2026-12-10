@@ -29,34 +29,100 @@ enum TaskHistoryEntry: Identifiable {
 struct TaskHistoryContent: View {
     @ObservedObject
     var model: TaskCoordinator
+    private var theme = MimicTheme()
+    @FocusState private var focusedFilter: TaskHistoryFilter?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MimicMetrics.medium) {
-            HStack {
-                Label("\(self.model.summary.succeeded + self.model.builds.records.filter { $0.project.path == self.model.selectedProjectPath && $0.status == .succeeded }.count) " + text("summary.success"), systemImage: "checkmark.circle").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(text("tasks.history.title")).mimicFont(.heading, weight: .semibold).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Label("\(self.model.summary.failed + self.model.builds.records.filter { $0.project.path == self.model.selectedProjectPath && [.failed, .interrupted].contains($0.status) }.count) " + text("summary.failed"), systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-            }.mimicFont(.caption)
-            TextField(text("tasks.search"), text: self.$model.taskSearch).textFieldStyle(.roundedBorder).mimicInput().accessibilityIdentifier("tasks.search")
-            Picker(text("tasks.filter"), selection: self.$model.taskFilter) {
-                ForEach(TaskHistoryFilter.allCases, id: \.self) { filter in Text(text("filter." + filter.rawValue)).tag(filter) }
-            }.pickerStyle(.segmented).mimicSegments(selection: $model.taskFilter, options: TaskHistoryFilter.allCases.map { .init(text("filter." + $0.rawValue), $0) }).labelsHidden().accessibilityIdentifier("tasks.filter")
-            if self.model.filteredTaskRecords.isEmpty && self.model.filteredBuildRecords.isEmpty {
-                EmptyState(symbol: "terminal", title: text(self.model.records.isEmpty && self.model.builds.records.isEmpty ? "tasks.empty.title" : "search.empty"), message: text(self.model.records.isEmpty && self.model.builds.records.isEmpty ? "tasks.empty.description" : "search.suggest"))
+                Button { model.toggleHistory() } label: {
+                    Text(text("panel.chrome.close")).frame(minWidth: 76)
+                }.buttonStyle(MimicAuxiliaryButtonStyle()).accessibilityIdentifier("tasks.close")
             }
-            LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(self.model.visibleTaskHistory) { item in
-                    switch item {
-                    case .local(let record): LegacyHistoryRow(model: model, record: record)
-                    case .build(let record): BuildHistoryRow(model: model, builds: model.builds, record: record)
+            Text(summary).mimicFont(.caption).mimicForeground(.muted)
+            search
+            filters
+            let entries = model.visibleTaskHistory
+            if entries.isEmpty {
+                let emptyHistory = model.records.isEmpty && model.builds.records.isEmpty
+                SettingsCard(cornerRadius: .rowRadius) {
+                    Text(text(emptyHistory ? "tasks.empty.title" : "search.empty")).mimicFont(.heading, weight: .semibold)
+                    Text(text(emptyHistory ? "tasks.empty.description" : "tasks.search.empty"))
+                        .mimicFont(.body).mimicForeground(.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(entries) { item in
+                        switch item {
+                        case .local(let record): LegacyHistoryRow(model: model, record: record)
+                        case .build(let record): BuildHistoryRow(model: model, builds: model.builds, record: record)
+                        }
                     }
                 }
             }
             if self.model.hasMoreTaskHistory {
-                Button(text("tasks.more")) { self.model.showMoreTaskHistory() }
-                    .accessibilityIdentifier("tasks.more")
+                Button { model.showMoreTaskHistory() } label: {
+                    Text(text("tasks.more")).frame(maxWidth: .infinity)
+                }.buttonStyle(HistoryFilterStyle(selected: false)).accessibilityIdentifier("tasks.more")
             }
         }.accessibilityIdentifier("tasks.history")
+    }
+
+    private var summary: String {
+        // The list can include tasks from other checkouts, so its totals have the same scope.
+        let succeeded = model.records.count { $0.status == .succeeded } + model.builds.records.count { $0.status == .succeeded }
+        let failed = model.records.count { [.failed, .interrupted].contains($0.status) }
+            + model.builds.records.count { [.failed, .interrupted, .unknown].contains($0.status) }
+        return "\(succeeded) \(text("summary.success")) · \(failed) \(text("summary.failed"))"
+    }
+
+    private var search: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.controlRadius))
+        return TextField(text("tasks.search"), text: $model.taskSearch)
+            .textFieldStyle(.plain).mimicFont(.body)
+            .padding(.horizontal, theme.retro ? 0 : 10)
+            .frame(minHeight: theme.retro ? nil : 32)
+            .background(theme.retro ? Color.clear : theme.color(.raised), in: shape)
+            .overlay(shape.strokeBorder(theme.retro ? .clear : theme.color(.line)).allowsHitTesting(false))
+            .mimicInput(cornerRadius: MimicTheme.metric(.controlRadius)).accessibilityIdentifier("tasks.search")
+    }
+
+    private var filters: some View {
+        HStack(spacing: 6) {
+            ForEach(TaskHistoryFilter.allCases, id: \.self) { filter in
+                let selected = model.taskFilter == filter
+                Button { model.taskFilter = filter } label: {
+                    Text(text("filter." + filter.rawValue)).frame(maxWidth: .infinity)
+                }.buttonStyle(HistoryFilterStyle(selected: selected))
+                    .focused($focusedFilter, equals: filter)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.onMoveCommand { direction in
+            guard direction == .left || direction == .right else { return }
+            let cases = TaskHistoryFilter.allCases
+            let index = cases.firstIndex(of: model.taskFilter) ?? 0
+            let next = cases[(index + (direction == .right ? 1 : cases.count - 1)) % cases.count]
+            model.taskFilter = next
+            focusedFilter = next
+        }.accessibilityElement(children: .contain).accessibilityLabel(text("tasks.filter")).accessibilityIdentifier("tasks.filter")
+    }
+}
+
+private struct HistoryFilterStyle: PrimitiveButtonStyle {
+    let selected: Bool
+    private var theme = MimicTheme()
+
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if theme.retro {
+            Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: 32, selected: selected))
+        } else if selected {
+            Button(configuration).buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
+        } else {
+            Button(configuration).buttonStyle(RowButtonStyle())
+                .mimicFont(.body, weight: .semibold)
+        }
     }
 }
 
@@ -86,9 +152,13 @@ struct TaskDetails: View {
             else if let error = self.record.error { Text(DiagnosticText.clean(error)).font(.system(size: 12)).mimicForeground(.warning).textSelection(.enabled) }
             if self.record.requiresXcodeQuit, self.record.status == .queued {
                 BootstrapPreparationView(model: self.model, record: self.record, showCancel: false)
-            } else if !self.failed, !self.record.metadataOnly || self.record.status == .running {
-                TerminalContainer(model: self.model, id: self.record.id).id("terminal." + self.record.id.uuidString).frame(height: 240).clipShape(RoundedRectangle(cornerRadius: 8)).mimicImmediate()
-                if self.record.status == .running { Label(text("terminal.hint"), systemImage: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary) }
+            } else if !self.failed {
+                if model.terminalAvailable(for: record), !record.metadataOnly || record.status == .running {
+                    TerminalContainer(model: self.model, id: self.record.id).id("terminal." + self.record.id.uuidString).frame(height: 240).clipShape(RoundedRectangle(cornerRadius: 8)).mimicImmediate()
+                    if self.record.status == .running { Label(text("terminal.hint"), systemImage: "info.circle").mimicFont(.caption).mimicForeground(.muted) }
+                } else if !record.metadataOnly {
+                    Text(text("task.output.unavailable")).mimicFont(.caption).mimicForeground(.muted)
+                }
             }
             BootstrapDetailsFooter(model: self.model, record: self.record) {
                 ViewThatFits(in: .horizontal) {
@@ -103,7 +173,7 @@ struct TaskDetails: View {
                     Text(text("ai.analysis")).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 }.id("analysis." + self.record.id.uuidString).accessibilityIdentifier("task.analysis.disclosure")
             }
-        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("task.details")
     }
 
@@ -131,8 +201,9 @@ struct TaskHistoryRowLabel<StatusIcon: View>: View {
     let title: String
     var name: String? = nil
     let project: ProjectContext
+    var context: String? = nil
     let status: String
-    var failure: String? = nil
+    var statusRole: PanelColorRole = .muted
     let createdAt: Date
     let running: Bool
     let elapsed: (() -> String)?
@@ -140,33 +211,59 @@ struct TaskHistoryRowLabel<StatusIcon: View>: View {
     @ViewBuilder var statusIcon: () -> StatusIcon
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            self.statusIcon().padding(.top, 2).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(self.title).mimicFont(.body, weight: .semibold)
-                if let name = self.name { Text(name).lineLimit(2).mimicHelp(name) }
-                Text(URL(fileURLWithPath: self.project.path).lastPathComponent + " · " + self.project.branch)
-                    .foregroundStyle(.secondary).lineLimit(2).mimicHelp(self.project.path + " · " + self.project.branch)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: MimicMetrics.medium) { self.timing; Spacer(minLength: 0); self.time }
-                    VStack(alignment: .leading, spacing: 4) { self.timing; self.time }
-                }.foregroundStyle(.secondary)
-                if let failure = self.failure {
-                    Text(failure).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
-                }
-            }.mimicFont(.caption).frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: self.expanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 9)).foregroundStyle(.secondary).accessibilityHidden(true)
-        }.contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                self.statusIcon().mimicFont(.caption, weight: .semibold).mimicForeground(statusRole)
+                    .frame(width: 11).padding(.top, 2).accessibilityHidden(true)
+                Text(self.title).mimicFont(.heading, weight: .semibold)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: self.expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8)).padding(.top, 4).mimicForeground(.muted).accessibilityHidden(true)
+            }
+            if let name = self.name { Text(name).lineLimit(2).mimicHelp(name).mimicForeground(.muted) }
+            Text(context ?? URL(fileURLWithPath: project.path).lastPathComponent + " · " + project.branch)
+                .mimicForeground(.muted).lineLimit(2).mimicHelp(project.path + " · " + project.branch)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { self.timing }
+                VStack(alignment: .leading, spacing: 3) { self.timing }
+            }.mimicForeground(.muted)
+        }.mimicFont(.caption).frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
     }
-
-    private var time: some View { Text(self.createdAt, style: .time).fixedSize() }
 
     @ViewBuilder
     private var timing: some View {
-        Text(self.status).fixedSize(horizontal: false, vertical: true)
-        if let elapsed = self.elapsed {
-            MimicActivityClock(running: self.running) { _ in Text(elapsed()).monospacedDigit().fixedSize() }.mimicImmediate()
+        Text(self.status).mimicForeground(statusRole).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 4) {
+            if let elapsed = self.elapsed {
+                MimicActivityClock(running: self.running) { _ in Text(elapsed() + " ·").monospacedDigit() }.mimicImmediate()
+            }
+            Text(self.createdAt, style: .time)
+        }.fixedSize()
+    }
+}
+
+extension View {
+    func taskHistoryCard(selected: Bool = false) -> some View {
+        modifier(TaskHistoryCard(selected: selected))
+    }
+}
+
+private struct TaskHistoryCard: ViewModifier {
+    let selected: Bool
+    private var theme = MimicTheme()
+    func body(content: Content) -> some View {
+        let border = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.rowRadius))
+        content.background(theme.color(selected ? .accentSoft : .surface), in: border)
+            .overlay(border.strokeBorder(theme.color(.line)).allowsHitTesting(false))
+    }
+}
+
+extension ActionPresentation {
+    static func historyRole(_ status: TaskStatus) -> PanelColorRole {
+        switch status {
+        case .failed, .interrupted: .error
+        default: statusRole(status)
         }
     }
 }
@@ -181,19 +278,22 @@ struct LegacyHistoryRow: View {
             Button { self.model.toggleTask(self.record.id) } label: {
                 TaskHistoryRowLabel(
                     title: taskResultTitle(self.record), name: self.record.generation?.name ?? self.record.simulator?.name,
-                    project: self.record.project, status: taskResultStatus(self.record), createdAt: self.record.createdAt,
+                    project: self.record.project, status: taskResultStatus(self.record), statusRole: ActionPresentation.historyRole(record.status), createdAt: self.record.createdAt,
                     running: self.record.status == .running, elapsed: self.record.startedAt.map { _ in { duration(self.record) } },
                     expanded: self.expanded
                 ) {
                     Image(systemName: ActionPresentation.statusSymbol(self.record.status))
-                        .mimicForeground(ActionPresentation.statusRole(self.record.status))
                 }
-            }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: 7, leading: MimicMetrics.medium, bottom: 7, trailing: MimicMetrics.medium)))
+            }.buttonStyle(RowButtonStyle(contentInsets: .taskHistoryRow))
+                .taskHistoryCard(selected: expanded)
                 .accessibilityValue(disclosureValue(self.expanded)).accessibilityIdentifier("task.toggle." + self.record.id.uuidString)
             MimicCollapse(expanded: self.expanded, source: self.model.navigationSource) {
-                TaskDetails(model: self.model, record: self.record).id("details." + self.record.id.uuidString)
+                TaskDetails(model: self.model, record: self.record).taskHistoryCard().id("details." + self.record.id.uuidString)
             }
-            Divider()
         }.id("task." + self.record.id.uuidString)
     }
+}
+
+extension EdgeInsets {
+    static let taskHistoryRow = Self(top: 9, leading: 10, bottom: 9, trailing: 10)
 }

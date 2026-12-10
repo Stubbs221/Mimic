@@ -120,7 +120,9 @@ extension MimicIntegration {
             subscription.last = snapshot
         }
         subscription.received(output)
-        let payload: BridgeValue = .object(["bytes": .string(output.base64EncodedString()), "reset": .bool(reset), "canInput": .bool(model.activeID == channel.taskID || model.builds.canInput(channel.taskID)), "outputAvailable": .bool(subscription.hasOutput), "finished": .bool(model.records.first(where: { $0.id == channel.taskID }).map { $0.status != .queued && $0.status != .running } ?? model.builds.records.first(where: { $0.id == channel.taskID }).map { !$0.canCancel } ?? false)])
+        let finished = model.records.first(where: { $0.id == channel.taskID }).map { $0.status != .queued && $0.status != .running }
+            ?? model.builds.records.first(where: { $0.id == channel.taskID }).map { !$0.status.isPending } ?? false
+        let payload: BridgeValue = .object(["bytes": .string(output.base64EncodedString()), "reset": .bool(reset), "canInput": .bool(model.activeID == channel.taskID || model.builds.canInput(channel.taskID)), "outputAvailable": .bool(subscription.hasOutput), "finished": .bool(finished)])
         let result = try BridgeValue.encode(channel.seal(JSONEncoder().encode(payload)))
         if model.records.first(where: { $0.id == channel.taskID }).map({ $0.hasPrivateInput == true && $0.status != .queued && $0.status != .running }) == true {
             subscription.stop()

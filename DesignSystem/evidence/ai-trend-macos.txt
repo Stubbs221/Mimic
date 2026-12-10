@@ -1,0 +1,97 @@
+# Created by Василий Маслов on 17.11.2026.
+# 100%. AXPress, Return and Space use actual hosted controls. Mouse dwell uses the AppKit popover controller with a deterministic clock.
+# Empty, loading and error render each size. Extended loading renders the disabled refresh button in all four themes.
+# Reproduce: MIMIC_TREND_AX_FIXTURE=<theme>:<size> swift test --filter AIUsageCoordinatorTests.trendButtonOpensThroughAXAndKeyboard, plus usageWithoutMeasurementsRendersEmptyLoadingAndErrorInEveryTheme and hoverDwellOpensAndDismissesTheRealPopoverInEveryTheme.
+PASS AI macOS bLight Mini at 100% empty
+PASS AI macOS bLight Full at 100% empty
+PASS AI macOS bLight Extended at 100% empty
+PASS AI macOS bDark Mini at 100% empty
+PASS AI macOS bDark Full at 100% empty
+PASS AI macOS bDark Extended at 100% empty
+PASS AI macOS windows95 Mini at 100% empty
+PASS AI macOS windows95 Full at 100% empty
+PASS AI macOS windows95 Extended at 100% empty
+PASS AI macOS windowsXP Mini at 100% empty
+PASS AI macOS windowsXP Full at 100% empty
+PASS AI macOS windowsXP Extended at 100% empty
+PASS AI macOS bLight Mini at 100% loading
+PASS AI macOS bLight Full at 100% loading
+PASS AI macOS bLight Extended at 100% loading
+PASS AI macOS bDark Mini at 100% loading
+PASS AI macOS bDark Full at 100% loading
+PASS AI macOS bDark Extended at 100% loading
+PASS AI macOS windows95 Mini at 100% loading
+PASS AI macOS windows95 Full at 100% loading
+PASS AI macOS windows95 Extended at 100% loading
+PASS AI macOS windowsXP Mini at 100% loading
+PASS AI macOS windowsXP Full at 100% loading
+PASS AI macOS windowsXP Extended at 100% loading
+PASS AI macOS bLight Mini at 100% error
+PASS AI macOS bLight Full at 100% error
+PASS AI macOS bLight Extended at 100% error
+PASS AI macOS bDark Mini at 100% error
+PASS AI macOS bDark Full at 100% error
+PASS AI macOS bDark Extended at 100% error
+PASS AI macOS windows95 Mini at 100% error
+PASS AI macOS windows95 Full at 100% error
+PASS AI macOS windows95 Extended at 100% error
+PASS AI macOS windowsXP Mini at 100% error
+PASS AI macOS windowsXP Full at 100% error
+PASS AI macOS windowsXP Extended at 100% error
+PASS B Light Mini Return at 100%
+PASS B Light Mini Space at 100%
+PASS B Light Mini AXPress at 100%
+PASS B Light Full Return at 100%
+PASS B Light Full Space at 100%
+PASS B Light Full AXPress at 100%
+PASS B Light Extended Return at 100%
+PASS B Light Extended Space at 100%
+PASS B Light Extended AXPress at 100%
+PASS B Dark Mini Return at 100%
+PASS B Dark Mini Space at 100%
+PASS B Dark Mini AXPress at 100%
+PASS B Dark Full Return at 100%
+PASS B Dark Full Space at 100%
+PASS B Dark Full AXPress at 100%
+PASS B Dark Extended Return at 100%
+PASS B Dark Extended Space at 100%
+PASS B Dark Extended AXPress at 100%
+PASS Win95 Mini Return at 100%
+PASS Win95 Mini Space at 100%
+PASS Win95 Mini AXPress at 100%
+PASS Win95 Full Return at 100%
+PASS Win95 Full Space at 100%
+PASS Win95 Full AXPress at 100%
+PASS Win95 Extended Return at 100%
+PASS Win95 Extended Space at 100%
+PASS Win95 Extended AXPress at 100%
+PASS XP Mini Return at 100%
+PASS XP Mini Space at 100%
+PASS XP Mini AXPress at 100%
+PASS XP Full Return at 100%
+PASS XP Full Space at 100%
+PASS XP Full AXPress at 100%
+PASS XP Extended Return at 100%
+PASS XP Extended Space at 100%
+PASS XP Extended AXPress at 100%
+PASS AI popover hover macOS bLight at 100%
+PASS AI popover hover macOS bDark at 100%
+PASS AI popover hover macOS windows95 at 100%
+PASS AI popover hover macOS windowsXP at 100%
+
+# Targeted rerun after the XP window frame correction on 17.11.2026.
+✔ Test aiR1MetersAndDocumentScrollbarGutter() passed after 1.359 seconds.
+✔ Test usageWithoutMeasurementsRendersEmptyLoadingAndErrorInEveryTheme() passed after 0.258 seconds.
+✔ Test hoverDwellOpensAndDismissesTheRealPopoverInEveryTheme() passed after 0.185 seconds.
+bLight Mini · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.552 seconds.
+bLight Full · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.555 seconds.
+bLight Extended · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.571 seconds.
+bDark Mini · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.516 seconds.
+bDark Full · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.513 seconds.
+bDark Extended · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.537 seconds.
+windows95 Mini · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.498 seconds.
+windows95 Full · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.520 seconds.
+windows95 Extended · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.534 seconds.
+windowsXP Mini · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.531 seconds.
+windowsXP Full · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.533 seconds.
+windowsXP Extended · ✔ Test trendButtonOpensThroughAXAndKeyboard() passed after 0.647 seconds.

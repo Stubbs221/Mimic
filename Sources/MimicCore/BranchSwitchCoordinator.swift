@@ -9,6 +9,8 @@ import Foundation
     public var onChange: (() -> Void)?
     public var openManualChat: ((URL) -> Bool)?
     public var mayStart: (() -> Bool)?
+    /// Paused rebases do not own the checkout. Reserve it again before removing their worktree.
+    public var reservePausedRebaseCancellation: ((BranchSwitchOperation) throws -> Void)?
     /// App-owned workspace suspension runs with checkout ownership held, immediately before filesystem changes.
     public var prepareCheckout: ((BranchSwitchOperation) async throws -> Void)?
     /// Reopens suspended workspaces only once Git has reached a terminal, verified state.
@@ -166,6 +168,7 @@ import Foundation
               op.ownerThreadID == nil || op.ownerThreadID == threadID || op.phase == .needsReview && threadID == nil else { throw BranchSwitchError.ownership }
         if op.phase == .rebaseConflict {
             guard !self.isExecuting, !self.hasPending else { throw BranchSwitchError.blocked }
+            try self.reservePausedRebaseCancellation?(op)
             self.isManagingPausedRebase = true; self.onChange?()
             defer { self.isManagingPausedRebase = false; self.onChange?() }
             return try await self.git.cancel(op, update: self.updater)

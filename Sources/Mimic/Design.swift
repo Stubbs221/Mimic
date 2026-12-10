@@ -159,6 +159,8 @@ struct RowButtonStyle: ButtonStyle {
     private let showsHoverBackground: Bool
     private let foreground: Color
     private let focusBackground: Color?
+    private let focusForeground: Color?
+    private let focusStroke: Color?
     private var accessibility = MimicAccessibility()
     private var motion = MimicMotion()
     @Environment(\.isEnabled) private var enabled
@@ -171,12 +173,16 @@ struct RowButtonStyle: ButtonStyle {
         contentInsets: EdgeInsets = EdgeInsets(top: MimicMetrics.small, leading: MimicMetrics.medium, bottom: MimicMetrics.small, trailing: MimicMetrics.medium),
         showsHoverBackground: Bool = true,
         foreground: Color = .primary,
-        focusBackground: Color? = nil
+        focusBackground: Color? = nil,
+        focusForeground: Color? = nil,
+        focusStroke: Color? = nil
     ) {
         self.contentInsets = contentInsets
         self.showsHoverBackground = showsHoverBackground
         self.foreground = foreground
         self.focusBackground = focusBackground
+        self.focusForeground = focusForeground
+        self.focusStroke = focusStroke
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -185,11 +191,13 @@ struct RowButtonStyle: ButtonStyle {
             ? (self.accessibility.increasedContrast ? 0.12 : 0.06)
             : 0
         let background = (self.focused ? self.focusBackground : nil) ?? .primary.opacity(hoverOpacity)
-        return configuration.label.padding(self.contentInsets).foregroundStyle(self.foreground)
+        let ink = self.focused ? self.focusForeground ?? self.foreground : self.foreground
+        let ring = self.focusStroke ?? self.foreground.opacity(0.8)
+        return configuration.label.padding(self.contentInsets).foregroundStyle(ink)
             .opacity(!self.enabled ? 0.45 : configuration.isPressed && !theme.retro ? 0.75 : 1)
             .scaleEffect(configuration.isPressed && !theme.retro && !self.accessibility.reduceMotion ? 0.99 : 1)
             .background(background, in: outline)
-            .overlay(outline.strokeBorder(self.foreground.opacity(self.focused ? 0.8 : 0), lineWidth: MimicTheme.metric(.focusWidth)))
+            .overlay(outline.strokeBorder(ring.opacity(self.focused ? 1 : 0), lineWidth: MimicTheme.metric(.focusWidth)))
             .contentShape(outline)
             .animation(self.motion.policy(.current).animation(.feedback), value: configuration.isPressed)
             .animation(self.motion.policy(.pointer).animation(.feedback), value: self.hovered)

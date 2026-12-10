@@ -245,6 +245,20 @@ public struct GitLabClient: GitLabService {
         return try Array(self.decode([CIPipeline].self, data: response.data).prefix(5))
     }
 
+    /// Resolve the newest push pipeline after filtering on the server by the exact revision.
+    public func pushPipeline(connection: GitLabConnection, branch: String, sha: String, token: String) async throws -> CIPipeline? {
+        let query = [
+            URLQueryItem(name: "ref", value: branch), URLQueryItem(name: "sha", value: sha),
+            URLQueryItem(name: "source", value: "push"), URLQueryItem(name: "per_page", value: "5"),
+            URLQueryItem(name: "order_by", value: "id"), URLQueryItem(name: "sort", value: "desc")
+        ]
+        let response = try await request(baseURL: connection.baseURL, credentialID: connection.id,
+                                         path: "projects/\(connection.projectID)/pipelines", query: query, token: token)
+        return try self.decode([CIPipeline].self, data: response.data)
+            .filter { $0.ref == branch && $0.sha == sha && $0.source == "push" && $0.projectID == connection.projectID }
+            .max { $0.id < $1.id }
+    }
+
     public func details(connection: GitLabConnection, pipelineID: Int, token: String) async throws -> CIPipelineDetails {
         let path = "projects/\(connection.projectID)/pipelines/\(pipelineID)"
         let jobs: [CIJob] = try await pages(connection: connection, path: path + "/jobs", token: token)

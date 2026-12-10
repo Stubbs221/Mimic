@@ -52,7 +52,27 @@ extension MimicSetupSystem {
 
 /// One session per window. Existing CI models own validation and credentials throughout setup.
 @MainActor final class MimicSetupModel: ObservableObject {
-    @Published var step = 0
+    enum Step: Int, CaseIterable {
+        case project, agents, ci, options, result
+
+        var caption: String {
+            switch self {
+            case .project: "setup.step.project"
+            case .agents: "setup.step.agents"
+            case .ci: "setup.step.ciShort"
+            case .options: "setup.step.options"
+            case .result: "setup.step.result"
+            }
+        }
+
+        var title: String { text(self == .ci ? "setup.step.ci" : caption) }
+    }
+
+    enum CIService: String { case gitlab = "GitLab", jenkins = "Jenkins" }
+
+    @Published var step = Step.project
+    @Published var agent: AIProvider = .codex
+    @Published var ciService = CIService.gitlab
     @Published var autoOpen = true
     @Published var login = true
     @Published var notify = true
@@ -75,22 +95,74 @@ extension MimicSetupSystem {
         let choices = self.defaults.dictionary(forKey: "setupAutoOpen") as? [String: Bool] ?? [:]
         self.autoOpen = choices[self.model.selectedProjectPath] ?? true
     }
+    var navigationLocked: Bool {
+        model.admissionsClosed || working || model.importingProfile
+            || model.ciSettings.checking || model.jenkinsSettings.checking
+            || (step == .agents && model.aiSettings.checking != nil)
+    }
+
     var canContinue: Bool {
-        guard !self.model.admissionsClosed, !self.working, !self.model.ciSettings.checking, !self.model.jenkinsSettings.checking else { return false }
-        switch self.step {
-        case 0: return self.model.hasCompatibleProfile && self.model.project != nil && !self.model.checking && !self.model.switchingBranch
-        case 2: return self.model.ciSettings.connection != nil && self.model.ciSettings.enteredToken.isEmpty && self.model.ciSettings.error == nil && !self.model.ciSettings.verified && self.model.ciSettings.address == self.model.ciSettings.connection?.baseURL.absoluteString && self.model.ciSettings.projectPath == self.model.ciSettings.connection?.projectPath
-        case 3: return self.model.jenkinsSettings.connection != nil && self.model.jenkinsSettings.enteredToken.isEmpty && self.model.jenkinsSettings.error == nil && self.model.jenkinsSettings.username == self.model.jenkinsSettings.connection?.username
-        default: return true
+        guard !navigationLocked else { return false }
+        switch step {
+        case .project:
+            return model.hasCompatibleProfile && model.project != nil && !model.checking && !model.switchingBranch
+        case .ci:
+            let gitlab = model.ciSettings, jenkins = model.jenkinsSettings
+            return (gitLabSaved || jenkinsSaved) && gitlab.enteredToken.isEmpty && jenkins.enteredToken.isEmpty
+                && !gitlab.verified && !jenkins.verified
+        case .agents, .options: return true
+        case .result: return false
         }
     }
-    func next(skip: Bool = false) {
-        guard self.step != 0 || self.canContinue else { return }
-        guard skip ? !self.working && !self.model.ciSettings.checking && !self.model.jenkinsSettings.checking : self.canContinue else { return }
-        if self.step == 2 { self.statuses["setup.gitlab"] = skip ? "setup.skipped" : "setup.connected"; if skip { self.model.ciSettings.enteredToken = ""; self.model.ciSettings.invalidate() } }
-        if self.step == 3 { self.statuses["setup.jenkins"] = skip ? "setup.skipped" : "setup.connected"; if skip { self.model.jenkinsSettings.enteredToken = "" } }
-        self.step = min(self.step + 1, 5)
+
+    private var gitLabSaved: Bool {
+        let settings = model.ciSettings
+        guard let connection = settings.connection else { return false }
+        return settings.enteredToken.isEmpty && settings.error == nil && !settings.verified
+            && settings.address == connection.baseURL.absoluteString && settings.projectPath == connection.projectPath
     }
+
+    private var jenkinsSaved: Bool {
+        let settings = model.jenkinsSettings
+        guard let connection = settings.connection else { return false }
+        return settings.enteredToken.isEmpty && settings.error == nil && !settings.verified
+            && settings.address == connection.baseURL.absoluteString && settings.username == connection.username
+    }
+
+    func back() {
+        guard !navigationLocked, let previous = Step(rawValue: step.rawValue - 1) else { return }
+        step = previous
+    }
+
+    func next(skip: Bool = false) {
+        guard !navigationLocked, let next = Step(rawValue: step.rawValue + 1), step != .options else { return }
+        guard skip ? step == .agents || step == .ci : canContinue else { return }
+        if step == .agents {
+            for provider in AIProvider.cliProviders {
+                let key = provider == .codex ? "setup.codex" : "setup.claude"
+                guard provider != .codex || statuses[key] == nil else { continue }
+                let settings = model.aiSettings
+                statuses[key] = settings.errors[provider]?.localizationKey ?? (settings.capabilities[provider] == nil ? "setup.skipped" : "setup.cli.ready")
+            }
+            statuses["setup.openCode"] = statuses["setup.openCode"] ?? "setup.skipped"
+        }
+        if step == .ci {
+            statuses["setup.gitlab"] = gitLabSaved ? "setup.connected" : "setup.skipped"
+            statuses["setup.jenkins"] = jenkinsSaved ? "setup.connected" : "setup.skipped"
+            if skip {
+                model.ciSettings.enteredToken = ""
+                model.ciSettings.invalidate()
+                model.jenkinsSettings.enteredToken = ""
+            }
+        }
+        step = next
+    }
+
+    var openCodeStatus: String {
+        get { statuses["setup.openCode"].flatMap { $0 == "setup.skipped" ? nil : $0 } ?? "" }
+        set { statuses["setup.openCode"] = newValue }
+    }
+
     func connect() async {
         guard !self.model.admissionsClosed, !self.working else { return }; self.working = true; defer { self.working = false }
         guard let codex else { self.statuses["setup.codex"] = "setup.codex.missing"; return }
@@ -122,7 +194,7 @@ extension MimicSetupSystem {
         self.defaults.set(self.notify && notificationStatus == "setup.enabled", forKey: "setupNotifications")
         self.statuses["setup.notify"] = notificationStatus
         self.statuses["setup.codex"] = self.statuses["setup.codex"] ?? "setup.skipped"
-        self.step = 5; self.finished = true
+        self.step = .result; self.finished = true
     }
     /// Keeps credentials and history; partial failures remain visible and retryable.
     func uninstall() async {
@@ -145,94 +217,241 @@ extension MimicSetupSystem {
             do { try await self.system.setLogin(enabled: false); self.defaults.set(false, forKey: "setupOwnsLogin"); self.statuses["setup.login"] = self.system.loginStatus }
             catch { self.statuses["setup.login"] = "setup.login.failed" }
         }
-        self.step = 5; self.finished = true
+        self.step = .result; self.finished = true
     }
+    var summaryKeys: [String] {
+        ["setup.autoOpen", "setup.codex", "setup.claude", "setup.openCode", "setup.gitlab", "setup.jenkins", "setup.login", "setup.notify"]
+            .filter { statuses[$0] != nil }
+    }
+
     var report: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        return "Mimic \(version)\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n" + self.statuses.keys.sorted().map { text($0) + ": " + text(self.statuses[$0] ?? "setup.skipped") }.joined(separator: "\n")
+        return "Mimic \(version)\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n" + summaryKeys.map {
+            text($0) + ": " + text(statuses[$0] ?? "setup.skipped")
+        }.joined(separator: "\n")
     }
 }
 
+// MARK: - Setup wizard
+
 struct MimicSetupView: View {
-    private var theme = MimicTheme()
+    @Environment(\.colorScheme) private var scheme
+    private var appearance: PanelAppearance { model.appearance.selection }
     @ObservedObject var setup: MimicSetupModel
     @ObservedObject var model: TaskCoordinator
     let uninstallMode: Bool
     let close: () -> Void
     @State private var confirming = false
-    private let steps = ["setup.project", "setup.codex", "setup.gitlab", "setup.jenkins", "setup.options", "setup.summary"]
+    @State private var copiedReport = false
+    private var disconnecting: Bool { uninstallMode && !setup.finished }
+    private var scrollDocumentID: String {
+        switch setup.step {
+        case .agents: "agents." + setup.agent.rawValue
+        case .ci: "ci." + setup.ciService.rawValue
+        default: String(setup.step.rawValue)
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(text("setup.title")).mimicRetrofittedFont(.title2.bold(), role: .heading, bold: true).accessibilityAddTraits(.isHeader)
-            Text(text(self.steps[self.setup.step])).mimicRetrofittedFont(.headline, role: .heading).accessibilityIdentifier("setup.step")
-            HStack(spacing: 5) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { index, key in
-                        VStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: theme.retro ? 0 : 2).fill(index <= setup.step ? theme.color(.accent) : theme.color(.line)).frame(height: 3)
-                            Text(text(key)).mimicRetrofittedFont(.system(size: 10), role: .caption).lineLimit(2)
-                        }.accessibilityHidden(true)
-                    }
-                }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if self.uninstallMode && !self.setup.finished {
-                        Text(text("setup.uninstall.detail"))
-                        Button(text("setup.uninstall")) { self.confirming = true }.disabled(self.setup.working).accessibilityIdentifier("setup.uninstall")
-                    } else {
-                        switch self.setup.step {
-                        case 0:
-                            ProfileSection(model: self.model)
-                            Text(text("setup.project.detail"))
-                            Text(self.model.project?.path ?? text("setup.project.none")).textSelection(.enabled)
-                            Button(text("project.add")) { self.model.chooseProject() }.disabled(self.model.checking || self.model.switchingBranch)
-                            if !self.model.message.isEmpty { Text(self.model.message).mimicForeground(.warning) }
-                        case 1:
-                            Text(text("setup.codex.detail"))
-                            Button(text("mcp.connect")) { Task { await self.setup.connect() } }.disabled(self.setup.working).accessibilityIdentifier("setup.connect")
-                            self.status("setup.codex")
-                        case 2: CISettingsView(settings: self.model.ciSettings, hasCheckout: self.model.project != nil)
-                        case 3: JenkinsSettingsView(settings: self.model.jenkinsSettings)
-                        case 4:
-                            Toggle(text("setup.autoOpen"), isOn: self.$setup.autoOpen).toggleStyle(MimicCheckboxStyle()).accessibilityIdentifier("setup.autoOpen")
-                            Text(text("setup.autoOpen.detail")).mimicRetrofittedFont(.callout, role: .caption).foregroundStyle(.secondary)
-                            Toggle(text("setup.login"), isOn: self.$setup.login).toggleStyle(MimicCheckboxStyle()).accessibilityIdentifier("setup.login")
-                            Toggle(text("setup.notify"), isOn: self.$setup.notify).toggleStyle(MimicCheckboxStyle()).accessibilityIdentifier("setup.notify")
-                            Text(text("setup.options.detail")).mimicRetrofittedFont(.callout, role: .caption).foregroundStyle(.secondary)
-                        default:
-                            Text(text("setup.summary.detail"))
-                            ForEach(self.setup.statuses.keys.sorted(), id: \.self) { key in
-                                VStack(alignment: .leading, spacing: 4) { Text(text(key)).bold(); self.status(key) }
-                            }
-                            Text(text("setup.autoOpen.notRun")).mimicRetrofittedFont(.callout, role: .caption).foregroundStyle(.secondary)
-                            Button(text("setup.copyReport")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(self.setup.report, forType: .string) }
-                            Button(text("setup.systemSettings")) { SMAppService.openSystemSettingsLoginItems() }
-                        }
-                    }
-                    if self.setup.working || self.model.ciSettings.checking || self.model.jenkinsSettings.checking { ProgressView().accessibilityLabel(text("setup.working")) }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, theme.retro ? 17 : 0)
-            }.scrollIndicators(theme.retro ? .hidden : .automatic).mimicRetroScrollbars()
-            Divider()
-            HStack {
-                if !self.uninstallMode && self.setup.step > 0 { Button(text("setup.back")) { self.setup.step -= 1 }.disabled(self.setup.working || self.model.ciSettings.checking || self.model.jenkinsSettings.checking) }
-                Spacer()
-                if self.uninstallMode || self.setup.step == 5 { Button(text("setup.close"), action: self.close).disabled(self.setup.working) }
-                else {
-                    if (1...3).contains(self.setup.step) { Button(text("setup.skip")) { self.setup.next(skip: true) }.disabled(self.setup.working || self.model.ciSettings.checking || self.model.jenkinsSettings.checking) }
-                    Button(text(self.setup.step == 4 ? "setup.apply" : "setup.next")) {
-                        if self.setup.step == 4 { Task { await self.setup.apply() } } else { self.setup.next() }
-                    }.disabled(!self.setup.canContinue).keyboardShortcut(.defaultAction).accessibilityIdentifier("setup.next")
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            if !disconnecting {
+                if setup.step == .agents {
+                    serviceTabs([(.codex, "Codex"), (.claude, "Claude"), (.glm, "OpenCode")], selection: $setup.agent)
+                        .accessibilityLabel(text("setup.step.agents"))
+                } else if setup.step == .ci {
+                    serviceTabs([(.gitlab, "GitLab"), (.jenkins, "Jenkins")], selection: $setup.ciService)
+                        .accessibilityLabel(text("setup.step.ci"))
                 }
             }
-        }.padding(24).frame(minWidth: 560, minHeight: 520).disabled(self.model.updateReserved)
-            .buttonStyle(MimicAuxiliaryButtonStyle())
-            .onChange(of: self.model.selectedProjectPath) { _, _ in self.setup.selectionChanged() }
-            .background(theme.retro ? theme.color(.paper) : Color(nsColor: MimicTheme.adaptive("paper")))
-            .mimicRetrofittedFont(.body).mimicWindowChrome()
-            .modifier(MimicAppearanceRoot(store: model.appearance))
-            .mimicConfirmationDialog(text("setup.uninstall"), isPresented: self.$confirming, message: text("setup.uninstall.detail"), confirmation: text("setup.uninstall"), store: model.appearance) { Task { await self.setup.uninstall() } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    contents
+                    if setup.working {
+                        Text(text("setup.working")).mimicFont(.caption).mimicForeground(.muted)
+                        ProgressView().accessibilityLabel(text("setup.working"))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, appearance.isRetro ? 17 : 0)
+            }
+            .scrollIndicators(appearance.isRetro ? .hidden : .automatic)
+            .mimicRetroScrollbars()
+            .id(scrollDocumentID)
+            .accessibilityIdentifier("setup.body")
+            footer
+        }
+        .padding(24)
+        .frame(minWidth: 560, minHeight: 520)
+        .disabled(model.updateReserved)
+        .buttonStyle(MimicAuxiliaryButtonStyle())
+        .onExitCommand { if !setup.navigationLocked { close() } }
+        .onChange(of: model.selectedProjectPath) { _, _ in setup.selectionChanged() }
+        .onChange(of: setup.step) { _, _ in copiedReport = false }
+        .background(color(.paper))
+        .mimicFont(.body)
+        .mimicWindowChrome()
+        .modifier(MimicAppearanceRoot(store: model.appearance))
+        .mimicConfirmationDialog(text("setup.uninstall"), isPresented: $confirming, message: text("setup.uninstall.detail"),
+                                 confirmation: text("setup.uninstall"), store: model.appearance) { Task { await setup.uninstall() } }
     }
-    private func status(_ key: String) -> some View {
-        Text(text(self.setup.statuses[key] ?? "setup.skipped")).textSelection(.enabled).accessibilityIdentifier("setup.status." + key)
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(text(disconnecting ? "setup.uninstall" : "setup.title"))
+                .mimicRetrofittedFont(.system(size: 18, weight: .semibold), role: .heading, bold: true)
+                .accessibilityAddTraits(.isHeader)
+            if !disconnecting {
+                Text("\(setup.step.rawValue + 1). " + setup.step.title)
+                    .mimicFont(.heading).accessibilityIdentifier("setup.step")
+                HStack(alignment: .top, spacing: 5) {
+                    ForEach(MimicSetupModel.Step.allCases, id: \.self) { step in
+                        VStack(spacing: 5) {
+                            RoundedRectangle(cornerRadius: appearance.isRetro ? 0 : 2)
+                                .fill(color(step.rawValue <= setup.step.rawValue ? .accent : .line)).frame(height: 3)
+                            Text("\(step.rawValue + 1). " + text(step.caption))
+                                .mimicFont(.caption).mimicForeground(step == setup.step ? .ink : .muted)
+                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        }.frame(maxWidth: .infinity)
+                    }
+                }.accessibilityHidden(true)
+            }
+        }.accessibilityIdentifier("setup.header")
+    }
+
+    private func serviceTabs<Value: Hashable>(_ tabs: [(Value, String)], selection: Binding<Value>) -> some View {
+        HStack(spacing: 12) {
+            ForEach(tabs.indices, id: \.self) { index in
+                let (value, title) = tabs[index], selected = value == selection.wrappedValue
+                Button { selection.wrappedValue = value } label: {
+                    Text(title).frame(maxWidth: .infinity, minHeight: appearance.isRetro ? 0 : 20)
+                }
+                .buttonStyle(TileGridButtonStyle(primary: selected, selected: selected))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("setup.service." + title)
+            }
+        }.accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var contents: some View {
+        if disconnecting {
+            Text(text("setup.uninstall.detail"))
+            Button(text("setup.uninstall")) { confirming = true }.disabled(setup.navigationLocked)
+                .accessibilityIdentifier("setup.uninstall")
+        } else {
+            switch setup.step {
+            case .project:
+                ProfileSection(model: model, showsHeading: false)
+                Text(text("setup.project.detail"))
+                Text(model.project?.path ?? text("setup.project.none"))
+                    .mimicFont(.caption).mimicForeground(.muted).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(text("project.add")) { model.chooseProject() }.disabled(!model.canSelectProject)
+                if !model.message.isEmpty && !model.profileImportFailed {
+                    Text(model.message).mimicFont(.caption).mimicForeground(.warning)
+                }
+            case .agents: agentForm
+            case .ci:
+                SettingsCard(cornerRadius: .cardRadius) {
+                    switch setup.ciService {
+                    case .gitlab: CISettingsView(settings: model.ciSettings, hasCheckout: model.project != nil, framed: false)
+                    case .jenkins: JenkinsSettingsView(settings: model.jenkinsSettings, framed: false)
+                    }
+                }
+            case .options:
+                VStack(alignment: .leading, spacing: 16) {
+                    Toggle(text("setup.autoOpen"), isOn: $setup.autoOpen).toggleStyle(MimicCheckboxStyle())
+                        .accessibilityIdentifier("setup.autoOpen")
+                    Text(text("setup.autoOpen.detail")).mimicFont(.caption).mimicForeground(.muted)
+                    Toggle(text("setup.login"), isOn: $setup.login).toggleStyle(MimicCheckboxStyle()).accessibilityIdentifier("setup.login")
+                    Toggle(text("setup.notify"), isOn: $setup.notify).toggleStyle(MimicCheckboxStyle()).accessibilityIdentifier("setup.notify")
+                    Text(text("setup.options.detail")).mimicFont(.caption).mimicForeground(.muted)
+                }.disabled(setup.working)
+            case .result: result
+            }
+        }
+    }
+
+    private var agentForm: some View {
+        SettingsCard(cornerRadius: .cardRadius) {
+            if setup.agent == .glm {
+                OpenCodeSettingsView(settings: model.aiSettings, analysisActive: model.analysis.isActive,
+                                     setupStatus: $setup.openCodeStatus)
+            } else {
+                Text(setup.agent.displayName + " CLI").mimicFont(.heading)
+                AIProviderSettingsView(provider: setup.agent, settings: model.aiSettings, analysis: model.analysis, inSetup: true)
+                if setup.agent == .codex {
+                    Text(text("setup.codex.panel")).mimicFont(.heading)
+                    Button(text("mcp.connect")) { Task { await setup.connect() } }
+                        .disabled(setup.navigationLocked).accessibilityIdentifier("setup.connect")
+                    if let status = setup.statuses["setup.codex"] { statusView(status, for: "setup.codex") }
+                }
+            }
+        }.id(setup.agent)
+    }
+
+    private var result: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(text("setup.summary.detail"))
+            ForEach(setup.summaryKeys, id: \.self) { key in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(text(key)).mimicFont(.heading)
+                    if let status = setup.statuses[key] { statusView(status, for: key) }
+                }
+            }
+            if !uninstallMode { Text(text("setup.autoOpen.notRun")).mimicFont(.caption).mimicForeground(.muted) }
+            MimicActionLayout {
+                Button(text("setup.copyReport")) {
+                    NSPasteboard.general.clearContents()
+                    copiedReport = NSPasteboard.general.setString(setup.report, forType: .string)
+                }
+                Button(text("setup.systemSettings")) { SMAppService.openSystemSettingsLoginItems() }
+            }
+            if copiedReport { Text(text("setup.report.copied")).mimicFont(.caption).mimicForeground(.success) }
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            HStack(spacing: 12) {
+                if !uninstallMode && setup.step != .project {
+                    Button(text("setup.back")) { setup.back() }.disabled(setup.navigationLocked)
+                }
+                Spacer()
+                if uninstallMode || setup.step == .result {
+                    Button(text("setup.close"), action: close).disabled(setup.navigationLocked)
+                } else {
+                    if setup.step == .agents || setup.step == .ci {
+                        Button(text("setup.skip")) { setup.next(skip: true) }.disabled(setup.navigationLocked)
+                    }
+                    Button {
+                        if setup.step == .options { Task { await setup.apply() } }
+                        else { setup.next() }
+                    } label: {
+                        Text(text(setup.step == .options ? "setup.apply" : "setup.next"))
+                            .frame(minWidth: setup.step == .agents || setup.step == .ci ? 90 : 48)
+                    }
+                    .buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
+                        .disabled(!setup.canContinue).keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("setup.next")
+                }
+            }
+        }.accessibilityIdentifier("setup.footer")
+    }
+
+    private func color(_ role: PanelColorRole) -> Color {
+        Color(nsColor: MimicTheme.resolved(role, appearance: appearance, dark: scheme == .dark))
+    }
+
+    private func statusView(_ status: String, for key: String) -> some View {
+        let warnings = ["setup.denied", "setup.approval", "setup.failed", "setup.codex.missing", "setup.codex.failed",
+                        "setup.codex.removeFailed", "setup.rules.failed", "setup.login.failed"]
+        return Text(text(status)).mimicFont(.caption)
+            .mimicForeground(warnings.contains(status) || status.hasPrefix("ai.error.") || status.hasPrefix("opencode.settings.missing") ? .warning
+                             : ["setup.connected", "setup.enabled", "setup.cli.ready"].contains(status) ? .success : .muted)
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("setup.status." + key)
     }
 }
 

@@ -358,6 +358,7 @@ struct SettingsPageTests {
     @Test func groupedPageAndWizardFormsRenderAtBoundedWidthsWithWorstCaseData() async throws {
         let f = try SettingsFixture(); defer { f.cleanUp() }
         let m = f.model
+        m.aiUsage.stop()
         m.ciSettings.address = "https://gitlab.mobile-platform-infrastructure.example.test"
         m.ciSettings.projectPath = "mobile-platform/infrastructure/ios-application-development"
         m.jenkinsSettings.username = "bartholomew.fitzgerald-platform-infrastructure"
@@ -365,53 +366,83 @@ struct SettingsPageTests {
         m.aiSettings.settings.claudePath = "/Users/fixture/Library/Application Support/Developer Tools/Claude/claude"
         m.diagnostic = "Не найден инструмент в /Applications/Developer Tools/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
         m.motionSettings.reduceMotionOverride = true
-        let output = URL(fileURLWithPath: "/private/tmp/MimicSettings-20261008")
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIMIC_SETTINGS_OUTPUT"] ?? "/private/tmp/mimic-settings-native")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for group in SettingsGroup.allCases {
-            m.openSettings(group: group, source: .keyboard)
-            for width in [CGFloat(440), 520, 560] {
-                for dark in [false, true] {
-                    for scale in [CGFloat(1), 1.4] {
-                        let appearance: PanelAppearance = width == 520 ? .windows95 : .tileGrid
-                        let view = SettingsDocument(model: m).frame(width: width, height: 720)
-                            .environment(\.mimicPanelAppearance, appearance)
-                            .environment(\.mimicTextScale, scale)
-                            .environment(MimicAppearancePreview(reduceMotion: true, increasedContrast: false))
-                            .environment(\.colorScheme, dark ? .dark : .light)
-                        try await self.render(view, size: NSSize(width: width, height: 720), dark: dark,
-                                              name: group.rawValue + "-\(Int(width))-\(dark)-\(scale)", output: output)
-                    }
+        let fixtures: [(String, PanelAppearance, Bool)] = [
+            ("b-light", .tileGrid, false), ("b-dark", .tileGrid, true),
+            ("win95", .windows95, false), ("xp", .windowsXP, false)
+        ]
+        let installed = try Profile11Fixture.snapshot(directory: f.directory)
+        for (name, appearance, dark) in fixtures {
+            m.appearance.select(appearance)
+            m.activeProfile = installed
+            for group in SettingsGroup.allCases {
+                m.openSettings(group: group, source: .keyboard)
+                for size in [NSSize(width: 288, height: 480), NSSize(width: 520, height: 680)] {
+                    let view = SettingsDocument(model: m).frame(width: size.width, height: size.height)
+                        .environment(\.mimicPanelAppearance, appearance)
+                        .environment(\.mimicTextScale, 1)
+                        .environment(MimicAppearancePreview(reduceMotion: true, increasedContrast: false))
+                        .environment(\.colorScheme, dark ? .dark : .light)
+                    try await self.render(view, size: size, dark: dark,
+                                          name: "\(group.rawValue)-\(Int(size.width))-\(name)", output: output)
                 }
             }
+            m.activeProfile = nil
+            try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: true)
+            let invalid = f.directory.appendingPathComponent("invalid.mimicprofile")
+            try Data("invalid-profile-fixture".utf8).write(to: invalid)
+            let request = try #require(m.startProfileImport(invalid, checkout: m.selectedProjectPath))
+            #expect(m.importingProfile)
+            #expect(m.startProfileImport(invalid, checkout: m.selectedProjectPath) == nil)
+            await request.value
+            #expect(m.profileImportFailed && !m.importingProfile)
+            #expect(m.activeProfile == nil)
+            m.openSettings(group: .environment)
+            let missing = SettingsDocument(model: m).frame(width: 288, height: 620)
+                .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, 1)
+                .environment(\.colorScheme, dark ? .dark : .light)
+            try await self.render(missing, size: NSSize(width: 288, height: 620), dark: dark,
+                                  name: "invalid-profile-\(name)", output: output)
+            let profile = ProfileSetupView(model: m).frame(width: 420)
+                .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, 1)
+                .environment(\.colorScheme, dark ? .dark : .light)
+            let measure = NSHostingView(rootView: profile)
+            try await self.render(profile, size: measure.fittingSize, dark: dark,
+                                  name: "native-profile-setup-\(name)", output: output)
         }
-        // Full documents expose below-the-fold provider and connection controls for visual review.
-        for group in [SettingsGroup.aiIntegrations, .ci] {
-            m.openSettings(group: group, source: .keyboard)
-            let content = SettingsContent(model: m).frame(width: 408).font(MimicMetrics.body)
-                .environment(\.mimicMotionSettings, m.motionSettings)
-            let measure = NSHostingView(rootView: content); measure.layoutSubtreeIfNeeded()
-            try await self.render(content, size: NSSize(width: 408, height: measure.fittingSize.height), dark: false,
-                                  name: group.rawValue + "-document", output: output)
-        }
-        for width in [320.0, 408.0] {
-            for dark in [false, true] {
-                let forms = VStack(alignment: .leading, spacing: 12) {
-                    CISettingsView(settings: m.ciSettings, hasCheckout: false)
-                    JenkinsSettingsView(settings: m.jenkinsSettings)
-                }.frame(width: width).font(MimicMetrics.body).controlSize(.small)
-                    .environment(\.colorScheme, dark ? .dark : .light)
-                let measure = NSHostingView(rootView: forms); measure.layoutSubtreeIfNeeded()
-                let size = measure.fittingSize
-                #expect(size.width <= width + 1 && size.height > 400)
-                try await self.render(forms, size: NSSize(width: width, height: size.height), dark: dark,
-                                      name: "wizard-\(Int(width))-\(dark)", output: output)
-            }
-        }
-        m.projects = []; m.selectedProjectPath = ""
-        m.openSettings(group: .ci, source: .keyboard)
-        try await self.render(SettingsDocument(model: m).frame(width: 440, height: 420),
-                              size: NSSize(width: 440, height: 420), dark: false, name: "empty-project", output: output)
         #expect(m.aiUsage.refreshing.isEmpty && m.records.isEmpty)
+        #expect(await f.http.requests.isEmpty)
+    }
+
+    @Test func failedProfileImportReservesOneRequestAndPublishesPresentationChanges() async throws {
+        let f = try SettingsFixture(); defer { f.cleanUp() }
+        let m = f.model
+        m.aiUsage.stop()
+        m.activeProfile = try Profile11Fixture.snapshot(directory: f.directory)
+        let original = try #require(m.activeProfile)
+        try FileManager.default.createDirectory(at: f.directory, withIntermediateDirectories: true)
+        let invalid = f.directory.appendingPathComponent("invalid.mimicprofile")
+        try Data("invalid-profile-fixture".utf8).write(to: invalid)
+        let oldRevision = m.presentationRevision
+        let request = try #require(m.startProfileImport(invalid, checkout: m.selectedProjectPath))
+        #expect(m.importingProfile && m.presentationRevision > oldRevision)
+        #expect(m.startProfileImport(invalid, checkout: m.selectedProjectPath) == nil)
+        let importingRevision = m.presentationRevision
+        await request.value
+        #expect(!m.importingProfile && m.profileImportFailed)
+        #expect(m.activeProfile == original && m.presentationRevision > importingRevision)
+        let retryDirectory = f.directory.appendingPathComponent("retry")
+        let replacement = try Profile11Fixture.install(directory: retryDirectory)
+        let archive = try #require(FileManager.default.contentsOfDirectory(at: retryDirectory, includingPropertiesForKeys: nil)
+            .first(where: { $0.pathExtension == "mimicprofile" }))
+        m.projects = []
+        m.selectedProjectPath = ""
+        let retry = try #require(m.startProfileImport(archive, checkout: ""))
+        #expect(m.importingProfile && !m.profileImportFailed)
+        await retry.value
+        #expect(!m.importingProfile && !m.profileImportFailed)
+        #expect(m.activeProfile?.revision == replacement.revision)
         #expect(await f.http.requests.isEmpty)
     }
 
@@ -438,7 +469,10 @@ struct SettingsPageTests {
         let host = NSHostingView(rootView: view); window.contentView = host
         host.frame = NSRect(origin: .zero, size: size); try await self.layout(host)
         #expect(host.fittingSize.width <= size.width + 1)
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = size
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent(name + ".png"))
     }

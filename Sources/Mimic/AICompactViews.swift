@@ -79,6 +79,7 @@ struct AICompactProviderSummary: Identifiable {
     let metadata: String
     let hasError: Bool
     let refreshing: Bool
+    let showsTrend: Bool
     let points: [AIUsageDailyPoint]
     let unknownModels: [String]
     nonisolated var id: AIProvider { self.provider }
@@ -89,7 +90,6 @@ struct AICompactProviderSummary: Identifiable {
         if self.refreshing || !self.hasError { return nil }
         return text("usage.compact.errorState")
     }
-    var showsTrend: Bool { self.windows.map(\.id) == [.weekly] }
     func todayTokens(now: Date, calendar: Calendar = .current) -> Int? {
         self.points.first { calendar.isDate($0.date, inSameDayAs: now) }?.tokens
     }
@@ -100,6 +100,7 @@ struct AICompactProviderSummary: Identifiable {
     init(provider: AIProvider, snapshot: AIUsageSnapshot?, error: AIUsageError?, refreshing: Bool, now: Date,
          points: [AIUsageDailyPoint] = [], unknownModels: [String] = []) {
         self.provider = provider; self.hasError = error != nil; self.refreshing = refreshing
+        self.showsTrend = snapshot?.windows.map(\.period) == [.weekly] && snapshot?.window(.weekly)?.remainingPercent != nil
         self.points = points; self.unknownModels = unknownModels
         self.windows = AIUsagePeriod.allCases.compactMap { period in
             guard let window = snapshot?.window(period) else { return nil }
@@ -127,9 +128,7 @@ struct AICompactProviders: View {
     let open: () -> Void
     var body: some View {
         AICompactColumns(summaries: AICompactProviderSummary.providers(active: self.usage.activeProvider, full: self.full).map { provider in
-            AICompactProviderSummary(provider: provider, snapshot: self.usage.snapshots[provider], error: self.usage.errors[provider],
-                                     refreshing: self.usage.refreshing.contains(provider), now: self.usage.currentDate,
-                                     points: self.usage.histories[provider] ?? [], unknownModels: self.usage.unknownModels[provider] ?? [])
+            self.usage.compactSummary(for: provider)
         }, now: self.usage.currentDate, open: self.open)
     }
 }
@@ -142,22 +141,8 @@ struct AICompactColumns: View {
     var body: some View {
         HStack(alignment: .top, spacing: 24) {
             ForEach(self.summaries) { summary in
-                Button(action: self.open) {
-                    AICompactBody(summary: summary, now: self.now)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(Rectangle())
-                }.buttonStyle(.plain).background(PanelControlRegion())
-                    .accessibilityIdentifier("usage.compact.provider." + summary.provider.rawValue)
-                    .accessibilityLabel(summary.name).accessibilityValue(summary.accessibilityDescription)
-                    .overlayPreferenceValue(AICompactTrendAnchor.self) { anchor in
-                        if let anchor, summary.showsTrend {
-                            GeometryReader { geometry in
-                                let frame = geometry[anchor]
-                                AICompactTrendView(summary: summary, now: self.now).equatable()
-                                    .frame(width: frame.width, height: frame.height)
-                                    .position(x: frame.midX, y: frame.midY)
-                            }
-                        }
-                    }
+                AICompactBody(summary: summary, now: self.now, open: self.open)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }.frame(maxHeight: .infinity).overlay {
             if self.summaries.count == 2 { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 0.5).allowsHitTesting(false) }
@@ -168,10 +153,15 @@ struct AICompactColumns: View {
 private struct AICompactBody: View {
     let summary: AICompactProviderSummary
     let now: Date
+    let open: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Text(self.summary.name).lineLimit(1).mimicForeground(.muted).layoutPriority(1)
+                Button(action: self.open) {
+                    Text(self.summary.name).lineLimit(1).mimicForeground(.muted)
+                }.buttonStyle(.plain).background(PanelControlRegion()).layoutPriority(1)
+                    .accessibilityIdentifier("usage.compact.provider." + self.summary.provider.rawValue)
+                    .accessibilityValue(self.summary.accessibilityDescription)
                 Spacer(minLength: 0)
                 if let status = self.summary.visibleStatus {
                     ViewThatFits(in: .horizontal) {
@@ -185,8 +175,7 @@ private struct AICompactBody: View {
             Spacer(minLength: 4)
             VStack(alignment: .leading, spacing: 8) {
                 if self.summary.showsTrend {
-                    Color.clear.frame(height: 34).accessibilityHidden(true)
-                        .anchorPreference(key: AICompactTrendAnchor.self, value: .bounds) { $0 }
+                    AICompactTrendView(summary: self.summary, now: self.now).equatable()
                 }
                 if self.summary.windows.isEmpty {
                     Text(self.summary.emptyStatus).mimicForeground(.muted).lineLimit(3)
@@ -197,12 +186,6 @@ private struct AICompactBody: View {
             }
         }.frame(maxHeight: .infinity, alignment: .topLeading).mimicFont(.caption)
     }
-}
-
-/// The sparkline is a sibling control over its reserved slot, never a button inside a button.
-private struct AICompactTrendAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = nextValue() ?? value }
 }
 
 private struct AICompactTrendView: View, Equatable {
@@ -250,6 +233,10 @@ private struct AICompactTrendView: View, Equatable {
                         }
                     }.frame(height: 18, alignment: .bottom).contentShape(Rectangle())
                 }.buttonStyle(.plain).background(PanelControlRegion())
+                    .onKeyPress(.return, phases: .down) { _ in
+                        self.hover.toggleExplicit()
+                        return .handled
+                    }
                     .background(AIUsageTrendPopoverAnchor(provider: self.summary.provider, state: self.hover))
                     .onContinuousHover { phase in
                         if case .active = phase { self.hover.inlineHover(true) } else { self.hover.inlineHover(false) }
@@ -257,7 +244,7 @@ private struct AICompactTrendView: View, Equatable {
                     .accessibilityIdentifier("usage.compact.trend." + self.summary.provider.rawValue)
                     .accessibilityLabel(text("usage.trend.open")).accessibilityValue(self.description).mimicIconHelp(text("usage.trend.open"))
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).mimicHelp(self.description)
+        }.frame(maxWidth: .infinity, alignment: .leading)
             .onChange(of: self.summary.points) { _, points in self.hover.replacePoints(points) }
             .transaction { $0.animation = nil }
     }
@@ -281,11 +268,9 @@ private struct AICompactWindowView: View {
                         .accessibilityLabel(self.summary.forecast)
                 }
             }
-            AIUsageMeter(provider: self.provider, fraction: self.summary.fraction, pace: self.summary.pace)
-                .accessibilityHidden(true)
+            AIUsageMeterControl(provider: self.provider, summary: self.summary, now: self.now)
             Text(self.summary.window.resetsAt == nil ? text("usage.reset.unknown") : text("usage.reset") + " " + self.summary.resetText(now: self.now))
                 .mimicForeground(.muted).monospacedDigit().lineLimit(1)
-        }.mimicHelp(self.summary.tooltip)
-            .accessibilityElement(children: .ignore).accessibilityLabel(self.summary.title).accessibilityValue(self.summary.tooltip)
+        }
     }
 }

@@ -91,21 +91,26 @@ import MimicCore
         let model = TaskCoordinator(directory: root.appendingPathComponent("State"), defaults: defaults)
         defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
         let project = ProjectContext(path: root.path)
-        let output = URL(fileURLWithPath: "/private/tmp/MimicServiceTools-20261115/native")
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MIMIC_SERVICE_OUTPUT"] ?? "/private/tmp/MimicServiceTools-20261115/native")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for appearance in PanelAppearance.allCases { for width: CGFloat in [258, 528] { for dark in [false, true] { for action in tool.actions {
+        let themes: [(PanelAppearance, Bool, String)] = [
+            (.tileGrid, false, "b-light"), (.tileGrid, true, "b-dark"), (.windows95, false, "win95"), (.windowsXP, false, "xp")
+        ]
+        for (appearance, dark, name) in themes { for width: CGFloat in [258, 528] { for action in tool.actions {
             let form = ServiceToolForm(model: model, tool: tool, project: project, snapshot: snapshot)
             form.actionID = action.id; form.variantID = action.variants[0].id; form.uid = "18446744073709551615"
             form.context = .init(checkout: root.path, profileRevision: snapshot.revision, namespace: "qa-profile-preconditions-regression-xxxxxxxxxxxxxxxxxxxxxxxxxxxx", appVersion: "456", sourceRevision: "fixture")
             let host = NSHostingView(rootView:
                 ServiceToolView(form: form, full: width > 258)
                     .padding(12).frame(width: width, height: 160, alignment: .topLeading)
-                    .background(dark ? Color.black : Color.white)
+                    .background(Color(nsColor: MimicTheme.resolved(.surface, appearance: appearance, dark: dark)))
                     .environment(\.mimicPanelAppearance, appearance)
-                    .preferredColorScheme(dark ? .dark : .light)
+                    .environment(\.colorScheme, dark ? .dark : .light)
             )
             let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: width, height: 160), styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false; window.contentView = host; window.orderFront(nil)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = host; window.orderFront(nil)
             try await Task.sleep(for: .milliseconds(20)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
             func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
             let controls = descendants(host).filter { ($0 as? NSTextField)?.isEditable == true || $0 is NSButton }
@@ -114,11 +119,15 @@ import MimicCore
                 #expect(bounds.minX >= 0 && bounds.maxX <= width + 1 && bounds.minY >= 0 && bounds.maxY <= 160 + 1, "Native service controls fit: \(action.id), \(appearance.rawValue), \(width)")
             }
             if action.id == tool.actions[0].id || action.variants[0].fields.filter({ !$0.advanced }).count == 2 {
-                let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds)); host.cacheDisplay(in: host.bounds, to: image)
-                try #require(image.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent("\(appearance.rawValue)-\(Int(width))-\(dark)-100-\(action.id).png"))
+                let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: 160,
+                                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+                host.cacheDisplay(in: host.bounds, to: image)
+                let png = try #require(image.representation(using: .png, properties: [:]))
+                try png.write(to: output.appendingPathComponent("\(name)-\(Int(width))-\(action.id).png"))
             }
             window.contentView = nil; window.close()
-        } } } }
+        } } }
         #expect(model.serviceTools.pendingCount == 0 && model.records.isEmpty)
     }
 }

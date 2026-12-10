@@ -133,6 +133,12 @@ private struct BranchSnapshotFixture: GitBranchService {
             defer { window.close() }
             try await Task.sleep(for: .milliseconds(100))
             host.layoutSubtreeIfNeeded(); host.displayIfNeeded()
+            try await self.waitUntil {
+                descendants(host).compactMap { $0 as? NSTextField }.contains { field in
+                    guard let editor = field.currentEditor() else { return false }
+                    return window.firstResponder === editor && field.focusRingType == .none
+                }
+            }
             let scrolls = descendants(host).compactMap { $0 as? NSScrollView }.filter { $0.bounds.height > 100 }
             #expect(scrolls.count == 1)
             let scroll = try #require(scrolls.first)
@@ -259,6 +265,7 @@ private struct BranchSnapshotFixture: GitBranchService {
         if status == .unknown {
             #expect(model.branchSwitchBlocker == .builds)
             builds.acknowledgeUnknown(record.id)
+            try await builds.flushHistory()
         }
         #expect(model.canSwitchBranch)
         let restarted = BuildCoordinator(directory: root, helper: root.appendingPathComponent("unused"), defaults: defaults)

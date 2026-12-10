@@ -20,8 +20,8 @@ for(const [mode,palette]of Object.entries({...tokens.palettes,...tokens.retroPal
 assert.equal(tokens.metrics.collapsedHeight,160,'all collapsed cards share one baseline height');
 assert.deepEqual(tokens.library.modes,['bLight','bDark','windows95','windowsXP']);
 const known=new Set([...keys,...Object.keys(tokens.metrics),...Object.keys(tokens.states)]);
-// These five SVG mask references are injected by build.mjs from assets/chrome, not palette/metric roles.
-const chromeMaskReferences=new Set(['icon-plus','icon-history','icon-gear','icon-branch','icon-chevron']);
+// Fixed artwork masks are injected by build.mjs from assets/chrome.
+const chromeMaskReferences=new Set(['icon-plus','icon-history','icon-gear','icon-branch','icon-chevron','icon-usage-flame','icon-usage-sparkles']);
 for(const file of ['Web/panel.css','Web/ui-kit.css']){
  const text=await read(file);
  for(const m of text.matchAll(/var\(--mimic-([A-Za-z][A-Za-z0-9-]*)(?=[,)])/g))if(!known.has(m[1])&&!(file==='Web/panel.css'&&chromeMaskReferences.has(m[1])))fail(file,text,m.index,`unknown token ${m[1]}`);

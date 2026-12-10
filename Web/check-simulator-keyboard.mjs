@@ -38,7 +38,7 @@ const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
 }
 // Exercise the actual panel admission while its own Apple command is outstanding.
 {
- const panelContext=vm.createContext({module:{exports:{}},require:()=>({}),Error,TextEncoder,JSON,document:{hidden:false,activeElement:null,body:{}},crypto:{randomUUID:()=>crypto.randomUUID()},performance,setTimeout,clearTimeout});
+ const panelContext=vm.createContext({module:{exports:{}},require:name=>name==='./panel-visibility'?{panelIsHidden:()=>false}:{},Error,TextEncoder,JSON,document:{hidden:false,activeElement:null,body:{}},crypto:{randomUUID:()=>crypto.randomUUID()},performance,setTimeout,clearTimeout});
  vm.runInContext((await transform(await readFile(new URL('./simulator.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs',target:'es2022'})).code,panelContext);
  const panel=Object.create(panelContext.module.exports.SimulatorPanel.prototype),actions=[];
  let release,revision=1,captures=0,heartbeats=0,refreshes=0;

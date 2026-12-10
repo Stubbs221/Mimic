@@ -15,19 +15,27 @@ import os
     struct Change: Sendable { let old: [String: CGRect]; let next: [String: CGRect]; let rows: [PanelLayoutRow] }
     /// Input reactions receive committed geometry without subscribing the entire grid to every layout.
     let changes = PassthroughSubject<Change, Never>()
-    private struct Pending: Sendable { var frames: [String: CGRect] = [:]; var rows: [PanelLayoutRow] = []; var scheduled = false }
+    private struct Pending: Sendable {
+        var frames: [String: CGRect] = [:]
+        var rows: [PanelLayoutRow] = []
+        var dragging: PanelBlockKind?
+        var scheduled = false
+    }
     private var committedRows: [PanelLayoutRow] = []
     private nonisolated let buffer = OSAllocatedUnfairLock(initialState: Pending())
     nonisolated var logical: [String: CGRect] { buffer.withLock { $0.frames } }
     /// Frames may only be paired with the layout pass that measured them.
-    nonisolated var geometry: (frames: [String: CGRect], rows: [PanelLayoutRow]) {
-        buffer.withLock { ($0.frames, $0.rows) }
+    nonisolated var geometry: (frames: [String: CGRect], rows: [PanelLayoutRow], dragging: PanelBlockKind?) {
+        buffer.withLock { ($0.frames, $0.rows, $0.dragging) }
     }
     // SwiftUI may measure off the main actor. Only the eventual observation belongs to the UI actor.
-    nonisolated func record(_ frames: [String: CGRect], rows: [PanelLayoutRow] = []) {
+    nonisolated func record(_ frames: [String: CGRect], rows: [PanelLayoutRow] = [], dragging: PanelBlockKind? = nil) {
         let publish = buffer.withLock { pending in
-            guard pending.frames != frames || pending.rows != rows else { return false }
-            pending.frames = frames; pending.rows = rows
+            let changed = pending.frames != frames || pending.rows != rows
+            pending.dragging = dragging
+            guard changed else { return false }
+            pending.frames = frames
+            pending.rows = rows
             guard !pending.scheduled else { return false }
             pending.scheduled = true
             return true
@@ -77,68 +85,35 @@ struct PanelDragHeaderRegion: NSViewRepresentable {
     func updateNSView(_ nsView: MarkerView, context: Context) {}
 }
 
-/// Input-only state: pressure and the hold timer share one activation path and one mouse-up owner.
+/// A press becomes a drag once the pointer moves, regardless of how long it was held.
 struct PanelDragGesture {
     enum Phase: Equatable { case idle, waiting, dragging, cancelled }
+    static let activationDistance: CGFloat = 4
+
     private(set) var phase: Phase = .idle
     private(set) var origin = CGPoint.zero
-    private(set) var point = CGPoint.zero
-    private var deadline: TimeInterval = 0
     var ownsPress: Bool { phase != .idle }
-    mutating func press(at point: CGPoint, time: TimeInterval, eligible: Bool) {
-        guard eligible, phase == .idle else { return }
-        origin = point; self.point = point; deadline = time + PanelDesignTokens.shared.metric(.dragHoldMS) / 1000; phase = .waiting
+
+    mutating func press(at point: CGPoint) {
+        guard phase == .idle else { return }
+        origin = point
+        phase = .waiting
     }
-    @discardableResult mutating func move(to point: CGPoint) -> Bool {
-        self.point = point
-        if phase == .waiting && hypot(point.x - origin.x, point.y - origin.y) > 12 { phase = .cancelled }
-        return phase == .dragging
+
+    /// Returns true exactly once, on the movement that lifts the card.
+    mutating func move(to point: CGPoint) -> Bool {
+        guard phase == .waiting, hypot(point.x - origin.x, point.y - origin.y) >= Self.activationDistance else { return false }
+        phase = .dragging
+        return true
     }
-    @discardableResult mutating func activate(time: TimeInterval, pressureStage: Int = 0) -> Bool {
-        guard phase == .waiting, pressureStage >= 2 || time >= deadline else { return false }
-        phase = .dragging; return true
-    }
-    /// Only a short, stationary press remains a click. A lifted card never opens on release.
+
     mutating func release() -> (drop: Bool, click: Bool) {
         let result = (phase == .dragging, phase == .waiting)
-        self = Self(); return result
+        self = Self()
+        return result
     }
+
     mutating func cancel() { if ownsPress { phase = .cancelled } }
-}
-
-// MARK: - Deliberate size changes
-
-/// A size change requires 250 ms in one zone within 8 points of its dwell anchor.
-/// Pointer coordinates belong to the window, so document autoscroll cannot reset the dwell.
-struct PanelDragResize {
-    enum Zone: Equatable {
-        case left, center, right
-        var size: PanelBlockSize { self == .center ? .full : .mini }
-        var slot: Int { self == .right ? 1 : 0 }
-        static func resolve(x: CGFloat, width: CGFloat) -> Self? {
-            guard width > 0, x >= 0, x <= width else { return nil }
-            let edge = width * PanelDesignTokens.shared.metric(.dragMiniZonePercent) / 100
-            return x <= edge ? .left : x >= width - edge ? .right : .center
-        }
-    }
-    private(set) var size: PanelBlockSize
-    private(set) var pending: Zone?
-    private(set) var progress: Double = 0
-    private var anchor = CGPoint.zero
-    private var started: TimeInterval = 0
-    private let liftPointer: CGPoint
-    private var hasMoved = false
-    init(size: PanelBlockSize, pointer: CGPoint) { self.size = size; anchor = pointer; liftPointer = pointer }
-    @discardableResult mutating func update(zone: Zone?, pointer: CGPoint, time: TimeInterval) -> Bool {
-        if pointer != liftPointer { hasMoved = true }
-        guard hasMoved, let zone, zone.size != size else { pending = nil; progress = 0; return false }
-        if pending != zone || hypot(pointer.x - anchor.x, pointer.y - anchor.y) > 8 {
-            pending = zone; anchor = pointer; started = time; progress = 0; return false
-        }
-        progress = min(1, max(0, (time - started) / (PanelDesignTokens.shared.metric(.dragResizeMS) / 1000)))
-        guard progress >= 1 else { return false }
-        size = zone.size; pending = nil; progress = 0; return true
-    }
 }
 
 /// FLIP size correction runs independently of direct pointer placement and can be retargeted.
@@ -156,48 +131,61 @@ struct PanelDragMorph {
 
 // MARK: - Logical targets
 
+/// Hit testing uses one set of collapsed measurements throughout a drag. Animated cards are
+/// output only, so their movement cannot move a destination away from the pointer.
 struct PanelDragGeometry {
-    struct Cell { let row: UUID; let slot: Int; let frame: CGRect; let full: Bool }
-    /// Measured collapsed row heights keep logical targets aligned with tall summaries and Bootstrap.
-    static func compactCells(layout: PanelLayout, width: CGFloat, rowHeights: [UUID: CGFloat] = [:]) -> [Cell] {
-        var cells: [Cell] = [], y: CGFloat = 0
-        for row in layout.rows {
-            let height: CGFloat = rowHeights[row.id] ?? MimicMetrics.collapsedCardHeight
-            for slot in row.slots.indices {
-                let itemWidth = row.size == .full ? width : (width - 12) / 2
-                cells.append(Cell(row: row.id, slot: slot, frame: CGRect(x: CGFloat(slot) * (itemWidth + 12), y: y, width: itemWidth, height: height), full: row.size == .full))
+    struct Cell { let row: UUID; let slot: Int; let frame: CGRect }
+    struct Drop: Equatable {
+        let target: PanelInsertionTarget
+        let size: PanelBlockSize
+        var miniSlot: Int? = nil
+    }
+
+    private struct Row {
+        let id: UUID
+        let size: PanelBlockSize
+        let frame: CGRect
+        let cells: [Cell]
+    }
+
+    private let rows: [Row]
+    private let width: CGFloat
+
+    init(rows: [PanelLayoutRow], cells: [Cell]) {
+        let byRow = Dictionary(grouping: cells, by: \.row)
+        self.rows = rows.compactMap { row in
+            guard let cells = byRow[row.id], !cells.isEmpty else { return nil }
+            return Row(id: row.id, size: row.size, frame: cells.reduce(.null) { $0.union($1.frame) }, cells: cells)
+        }
+        width = cells.map(\.frame.maxX).max() ?? 0
+    }
+
+    /// A row's interior accepts its existing Mini slots or a move at the source size.
+    /// The gaps, including the edge of either neighbouring row, select a new row's size.
+    func drop(at point: CGPoint, sourceSize: PanelBlockSize, miniOnly: Bool) -> Drop? {
+        guard let last = rows.last, width > 0, (0...width).contains(point.x),
+              (0...(last.frame.maxY + 32)).contains(point.y) else { return nil }
+        let edge: CGFloat = 8
+        let half = point.x < width / 2 ? 0 : 1
+        let boundary = rows.firstIndex { point.y < $0.frame.maxY - edge }
+        if let index = boundary, point.y > rows[index].frame.minY + edge {
+            let row = rows[index]
+            if row.size == .mini, let cell = row.cells.min(by: { distance(point, to: $0.frame) < distance(point, to: $1.frame) }) {
+                return Drop(target: .slot(row: row.id, slot: cell.slot), size: .mini)
             }
-            y += height + 12
+            let before = point.y < row.frame.midY ? row.id : nextRow(after: index)
+            return Drop(target: .boundary(before: before), size: sourceSize, miniSlot: sourceSize == .mini ? half : nil)
         }
-        return cells
+        let sideInset = width * PanelDesignTokens.shared.metric(.dragMiniZonePercent) / 100
+        let size: PanelBlockSize = miniOnly || point.x <= sideInset || point.x >= width - sideInset ? .mini : .full
+        return Drop(target: .boundary(before: boundary.map { rows[$0].id }), size: size, miniSlot: size == .mini ? half : nil)
     }
-    static func target(point: CGPoint, block: PanelBlockKind, layout: PanelLayout, cells: [Cell], size: PanelBlockSize? = nil) -> PanelInsertionTarget? {
-        guard let bottom = cells.map(\.frame.maxY).max(), point.x >= 0, point.x <= cells.map(\.frame.maxX).max() ?? 0,
-              point.y >= 0, point.y <= bottom + 32 else { return nil }
-        if point.y > bottom { return .boundary(before: nil) }
-        guard let cell = cells.filter({ $0.frame.insetBy(dx: -6, dy: -6).contains(point) }).min(by: {
-            distance(point, to: $0.frame) < distance(point, to: $1.frame)
-        }) else { return nil }
-        if (size ?? layout.size(of: block)) == .mini && (!cell.full || layout.rows.first(where: { $0.id == cell.row })?.blocks == [block]) {
-            return .slot(row: cell.row, slot: cell.full ? (point.x < cell.frame.midX ? 0 : 1) : cell.slot)
-        }
-        let rows = cells.reduce(into: [UUID]()) { if !$0.contains($1.row) { $0.append($1.row) } }
-        let index = rows.firstIndex(of: cell.row)!
-        return .boundary(before: point.y < cell.frame.midY ? cell.row : rows.indices.contains(index + 1) ? rows[index + 1] : nil)
+
+    private func nextRow(after index: Int) -> UUID? {
+        rows.indices.contains(index + 1) ? rows[index + 1].id : nil
     }
-    /// The logical source frame is the visible destination placeholder. Reflow cannot steal its hit region.
-    static func retainedTarget(point: CGPoint, block: PanelBlockKind, layout: PanelLayout, cells: [Cell],
-                               current: PanelInsertionTarget?, size: PanelBlockSize, resized: Bool) -> PanelInsertionTarget? {
-        if let row = layout.rows.first(where: { $0.blocks.contains(block) }),
-           let slot = row.slots.firstIndex(of: block),
-           let cell = cells.first(where: { $0.row == row.id && $0.slot == slot }),
-           cell.frame.insetBy(dx: -12, dy: -12).contains(point) {
-            if !resized, let current { return current }
-            return size == .mini ? .slot(row: row.id, slot: resized ? (point.x < (cells.map(\.frame.maxX).max() ?? 0) / 2 ? 0 : 1) : slot) : .boundary(before: row.id)
-        }
-        return target(point: point, block: block, layout: layout, cells: cells, size: size)
-    }
-    private static func distance(_ point: CGPoint, to frame: CGRect) -> CGFloat {
+
+    private func distance(_ point: CGPoint, to frame: CGRect) -> CGFloat {
         hypot(max(frame.minX - point.x, 0, point.x - frame.maxX), max(frame.minY - point.y, 0, point.y - frame.maxY))
     }
     static func scrollSpeed(y: CGFloat, height: CGFloat) -> CGFloat {
@@ -235,16 +223,13 @@ struct PanelDragBridge: NSViewRepresentable {
         private var monitor: Any?
         private var timer: Timer?
         private var resignObserver: NSObjectProtocol?
-        private weak var configuredView: NSView?
-        private var originalPressure: NSPressureConfiguration?
         private var windowPoint = CGPoint.zero
         private var lastTick: TimeInterval = 0
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         init(callbacks: PanelDragBridge) {
             self.callbacks = callbacks; super.init(frame: .zero)
-            pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryDeepClick)
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .pressure, .keyDown]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
                 guard let self else { return event }; return self.receive(event)
             }
             resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -254,16 +239,10 @@ struct PanelDragBridge: NSViewRepresentable {
         required init?(coder: NSCoder) { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if configuredView !== window?.contentView {
-                configuredView?.pressureConfiguration = originalPressure
-                configuredView = window?.contentView; originalPressure = configuredView?.pressureConfiguration
-                configuredView?.pressureConfiguration = pressureConfiguration
-            }
             if window == nil { abort() }
         }
         func stop() {
             abort()
-            configuredView?.pressureConfiguration = originalPressure; configuredView = nil
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
             if let resignObserver { NotificationCenter.default.removeObserver(resignObserver); self.resignObserver = nil }
         }
@@ -271,7 +250,15 @@ struct PanelDragBridge: NSViewRepresentable {
             guard callbacks.enabled, let window, event.window === window else { return event }
             let now = ProcessInfo.processInfo.systemUptime
             if event.type == .keyDown {
-                if event.keyCode == 53 && gesture.ownsPress { abort(); return nil }
+                if event.keyCode == 53 && gesture.ownsPress {
+                    let dragging = gesture.phase == .dragging
+                    gesture.cancel()
+                    selected = nil
+                    timer?.invalidate()
+                    timer = nil
+                    if dragging { callbacks.cancel() }
+                    return nil
+                }
                 return event
             }
             windowPoint = event.locationInWindow
@@ -284,17 +271,18 @@ struct PanelDragBridge: NSViewRepresentable {
                 guard header || !isControl(at: event.locationInWindow) else { return event }
                 // This press is consumed before the application's ordinary click monitor can see it.
                 (window as? MimicPopover)?.releaseTextInputFocus(for: event)
-                selected = item; gesture.press(at: point, time: now, eligible: true)
-                lastTick = now
-                timer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.tick() }
-                }
+                selected = item
+                gesture.press(at: windowPoint)
             case .leftMouseDragged:
                 guard gesture.ownsPress else { return event }
-                if gesture.move(to: point) { callbacks.move(point, windowPoint, now, isVisible(point)) }
-            case .pressure:
-                guard gesture.ownsPress else { return event }
-                if gesture.activate(time: now, pressureStage: event.stage), let selected { callbacks.lift(selected.block, point, windowPoint, now) }
+                if gesture.move(to: windowPoint), let selected {
+                    callbacks.lift(selected.block, convert(gesture.origin, from: nil), windowPoint, now)
+                    lastTick = now
+                    timer = Timer.scheduledTimer(withTimeInterval: 1 / 60, repeats: true) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.tick() }
+                    }
+                }
+                if gesture.phase == .dragging { callbacks.move(point, windowPoint, now, isVisible(point)) }
             case .leftMouseUp:
                 guard gesture.ownsPress else { return event }
                 let result = gesture.release(); timer?.invalidate(); timer = nil
@@ -309,8 +297,6 @@ struct PanelDragBridge: NSViewRepresentable {
             guard callbacks.enabled, let window, window.isVisible, NSEvent.pressedMouseButtons & 1 != 0 else { abort(); return }
             let now = ProcessInfo.processInfo.systemUptime, elapsed = min(0.05, now - lastTick); lastTick = now
             var point = convert(windowPoint, from: nil)
-            if gesture.activate(time: now), let selected { callbacks.lift(selected.block, point, windowPoint, now) }
-            guard gesture.phase == .dragging else { return }
             if let scroll = enclosingScrollView, let document = scroll.documentView {
                 let clip = scroll.contentView, pointer = clip.convert(windowPoint, from: nil), visible = clip.bounds
                 let y = document.isFlipped ? pointer.y - visible.minY : visible.maxY - pointer.y
@@ -371,6 +357,8 @@ struct PanelCardBackground: ViewModifier {
     private var theme = MimicTheme()
     let block: PanelBlockKind
     var cornerScale: CGFloat = 1
+    var usesUsageCardFrame = false
+    var hasRetroCaption = false
     @Environment(\.colorScheme) private var scheme
     private var accessibility = MimicAccessibility()
     private var resolvedFill: NSColor {
@@ -383,10 +371,26 @@ struct PanelCardBackground: ViewModifier {
     func body(content: Content) -> some View {
         let fill = MimicTheme.native("surface", dark: scheme == .dark)
         content.background {
-            if theme.retro { NativeRetroArtwork(appearance: theme.appearance) }
+            if self.usesUsageCardFrame {
+                let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : theme.cardRadius)
+                shape.fill(theme.color(.surface)).overlay(shape.strokeBorder(theme.color(.line), lineWidth: 1))
+            } else if theme.retro {
+                NativeRetroArtwork(appearance: theme.appearance, kind: hasRetroCaption ? .windowFrame : .frame)
+            }
             else { RoundedRectangle(cornerRadius: theme.cardRadius * cornerScale, style: .circular).fill(Color(nsColor: fill)) }
         }
             .shadow(color: .black.opacity(!theme.retro ? 0.035 : 0), radius: 10, y: 5)
-            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius * cornerScale, style: .circular).strokeBorder(.primary.opacity(accessibility.increasedContrast ? 0.45 : 0), lineWidth: 1))
+            .overlay {
+                if !theme.retro || accessibility.increasedContrast {
+                    let tint = Color.primary.opacity(accessibility.increasedContrast ? 0.45 : 0)
+                    if hasRetroCaption && theme.appearance == .windowsXP {
+                        UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8, style: .circular)
+                            .strokeBorder(tint, lineWidth: 1)
+                    } else {
+                        RoundedRectangle(cornerRadius: theme.cardRadius * cornerScale, style: .circular)
+                            .strokeBorder(tint, lineWidth: 1)
+                    }
+                }
+            }
     }
 }

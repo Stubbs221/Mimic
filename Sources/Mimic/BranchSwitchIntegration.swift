@@ -9,6 +9,7 @@ extension MimicIntegration {
                  "targetBranch": .string(op.target), "selectionID": .string(op.selectionID), "phase": .string(op.phase.rawValue), "holdsCheckout": .bool(op.phase.holdsCheckout),
                  "delivery": .string(op.delivery.rawValue), "ownerThreadID": op.ownerThreadID.map(BridgeValue.string) ?? .null,
                  "stashName": op.stashName.map(BridgeValue.string) ?? .null, "stashSHA": op.stashSHA.map(BridgeValue.string) ?? .null,
+                 "rebaseBackupRef": op.rebaseBackupRef.map(BridgeValue.string) ?? .null,
                  "completedAt": op.completedAt.map { .number($0.timeIntervalSince1970 * 1000) } ?? .null,
                  "worktreeRelease": op.worktreeRelease.flatMap { try? BridgeValue.encode($0) } ?? .null,
                  "error": op.error.map { .string(text($0)) } ?? .null])

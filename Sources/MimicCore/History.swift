@@ -15,7 +15,8 @@ public struct HistoryStore: Sendable {
         let path = self.directory.appendingPathComponent("history.json")
         guard FileManager.default.fileExists(atPath: path.path) else { return [] }
         var records = try ProfileCompatibility.decoder(compatibility).decode([TaskRecord].self, from: Data(contentsOf: path))
-        for index in records.indices where records[index].status == .running || records[index].status == .queued {
+        for index in records.indices where records[index].status == .running || records[index].status == .queued
+            || (records[index].status == .succeeded && records[index].resourceRecovery?.verified == false) {
             records[index].status = .interrupted; records[index].finishedAt = Date()
         }
         return records

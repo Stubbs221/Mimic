@@ -105,15 +105,25 @@ private struct QuickBootstrapFrame: ViewModifier {
 
 /// Background tracking excludes controls. Native window dragging never invokes the click action.
 struct CardMouseSurface: NSViewRepresentable {
-    let open: () -> Void
+    let open: (() -> Void)?
     var label = text("quick.toolbox")
     func makeNSView(context: Context) -> MouseSurface { MouseSurface(open: self.open, label: self.label) }
     func updateNSView(_ view: MouseSurface, context: Context) { view.open = self.open; view.setAccessibilityLabel(self.label) }
     final class MouseSurface: NSView {
-        var open: () -> Void
-        init(open: @escaping () -> Void, label: String) { self.open = open; super.init(frame: .zero); setAccessibilityLabel(label); setAccessibilityRole(.button) }
+        var open: (() -> Void)? { didSet { setAccessibilityElement(open != nil) } }
+        init(open: (() -> Void)?, label: String) {
+            self.open = open
+            super.init(frame: .zero)
+            setAccessibilityElement(open != nil)
+            setAccessibilityLabel(label)
+            setAccessibilityRole(.button)
+        }
         required init?(coder: NSCoder) { nil }
-        override func accessibilityPerformPress() -> Bool { self.open(); return true }
+        override func accessibilityPerformPress() -> Bool {
+            guard let open else { return false }
+            open()
+            return true
+        }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             let point = event.locationInWindow
@@ -128,7 +138,7 @@ struct CardMouseSurface: NSViewRepresentable {
                     return
                 }
                 if next.type == .leftMouseUp {
-                    if self.bounds.contains(self.convert(next.locationInWindow, from: nil)) { self.open() }
+                    if self.bounds.contains(self.convert(next.locationInWindow, from: nil)) { self.open?() }
                     return
                 }
             }

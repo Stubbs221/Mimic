@@ -32,6 +32,8 @@ import MimicCore
     private let gitlab: GitLabClient
     private let project: @MainActor () -> ProjectContext?
     private let validate: @MainActor (ProjectContext) async throws -> Void
+    private let standaloneKind: RemoteCIKind?
+    private var kinds: [RemoteCIKind] { standaloneKind.map { [$0] } ?? preferences.kinds }
     private var revision = UUID()
     private var capabilityTask: Task<Void, Never>?
     private var branchTask: Task<Void, Never>?
@@ -62,7 +64,7 @@ import MimicCore
     }
 
     var canSubmit: Bool {
-        !self.submitting && !self.credentialBlocked && !self.hasUnconfirmedSubmission && !self.branch.isEmpty && self.branch == self.verifiedBranch &&
+        self.selected != nil && !self.submitting && !self.credentialBlocked && !self.hasUnconfirmedSubmission && !self.branch.isEmpty && self.branch == self.verifiedBranch &&
         (self.selected != .uiTests || self.availablePlans.contains(self.plan))
     }
 
@@ -75,17 +77,18 @@ import MimicCore
     init(preferences: CILaunchPreferences, settings: JenkinsSettings, gitlabSettings: CISettingsModel, coordinator: ProfileRemoteCoordinator, snapshot: @escaping @MainActor () -> ProfileSnapshot?,
          submitProfile: @escaping @MainActor (ProfileSnapshot, ActionDefinition, [String: String], UUID, ProfileRemoteContract, ProjectContext) async throws -> ProfileRemoteRun,
          client: JenkinsClient = JenkinsClient(), gitlab: GitLabClient = GitLabClient(), project: @escaping @MainActor () -> ProjectContext?,
-         validate: @escaping @MainActor (ProjectContext) async throws -> Void) {
+         validate: @escaping @MainActor (ProjectContext) async throws -> Void, standaloneKind: RemoteCIKind? = nil) {
         self.preferences = preferences; self.settings = settings; self.gitlabSettings = gitlabSettings; self.coordinator = coordinator
         self.snapshot = snapshot; self.submitProfile = submitProfile
         self.client = client; self.gitlab = gitlab; self.project = project; self.validate = validate
+        self.standaloneKind = standaloneKind
         coordinator.$runs.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &self.subscriptions)
         preferences.$qualityGates.dropFirst().sink { [weak self] enabled in
-            if !enabled, self?.selected == .qualityGates { self?.close() }
+            if !enabled, self?.standaloneKind == nil, self?.selected == .qualityGates { self?.close() }
             DispatchQueue.main.async { [weak self] in self?.refreshCapabilities() }
         }.store(in: &self.subscriptions)
         preferences.$beta.dropFirst().sink { [weak self] enabled in
-            if !enabled, self?.selected == .beta { self?.close() }
+            if !enabled, self?.standaloneKind == nil, self?.selected == .beta { self?.close() }
             DispatchQueue.main.async { [weak self] in self?.refreshCapabilities() }
         }.store(in: &self.subscriptions)
     }
@@ -119,9 +122,9 @@ import MimicCore
         guard self.visible else { return }
         guard let connection = self.settings.connection, self.gitlabSettings.connection != nil, self.project() != nil, self.snapshot()?.profile.interface != nil else {
             self.contracts = [:]
-            self.capabilityErrors = Dictionary(uniqueKeysWithValues: self.preferences.kinds.map { ($0, "ci.launch.configure") }); return
+            self.capabilityErrors = Dictionary(uniqueKeysWithValues: self.kinds.map { ($0, "ci.launch.configure") }); return
         }
-        let revision = self.revision, kinds = self.preferences.kinds
+        let revision = self.revision, kinds = self.kinds
         self.checking = Set(kinds)
         self.capabilityTask = Task { [weak self] in
             guard let self else { return }
@@ -140,7 +143,7 @@ import MimicCore
         }
     }
     func open(_ kind: RemoteCIKind) {
-        guard !self.submitting, self.preferences.kinds.contains(kind), let contract = self.contracts[kind], let project = self.project() else { return }
+        guard !self.submitting, self.kinds.contains(kind), let contract = self.contracts[kind], let project = self.project() else { return }
         if self.selected == kind { self.close(); return }
         self.close(); self.selected = kind; self.frozenProject = project; self.frozenSnapshot = self.snapshot(); self.reviewedContract = contract
         self.plan = .smoke; self.branch = ""; self.verifiedBranch = nil; self.requestID = UUID()
@@ -221,7 +224,7 @@ import MimicCore
     }
 
     func submit() {
-        guard self.canSubmit, let kind = self.selected, self.preferences.kinds.contains(kind),
+        guard self.canSubmit, let kind = self.selected, self.kinds.contains(kind),
               let project = self.frozenProject, let contract = self.reviewedContract,
               let jenkins = self.settings.connection, self.gitlabSettings.connection != nil else { return }
         guard let execution = self.launchExecution, let action = execution.action else { self.message = "jenkins.error.contractChanged"; return }
@@ -232,7 +235,7 @@ import MimicCore
             guard let self else { return }
             defer { self.submitting = false }
             do {
-                guard self.snapshot() == snapshot, self.project() == project, self.preferences.kinds.contains(kind) else { throw ProfileError.revision }
+                guard self.snapshot() == snapshot, self.project() == project, self.kinds.contains(kind) else { throw ProfileError.revision }
                 try await self.validate(project)
                 let run = try await self.submitProfile(snapshot, action, execution.parameters, requestID, contract, project)
                 guard self.selected == kind, self.requestID == requestID else { return }
@@ -270,6 +273,16 @@ import MimicCore
     func betaValue(_ field: ProfileFormField) -> String? {
         guard let id = self.frozenSnapshot?.profile.interface?.binding(.beta)?.parameter(field) else { return nil }
         return self.reviewedContract?.fields[id]?.defaultValue
+    }
+
+    /// The compact card follows only runs belonging to its profile action and checkout.
+    var latestRun: ProfileRemoteRun? {
+        guard let kind = standaloneKind, let project = project(), let current = snapshot(),
+              let binding = current.profile.interface?.binding(kind.profileRole) else { return nil }
+        return coordinator.runs.first {
+            $0.checkout.path == project.path && $0.execution.snapshot.id == current.id &&
+            $0.execution.snapshot.revision == current.revision && $0.execution.actionID == binding.actionID
+        }
     }
     private func errorKey(_ error: Error) -> String {
         (error as? JenkinsConnectionError)?.localizationKey ?? (error as? CIError)?.localizationKey ?? "ci.error.network"

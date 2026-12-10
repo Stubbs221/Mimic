@@ -6,10 +6,14 @@ import Testing
 private actor CatalogueCacheProbe {
     var fullQueries = 0
     var selectedQueries = 0
+    var signatureQueries = 0
     var configuration = "one"
     var devices = "one"
     var rejectDestination = false
-    func signature() -> BuildCatalogueSignature { .init(configuration: configuration, destinations: devices) }
+    func signature() -> BuildCatalogueSignature {
+        signatureQueries += 1
+        return .init(configuration: configuration, destinations: devices)
+    }
     func changeConfiguration() { configuration = "two" }
     func changeDevices() { devices = "two" }
     func removeDestination() { rejectDestination = true }
@@ -107,6 +111,22 @@ struct BuildCatalogueCacheTests {
         let service = BuildDiscovery(inspect: { _, _, _ in await probe.changeConfiguration(); return await probe.full() }, signature: { _ in await probe.signature() })
         await #expect(throws: BuildError.context) { try await service.catalogue(project: project, scheme: "Fixture", useCache: true) }
         #expect(await service.cachedCatalogue(project: project, scheme: "Fixture") == nil)
+    }
+
+    @Test func concurrentCatalogueRequestsShareBothMetadataChecksAndInspection() async throws {
+        let probe = CatalogueCacheProbe()
+        let service = BuildDiscovery(inspect: { _, _, _ in await probe.full() }, signature: { _ in
+            try await Task.sleep(for: .milliseconds(50))
+            return await probe.signature()
+        })
+        try await withThrowingTaskGroup(of: BuildCatalogue.self) { group in
+            for _ in 0..<12 {
+                group.addTask { try await service.catalogue(project: project, scheme: "Fixture", useCache: true) }
+            }
+            for try await result in group { #expect(result.schemes == ["Fixture"]) }
+        }
+        #expect(await probe.signatureQueries == 2)
+        #expect(await probe.fullQueries == 1)
     }
 
     @Test func shutdownCancelsSharedPendingDiscovery() async throws {

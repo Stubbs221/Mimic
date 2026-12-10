@@ -24,7 +24,7 @@ struct MimicUpdateBackupTests {
         }
         let history = support.appendingPathComponent("BuildHistory")
         try FileManager.default.createDirectory(at: history.appendingPathComponent("CompilationCache"), withIntermediateDirectories: true)
-        for name in ["history.json", "requests.json", "operation.log", "operation.result.json", "CompilationCache/large-cache"] {
+        for name in ["history.json", "requests.json", BuildHistoryStore.requestJournalName, "operation.log", "operation.result.json", "CompilationCache/large-cache"] {
             try Data(name.utf8).write(to: history.appendingPathComponent(name))
         }
         let preferences = Data("preferences".utf8)
@@ -33,7 +33,7 @@ struct MimicUpdateBackupTests {
         for name in ["history.json", "Profiles", "CodexPlugin"] { #expect(FileManager.default.fileExists(atPath: backup.appendingPathComponent("Data/" + name).path)) }
         for name in ["Bridge", "Development", "Diagnostics", "UpdateBackups"] { #expect(!FileManager.default.fileExists(atPath: backup.appendingPathComponent("Data/" + name).path)) }
         #expect(try Data(contentsOf: support.appendingPathComponent("history.json")) == Data("[]".utf8))
-        for name in ["history.json", "requests.json"] {
+        for name in ["history.json", "requests.json", BuildHistoryStore.requestJournalName] {
             #expect(try Data(contentsOf: backup.appendingPathComponent("Data/BuildHistory/" + name)) == Data(name.utf8))
         }
         for name in ["CompilationCache", "operation.log", "operation.result.json"] {

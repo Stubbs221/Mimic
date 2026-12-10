@@ -80,7 +80,7 @@ enum NativeRetro {
 
 /// Artwork-only AppKit view: hit testing, keyboard activation and accessibility stay with SwiftUI controls.
 struct NativeRetroArtwork: NSViewRepresentable {
-    enum Kind: Equatable { case frame, border, surfaceBorder, button, title, input, inputBorder, checkbox(Bool), progress(Double?), caption(String) }
+    enum Kind: Equatable { case frame, windowFrame, border, surfaceBorder, button, title, input, inputBorder, checkbox(Bool), progress(Double?), caption(String) }
     let appearance: PanelAppearance
     var kind: Kind = .frame
     var pressed = false
@@ -111,6 +111,20 @@ struct NativeRetroArtwork: NSViewRepresentable {
                 fill(CGRect(x: r.maxX - 1, y: r.minY, width: 1, height: r.height), NativeRetro.rgb(dark))
             }
         }
+        /// The XP title and its backing frame share the same top silhouette.
+        private func xpWindowContour() -> NSBezierPath {
+            let radius = min(8, bounds.width / 2, bounds.height)
+            let control = radius * 3 / 8
+            let contour = NSBezierPath()
+            contour.move(to: CGPoint(x: 0, y: bounds.height))
+            contour.line(to: CGPoint(x: 0, y: radius))
+            contour.curve(to: CGPoint(x: radius, y: 0), controlPoint1: CGPoint(x: 0, y: control), controlPoint2: CGPoint(x: control, y: 0))
+            contour.line(to: CGPoint(x: bounds.width - radius, y: 0))
+            contour.curve(to: CGPoint(x: bounds.width, y: radius), controlPoint1: CGPoint(x: bounds.width - control, y: 0), controlPoint2: CGPoint(x: bounds.width, y: control))
+            contour.line(to: CGPoint(x: bounds.width, y: bounds.height))
+            contour.close()
+            return contour
+        }
         override func draw(_ dirtyRect: NSRect) {
             guard appearanceChoice.isRetro else { return }
             let xp = appearanceChoice == .windowsXP
@@ -118,12 +132,7 @@ struct NativeRetroArtwork: NSViewRepresentable {
             case .title:
                 if xp {
                     NSGraphicsContext.saveGraphicsState()
-                    let contour = NSBezierPath()
-                    contour.move(to: CGPoint(x: 0, y: bounds.height)); contour.line(to: CGPoint(x: 0, y: 8))
-                    contour.curve(to: CGPoint(x: 8, y: 0), controlPoint1: CGPoint(x: 0, y: 3), controlPoint2: CGPoint(x: 3, y: 0))
-                    contour.line(to: CGPoint(x: bounds.width - 8, y: 0))
-                    contour.curve(to: CGPoint(x: bounds.width, y: 8), controlPoint1: CGPoint(x: bounds.width - 3, y: 0), controlPoint2: CGPoint(x: bounds.width, y: 3))
-                    contour.line(to: CGPoint(x: bounds.width, y: bounds.height)); contour.close(); contour.addClip()
+                    xpWindowContour().addClip()
                     let stops: [(CGFloat, Int)] = [(0,0x0997ff),(0.08,0x0053ee),(0.40,0x0050ee),(0.88,0x0066ff),(0.93,0x0066ff),(0.95,0x005bff),(0.96,0x003dd7),(1,0x003dd7)]
                     let gradient = NSGradient(colors: stops.map { NativeRetro.rgb($0.1) }, atLocations: stops.map(\.0), colorSpace: .sRGB)!
                     gradient.draw(in: bounds, angle: 90)
@@ -134,8 +143,14 @@ struct NativeRetroArtwork: NSViewRepresentable {
                     }
                     NSGraphicsContext.restoreGraphicsState()
                 } else { fill(bounds, NativeRetro.color("title", appearance: appearanceChoice)) }
-            case .frame, .border:
-                if kind == .frame { fill(bounds, NativeRetro.color("surface", appearance: appearanceChoice)) }
+            case .frame, .windowFrame, .border:
+                if kind != .border {
+                    let surface = NativeRetro.color("surface", appearance: appearanceChoice)
+                    if xp && kind == .windowFrame {
+                        surface.setFill()
+                        xpWindowContour().fill()
+                    } else { fill(bounds, surface) }
+                }
                 if xp {
                     for (offset, left, right) in [(CGFloat(0),0x0831d9,0x00138c),(1,0x166aee,0x001ea0),(2,0x0855dd,0x003bda)] {
                         fill(CGRect(x: offset, y: 8, width: 1, height: max(0, bounds.height - 8)), NativeRetro.rgb(left))

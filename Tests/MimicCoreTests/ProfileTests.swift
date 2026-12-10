@@ -56,6 +56,39 @@ struct ProfileTests {
         #expect(second.revision != first.revision); #expect(try store.active() == second)
         try store.verify(first); #expect(execution.snapshot == first)
     }
+
+    @Test func macroSavedSettingsRoundTripAndRejectBrokenDependencies() throws {
+        let root = try root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(directory: root.appendingPathComponent("Profiles"))
+        var value = try #require(JSONSerialization.jsonObject(with: manifest()) as? [String: Any])
+        value["appleTarget"] = ["path": "App.xcworkspace"]
+        value["macroIOSBuild"] = ["scheme": "App", "configuration": "Debug"]
+        value["macroReviewAdapter"] = "adapters/review.py"
+        let tests: [String: Any] = ["kind": "selectedTests", "settings": [
+            "testPlan": "Smoke", "testIdentifiers": ["Target/Class/testOne"],
+            "simulatorName": "Fixture iPhone", "simulatorRuntime": "27.2"
+        ]]
+        let adapter = [("adapters/review.py", Data("raise AssertionError('import executes adapters')".utf8))]
+        func package(_ steps: [[String: Any]], extra: [(String, Data)]) throws -> URL {
+            value["macroTemplates"] = [["id": "pre-mr", "title": "До MR", "steps": steps]]
+            return try archive(root, manifest: JSONSerialization.data(withJSONObject: value), extra: extra)
+        }
+        let valid = try package([["kind": "buildIOS"], tests, ["kind": "buildWarnings"], ["kind": "swiftFormat"],
+                                 ["kind": "localizationCheck"], ["kind": "mergeRequestSummary"]], extra: adapter)
+        let handler = try store.importArchive(valid)
+        #expect(try store.active() == handler)
+        #expect(handler.profile.macroTemplates?.first?.steps[1].settings?.testIdentifiers == ["Target/Class/testOne"])
+        for invalid in [
+            try package([["kind": "openSimulator", "settings": ["simulatorRuntime": "27.2", "simulatorName": "Fixture"]]], extra: adapter),
+            try package([["kind": "waitJenkins"]], extra: adapter),
+            try package([["kind": "selectedTests", "settings": [:]]], extra: adapter),
+            try package([["kind": "swiftFormat"]], extra: [])
+        ] {
+            #expect(throws: (any Error).self) { try store.importArchive(invalid) }
+            #expect(try store.active() == handler)
+        }
+    }
     @Test func rejectedImportLeavesActiveProfileUnchanged() throws {
         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
         let store = ProfileStore(directory: root.appendingPathComponent("Profiles"))

@@ -1,0 +1,12 @@
+# Created by Василий Маслов on 17.11.2026.
+# Chromium 100%; narrow and standard hosts, both MCP transports. Empty means the local controls are unavailable while another checkout owns the cleanup.
+# Reproduce: from Web, run node check-settings-panel.mjs --cleanup-only.
+PASS codex-b-light Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS codex-b-dark Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS codex-win95 Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS codex-xp Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS opencode-b-light Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS opencode-b-dark Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS opencode-win95 Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS opencode-xp Cleanup Mini at 100% ready focus hover pressed disabled loading empty error
+PASS: Cleanup Mini via both hosts in four themes at 100%

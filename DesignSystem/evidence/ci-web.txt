@@ -1,0 +1,50 @@
+# Created by Василий Маслов on 17.11.2026.
+# Shared web panel, 100% in Codex and OpenCode transports with local tool responses.
+# From Web: node check-ci.mjs with --compact-only, --extended-only, --connection-repair-only or --action-cards-only.
+# Mini and Full: 160 px, direct GitLab action, actual 4/6 then 5/6 progress, focus retained while data updates, loading, empty and failed checks.
+# Extended: GitLab/Jenkins groups, 320/440 px, focus outline separated from progress by at least 6 px, paging, retained history on error.
+# Launch and queue: selected parameters survive reopening, one submission on double click, explicit queue link, unknown result blocks the same parameters after reload, and the footer fits in one row.
+# Connections: separate GitLab and Jenkins actions, provider-specific failure, then connected state.
+# AI: exact failed job selected and sent as analyze, error and retry. Repair: focus/selection preserved, controls disabled while sending, verification count, stop and pushed status.
+# Standalone cards: fits in Mini and Full. Keyboard parameters, direct submit and state changes in the placement used by the fixture.
+
+PASS CI R5 codex light mini at 100%
+PASS CI R5 codex light full at 100%
+PASS CI R5 codex dark mini at 100%
+PASS CI R5 codex dark full at 100%
+PASS CI R5 codex win95 mini at 100%
+PASS CI R5 codex win95 full at 100%
+PASS CI R5 codex xp mini at 100%
+PASS CI R5 codex xp full at 100%
+PASS CI R5 opencode light mini at 100%
+PASS CI R5 opencode light full at 100%
+PASS CI R5 opencode dark mini at 100%
+PASS CI R5 opencode dark full at 100%
+PASS CI R5 opencode win95 mini at 100%
+PASS CI R5 opencode win95 full at 100%
+PASS CI R5 opencode xp mini at 100%
+PASS CI R5 opencode xp full at 100%
+PASS CI Extended codex light at 100% (440 and 320 px)
+PASS CI Extended codex dark at 100% (440 and 320 px)
+PASS CI Extended codex win95 at 100% (440 and 320 px)
+PASS CI Extended codex xp at 100% (440 and 320 px)
+PASS CI Extended opencode light at 100% (440 and 320 px)
+PASS CI Extended opencode dark at 100% (440 and 320 px)
+PASS CI Extended opencode win95 at 100% (440 and 320 px)
+PASS CI Extended opencode xp at 100% (440 and 320 px)
+PASS CI connection and repair codex light 100%
+PASS CI connection and repair codex dark 100%
+PASS CI connection and repair codex win95 100%
+PASS CI connection and repair codex xp 100%
+PASS CI connection and repair opencode light 100%
+PASS CI connection and repair opencode dark 100%
+PASS CI connection and repair opencode win95 100%
+PASS CI connection and repair opencode xp 100%
+PASS standalone CI codex light 100%
+PASS standalone CI codex dark 100%
+PASS standalone CI codex win95 100%
+PASS standalone CI codex xp 100%
+PASS standalone CI opencode light 100%
+PASS standalone CI opencode dark 100%
+PASS standalone CI opencode win95 100%
+PASS standalone CI opencode xp 100%

@@ -156,6 +156,22 @@ struct AppleSimulatorTests {
         await #expect(throws: AppleSimulatorError.arguments) { try await session.perform(sessionID: descriptor.id, action: .home, observedRevision: image.revision) }
         #expect(await rpc.calls.count == 3)
     }
+    @Test func installingRequiresANewObservationBeforeInput() async throws {
+        let device = UUID(), rpc = AppleSimulatorRPCFixture(deviceID: device)
+        let session = AppleSimulatorSession { try await rpc.call($0, $1) }
+        let descriptor = try await session.start(deviceID: device, workspace: URL(fileURLWithPath: "/private/tmp/Fixture.xcworkspace"))
+        let previous = try await session.capture(sessionID: descriptor.id)
+        try await session.installAndRun(sessionID: descriptor.id)
+        for revision in [previous.revision, previous.revision + 1] {
+            await #expect(throws: AppleSimulatorError.arguments) {
+                try await session.perform(sessionID: descriptor.id, action: .home, observedRevision: revision)
+            }
+        }
+        #expect(await rpc.calls.map(\.name) == ["DeviceInteractionStartWorkspaceSession", "DeviceInteractionSynthesize", "DeviceInteractionInstallAndRun"])
+        let current = try await session.capture(sessionID: descriptor.id)
+        #expect(current.revision > previous.revision)
+        _ = try await session.perform(sessionID: descriptor.id, action: .home, observedRevision: current.revision)
+    }
     @Test func lostConnectionCannotReplayAnActionOrInstall() async throws {
         let device = UUID(), rpc = AppleSimulatorRPCFixture(deviceID: device)
         let session = AppleSimulatorSession { try await rpc.call($0, $1) }

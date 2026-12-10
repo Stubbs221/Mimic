@@ -48,6 +48,7 @@ final class MimicWindowMotion {
     private(set) var desiredVisible = false
     private(set) var revision: UInt64 = 0
     var visibilityChanged: (Bool) -> Void = { _ in }
+    var frameChanged: ((NSRect) -> Void)?
     private struct VisibilityTrack {
         let revision: UInt64
         let start: Double
@@ -62,6 +63,7 @@ final class MimicWindowMotion {
         let duration: Double
         let origin: NSRect
         let target: NSRect
+        let easeOut: Bool
     }
     private var visibility: VisibilityTrack?
     private var geometry: FrameTrack?
@@ -99,17 +101,20 @@ final class MimicWindowMotion {
         if duration == 0 { self.finishVisibility() } else { self.startDriver() }
     }
 
-    func setFrame(_ frame: NSRect, source: MimicMotionSource = .automatic, immediate: Bool = false) {
+    func setFrame(_ frame: NSRect, source: MimicMotionSource = .automatic, immediate: Bool = false,
+                  easeOutDuration: Double? = nil) {
         self.advance(to: self.clock())
         let policy = MimicMotionPolicy(source: source, reduceMotion: self.settings.nativeReduceMotion, multiplier: self.settings.multiplier, retro: appearance?.selection.isRetro == true)
-        let duration = immediate || !self.window.isVisible ? 0 : policy.duration(.geometry)
+        let duration = immediate || !self.window.isVisible || !policy.moves ? 0
+            : easeOutDuration.map { $0 * policy.multiplier } ?? policy.duration(.geometry)
         func matches(_ other: NSRect) -> Bool {
             abs(frame.minX - other.minX) < 0.5 && abs(frame.minY - other.minY) < 0.5 && abs(frame.width - other.width) < 0.5 && abs(frame.height - other.height) < 0.5
         }
         if duration > 0, let target = self.geometry?.target, matches(target) { return }
         if self.geometry == nil, matches(self.window.frame) { return }
-        if duration == 0 { self.geometry = nil; self.window.setFrame(frame, display: true); return }
-        self.geometry = FrameTrack(start: self.clock(), duration: duration, origin: self.window.frame, target: frame)
+        if duration == 0 { self.geometry = nil; self.applyFrame(frame); return }
+        self.geometry = FrameTrack(start: self.clock(), duration: duration, origin: self.window.frame, target: frame,
+                                   easeOut: easeOutDuration != nil)
         self.startDriver()
     }
 
@@ -119,7 +124,7 @@ final class MimicWindowMotion {
     /// Exposed internally for deterministic fixture checks of first, middle and final frames.
     func advance(to now: Double) {
         if appearance?.selection.isRetro == true {
-            if let track = geometry { window.setFrame(track.target, display: true); geometry = nil }
+            if let track = geometry { applyFrame(track.target); geometry = nil }
             finishVisibility()
             return
         }
@@ -129,7 +134,7 @@ final class MimicWindowMotion {
                 self.visibility = VisibilityTrack(revision: track.revision, start: now, duration: min(max(0, track.duration - (now - track.start)), 0.125 * self.settings.multiplier),
                                                   alpha: self.window.alphaValue, offset: 0, targetAlpha: track.targetAlpha, targetOffset: 0)
             }
-            if let track = self.geometry { self.window.setFrame(track.target, display: true); self.geometry = nil }
+            if let track = self.geometry { self.applyFrame(track.target); self.geometry = nil }
         }
         if let track = self.visibility {
             let raw = track.duration == 0 ? 1 : (now - track.start) / track.duration
@@ -140,13 +145,18 @@ final class MimicWindowMotion {
         }
         if let track = self.geometry {
             let raw = (now - track.start) / track.duration
-            let fraction = CGFloat(MimicMotionPolicy.fraction(raw, geometry: true))
+            let fraction = CGFloat(MimicMotionPolicy.fraction(raw, geometry: !track.easeOut))
             func interpolate(_ start: CGFloat, _ end: CGFloat) -> CGFloat { start + (end - start) * fraction }
             let frame = NSRect(x: interpolate(track.origin.minX, track.target.minX), y: interpolate(track.origin.minY, track.target.minY),
                                width: interpolate(track.origin.width, track.target.width), height: interpolate(track.origin.height, track.target.height))
-            self.window.setFrame(frame, display: true)
+            self.applyFrame(frame)
             if raw >= 1 { self.geometry = nil }
         }
+    }
+
+    private func applyFrame(_ frame: NSRect) {
+        self.window.setFrame(frame, display: true)
+        self.frameChanged?(self.window.frame)
     }
 
     /// A revision check prevents an old exit from ordering out a newly reopened window.

@@ -1,0 +1,11 @@
+# Created by Василий Маслов on 17.11.2026.
+# Chromium 100%, two bounded viewports. Hover validates the actual applied CSS pseudo-state; clicking a row selects a branch without starting the switch.
+# Reproduce: from Web, run node check-branch-switch.mjs --picker-only.
+PASS W2 codex light 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 codex dark 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 codex win95 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 codex xp 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 opencode light 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 opencode dark 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 opencode win95 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error
+PASS W2 opencode xp 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error

@@ -3,6 +3,7 @@
 //  MimicCore
 //
 //  Created by Василий Маслов on 04.10.2026.
+import Darwin
 import Foundation
 
 /// Compilation of test targets is distinct from selecting and executing tests.
@@ -77,7 +78,7 @@ public struct BuildParameters: Codable, Equatable, Sendable {
 }
 
 public enum BuildError: String, Error, Sendable {
-    case runUnconfirmed, debuggerVerificationFailed
+    case runUnconfirmed, debuggerVerificationFailed, historyUnavailable
     case selectionTooLargeForToolchain, busy, xcodeAccess, xcodeAutomationAccess, xcodeDebuggerAccess, xcodeConnection, xcodeBusy, debuggerUnavailable, sourceChanged, sourceUnavailable, preparationRequired, resourcesRequired, selectionExpired, arguments, testsRequired, context, unavailable, unsupported, catalogue, catalogueTimeout, catalogueProcess, catalogueResponse, configuration, duplicate, capacity, notFound, diagnostic, stopped
 }
 
@@ -85,6 +86,12 @@ public enum BuildError: String, Error, Sendable {
 public struct BuildActivity: Codable, Identifiable, Sendable {
     public var cleanupArtifacts: [ManagedArtifact]?
     public var cleanupActivityID: UUID?
+    /// Binds a managed deletion to the exact confirmed preview across retries and restarts.
+    package var cleanupPreviewID: UUID?
+    /// Journaled before unlinking a result so recovery never rebuilds a file removed during interruption.
+    package var cleanupResultRemovalStarted: Bool?
+    /// Identifies the provisional revision synthesized when a pending activity is restored.
+    package var restartRecoveryRevision: Int?
     public var cleanupRemoved: [String]?
     public var changes: ActivityChanges?
     public var sourceProvenance: SourceProvenance?
@@ -118,8 +125,9 @@ public struct BuildActivity: Codable, Identifiable, Sendable {
     public var preparedDerivedDataPath: String?
     /// Native-owned incremental cache; never accepted from a public request.
     public var compilationDerivedDataPath: String?
-    /// Present only after the native Xcode debug action was accepted and verified.
+    /// Available after Xcode reports the launched process, before debugger verification.
     public var debuggerProcessID: Int?
+    public var debuggerProcessBirth: XcodeRunProcessBirth?
     public var debuggerAttached: Bool?
     /// Absent in older histories; a missing launch reply is not a debugger failure.
     public var runDiagnostic: XcodeRunDiagnostic?
@@ -155,13 +163,15 @@ public struct BuildActivity: Codable, Identifiable, Sendable {
     public var hasPrivateInput: Bool?
     public var needsInput: Bool?
     public var queueReleased: Bool?
+    /// Written before handing execution to Xcode. Nil identifies older history.
+    public var xcodeDispatchRecorded: Bool?
     public var xcodeRequestID: String?
     public var resultBundlePath: String?
     public var resultSummaryPath: String?
     public init(id: UUID = UUID(), project: ProjectContext, parameters: BuildParameters, source: String, createdAt: Date = Date()) {
         self.id = id; self.project = project; self.parameters = parameters; self.source = source; self.createdAt = createdAt
     }
-    public var canCancel: Bool { xcodeCancellationRequested != true && (status == .queued || status == .preparing || (status == .running && (parameters.backend == .cli || parameters.intent == .run))) }
+    public var canCancel: Bool { stage != .verifyingCoverage && xcodeCancellationRequested != true && (status == .queued || status == .preparing || (status == .running && (parameters.backend == .cli || parameters.intent == .run))) }
     public var duration: TimeInterval { startedAt.map { (finishedAt ?? Date()).timeIntervalSince($0) } ?? 0 }
     public var diagnosticAvailable: Bool { hasPrivateInput != true && [.failed, .interrupted, .unknown].contains(status) }
 }
@@ -282,32 +292,87 @@ public struct BuildCatalogue: Codable, Sendable {
 
 /// Separate storage preserves the legacy history format and its independent log cleanup.
 public struct BuildHistoryStore: Sendable {
+    package static let requestJournalName = "requests.sqlite"
     public let directory: URL
     public init(directory: URL) { self.directory = directory.appendingPathComponent("BuildHistory") }
     public func logURL(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".log") }
     public func load() throws -> [BuildActivity] {
+        let now = Date()
+        return try loadSnapshot().map { Self.recoverAfterRestart($0, at: now) }
+    }
+
+    /// The request journal and history can each hold a newer revision. Compare them before applying recovery.
+    package func loadSnapshot() throws -> [BuildActivity] {
         let path = directory.appendingPathComponent("history.json")
-        guard FileManager.default.fileExists(atPath: path.path) else { return [] }
-        var records = try JSONDecoder().decode([BuildActivity].self, from: Data(contentsOf: path))
-        for i in records.indices where records[i].status.isPending {
-            records[i].status = records[i].parameters.backend == .xcodeMCP && records[i].startedAt != nil ? .unknown : .interrupted; records[i].phase = "build.phase." + records[i].status.rawValue; records[i].tracking = .lost; records[i].finishedAt = Date()
-            records[i].stateRevision = (records[i].stateRevision ?? 0) + 1
-        }
-        return records
+        do { return try JSONDecoder().decode([BuildActivity].self, from: Data(contentsOf: path)) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
+    }
+
+    /// Recovery also applies to admissions present only in the request ledger after an interrupted write.
+    package static func recoverAfterRestart(_ saved: BuildActivity, at date: Date) -> BuildActivity {
+        guard saved.status.isPending else { return saved }
+        var record = saved
+        let legacyDispatch = saved.status == .running && saved.startedAt != nil
+        let mayHaveDispatched = saved.xcodeRequestID != nil || (saved.xcodeDispatchRecorded ?? legacyDispatch)
+        record.status = saved.parameters.backend == .xcodeMCP && mayHaveDispatched ? .unknown : .interrupted
+        record.phase = "build.phase." + record.status.rawValue
+        record.tracking = .lost
+        record.finishedAt = date
+        record.stateRevision = (saved.stateRevision ?? 0) + 1
+        record.restartRecoveryRevision = record.stateRevision
+        return record
     }
     public func save(_ records: [BuildActivity], retainedIDs: Set<String> = []) throws {
+        try saveSnapshot(records)
+        pruneArtifacts(retaining: Set(records.map { $0.id.uuidString }).union(retainedIDs))
+    }
+
+    package func saveSnapshot(_ records: [BuildActivity], beforePublishing: (() throws -> Void)? = nil) throws {
+        try writeJournal(JSONEncoder().encode(records), named: "history.json", beforePublishing: beforePublishing)
+    }
+
+    /// Publish an already private file so no throwing step follows the atomic rename.
+    private func writeJournal(_ data: Data, named name: String, beforePublishing: (() throws -> Void)?) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let data = try JSONEncoder().encode(records); let path = directory.appendingPathComponent("history.json")
-        try data.write(to: path, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
-        let ids = Set(records.map { $0.id.uuidString }).union(retainedIDs)
-        for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+        let path = directory.appendingPathComponent(name), staging = directory.appendingPathComponent(".journal-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try data.write(to: staging, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
+        if let beforePublishing {
+            // Reject a destination that cannot be replaced before making the admission durable.
+            var destination = stat()
+            if lstat(path.path, &destination) == 0 {
+                guard destination.st_mode & S_IFMT != S_IFDIR else { throw POSIXError(.EISDIR) }
+                let protectedFlags = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)
+                guard destination.st_flags & protectedFlags == 0 else { throw POSIXError(.EPERM) }
+            } else if errno != ENOENT {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            try beforePublishing()
+        }
+        guard rename(staging.path, path.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// Orphan removal is housekeeping. It cannot reject a committed activity or stop pruning other files.
+    package func pruneArtifacts(retaining ids: Set<String>) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            ResourceTrace.event("Build artifact inventory unavailable"); return
+        }
+        for url in files {
             let name = url.lastPathComponent
+            if name.hasPrefix(".journal-"), UUID(uuidString: String(name.dropFirst(".journal-".count))) != nil {
+                if let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                   modified.timeIntervalSinceNow < -86_400 { try? FileManager.default.removeItem(at: url) }
+                continue
+            }
             let suffixes = ["-DerivedData", ".tests.json", ".result.json", ".selection.txt", "-Attachments"]
             let owner: String
             if let suffix = suffixes.first(where: { name.hasSuffix($0) }) { owner = String(name.dropLast(suffix.count)) }
             else { owner = ["log", "xcresult"].contains(url.pathExtension) ? url.deletingPathExtension().lastPathComponent : "" }
-            if UUID(uuidString: owner) != nil, !ids.contains(owner) { try FileManager.default.removeItem(at: url) }
+            if UUID(uuidString: owner) != nil, !ids.contains(owner) {
+                do { try FileManager.default.removeItem(at: url) }
+                catch { ResourceTrace.event("Build artifact pruning failed") }
+            }
         }
     }
 }

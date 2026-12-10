@@ -225,6 +225,7 @@ import MimicCore
         #expect(fixture.builds.panelActivity?.id == failed)
         fixture.builds.markResultViewed(succeeded)
         #expect(fixture.builds.panelActivity?.id == failed)
+        try await fixture.builds.flushHistory()
         let reloaded = BuildCoordinator(directory: fixture.root, helper: URL(fileURLWithPath: "/missing"), defaults: fixture.defaults)
         defer { reloaded.stop() }
         reloaded.currentProject = { fixture.project }

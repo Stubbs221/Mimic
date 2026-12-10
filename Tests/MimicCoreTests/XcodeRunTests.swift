@@ -12,6 +12,9 @@ struct XcodeRunTests {
         let launch: BridgeValue = .object(["runResult": .string("The app was launched successfully."), "buildErrors": .array([]), "processIdentifier": .number(123)])
         #expect(try XcodeRunVerification.launchedProcess(launch, isError: false) == 123)
         #expect(throws: BuildError.runUnconfirmed) { try XcodeRunVerification.launchedProcess(launch, isError: true) }
+        var oversizedPID = try #require(launch.object)
+        oversizedPID["processIdentifier"] = .number(Double(Int32.max) + 1)
+        #expect(throws: BuildError.runUnconfirmed) { try XcodeRunVerification.launchedProcess(.object(oversizedPID), isError: false) }
         let attached: BridgeValue = .object(["debugSessionActive": .bool(true), "processIdentifier": .number(123), "isWaitingForMore": .bool(true)])
         #expect(XcodeRunVerification.debuggerMatches(attached, process: 123, isError: false))
         #expect(!XcodeRunVerification.debuggerMatches(attached, process: 124, isError: false))
@@ -33,8 +36,8 @@ struct XcodeRunTests {
         }
     }
     @Test func pickerStateMustNameTheUUIDSelectedSimulatorExactlyOnce() {
-        func entry(_ title: String, active: Bool = false, simulator: Bool = true, platform: String = "com.apple.platform.iphonesimulator") -> BridgeValue {
-            .object(["displayTitle": .string(title), "isActive": .bool(active), "isSimulator": .bool(simulator), "isGenericDevice": .bool(false), "platformIdentifier": .string(platform)])
+        func entry(_ title: String, active: Bool = false, eligible: Bool = true, simulator: Bool = true, platform: String = "com.apple.platform.iphonesimulator") -> BridgeValue {
+            .object(["displayTitle": .string(title), "isActive": .bool(active), "isEligible": .bool(eligible), "isSimulator": .bool(simulator), "isGenericDevice": .bool(false), "platformIdentifier": .string(platform)])
         }
         func list(_ entries: [BridgeValue], scheme: String = "ExampleApp", active: String = "QA iPhone") -> BridgeValue {
             .object(["activeSchemeName": .string(scheme), "activeDestinationDisplayTitle": .string(active), "destinations": .array(entries)])
@@ -46,6 +49,10 @@ struct XcodeRunTests {
         #expect(!XcodeRunVerification.destinationMatches(list([entry("QA iPhone"), entry("UI iPhone", active: true)], active: "UI iPhone"), scheme: "ExampleApp", title: "QA iPhone", isError: false))
         #expect(!XcodeRunVerification.destinationMatches(list([entry("QA iPhone", active: true), entry("QA iPhone")]), scheme: "ExampleApp", title: "QA iPhone", isError: false))
         #expect(!XcodeRunVerification.destinationMatches(list([entry("QA iPhone", active: true, simulator: false, platform: "com.apple.platform.iphoneos")]), scheme: "ExampleApp", title: "QA iPhone", isError: false))
+        #expect(!XcodeRunVerification.destinationMatches(list([entry("QA iPhone", active: true, eligible: false)]), scheme: "ExampleApp", title: "QA iPhone", isError: false))
+        var unknownKind = entry("QA iPhone", active: true).object ?? [:]
+        unknownKind.removeValue(forKey: "isGenericDevice")
+        #expect(!XcodeRunVerification.destinationMatches(list([.object(unknownKind)]), scheme: "ExampleApp", title: "QA iPhone", isError: false))
     }
     @Test func buildIssuesKeepXcodeLocationsAndMessages() {
         let entries: [BridgeValue] = [

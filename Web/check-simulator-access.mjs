@@ -45,6 +45,105 @@ for(const config of [
  p.call=async()=>{calls++;return await new Promise(resolve=>complete=resolve);};
  const first=p.connectSelected();await p.connectSelected();assert.equal(calls,1);p.generation++;p.loading=false;complete({activity:null});await first;assert.equal(p.attached,false);assert.equal(p.session,null);
 }
+// Disconnect must cancel an attach before the native reply is available.
+{
+ const p=panel(),node=()=>({textContent:'',hidden:false});
+ Object.assign(p,{config:{workspaceSelected:true,devices:[{id:'device',state:'Booted'}]},selectedDeviceID:'device',image:node(),canvas:node(),title:node(),detail:node()});
+ let completeAttach;
+ const operations=[];
+ p.call=async op=>{
+  operations.push(op);
+  if(op==='simulator_ui_attach')return await new Promise(resolve=>completeAttach=resolve);
+ };
+ const connecting=p.connectSelected();
+ await p.disconnectViewer();
+ assert.deepEqual(operations,['simulator_ui_attach','simulator_ui_detach']);
+ completeAttach({activity:null});
+ await connecting;
+ assert.equal(p.attached,false);
+ assert.equal(p.session,null);
+}
+// A reconnect must wait for detach to finish before reusing the viewer ID.
+{
+ const p=panel(),node=()=>({textContent:'',hidden:false});
+ Object.assign(p,{attached:true,config:{workspaceSelected:true,devices:[{id:'device',name:'Fixture',runtime:'iOS 27',state:'Booted'}]},selectedDeviceID:'device',image:node(),canvas:node(),title:node(),detail:node(),model:()=> 'Fixture'});
+ let completeDetach;
+ const operations=[];
+ p.call=async op=>{
+  operations.push(op);
+  if(op==='simulator_ui_detach')return await new Promise(resolve=>completeDetach=resolve);
+  if(op==='simulator_ui_attach')return{activity:null};
+  if(op==='simulator_ui_viewer_heartbeat')return{session:{id:'replacement',deviceID:'device'}};
+  if(op==='simulator_ui_masks')return null;
+ };
+ const disconnecting=p.disconnectViewer(),reconnecting=p.connectSelected();
+ assert.deepEqual(operations,['simulator_ui_detach']);
+ completeDetach();
+ await Promise.all([disconnecting,reconnecting]);
+ assert.equal(p.session?.id,'replacement');
+ assert.equal(p.title.textContent,'Fixture');
+}
+// Disconnect releases command state even while the old native response is outstanding.
+{
+ const p=panel(),node=()=>({textContent:'',hidden:false});
+ Object.assign(p,{attached:true,visible:true,session:{id:'original',deviceID:'device'},frame:{revision:1},inputSource:'apple',touch:{ready:false},image:node(),canvas:node(),title:node(),detail:node(),blocked:()=>false,prepareTouch:async()=>{}});
+ let completeCommand;
+ p.call=async op=>{
+  if(op==='simulator_ui_viewer_action')return await new Promise(resolve=>completeCommand=resolve);
+ };
+ const command=p.command({type:'home'});
+ assert.equal(p.acting,true);
+ p.keyboardSending=true;
+ await p.disconnectViewer();
+ assert.equal(p.acting,false);
+ assert.equal(p.inputSuspended,false);
+ assert.equal(p.manualActivityID,null);
+ p.session={id:'replacement',deviceID:'device'};
+ assert.equal(p.canAcceptKeyboard(),false);
+ completeCommand({id:'accepted'});
+ assert.equal(await command,false);
+ assert.equal(p.acting,false);
+}
+// A late installation response cannot reset a replacement viewer or its pending action.
+{
+ const p=panel(),node=()=>({textContent:'',hidden:false});
+ Object.assign(p,{attached:true,visible:true,session:{id:'original',deviceID:'device'},frame:{revision:1},image:node(),canvas:node(),title:node(),detail:node(),blocked:()=>false});
+ let completeInstall;
+ const later=[];
+ p.tool=async name=>{
+  assert.equal(name,'install_simulator_app');
+  return await new Promise(resolve=>completeInstall=resolve);
+ };
+ for(const operation of ['wait','heartbeat','refresh','capture'])p[operation]=async()=>{later.push(operation);};
+ const installing=p.install();
+ await p.disconnectViewer();
+ const frame={revision:2};
+ Object.assign(p,{session:{id:'replacement',deviceID:'other'},frame,acting:true});
+ completeInstall({id:'accepted-install'});
+ await installing;
+ assert.deepEqual(later,[]);
+ assert.equal(p.acting,true);
+ assert.equal(p.frame,frame);
+}
+// A stale mask failure cannot change the phase of a disconnected viewer.
+{
+ const p=panel(),node=()=>({textContent:'',hidden:false});
+ Object.assign(p,{config:{workspaceSelected:true,devices:[{id:'device',name:'Fixture',runtime:'iOS 27',state:'Booted'}]},selectedDeviceID:'device',image:node(),canvas:node(),title:node(),detail:node(),model:()=> 'Fixture'});
+ let rejectMasks,requestedMasks;
+ const masksRequested=new Promise(resolve=>requestedMasks=resolve);
+ p.call=async op=>{
+  if(op==='simulator_ui_attach')return{activity:null};
+  if(op==='simulator_ui_viewer_heartbeat')return{session:{id:'session',deviceID:'device'}};
+  if(op==='simulator_ui_masks')return await new Promise((_resolve,reject)=>{rejectMasks=reject;requestedMasks();});
+ };
+ const connecting=p.connectSelected();
+ await masksRequested;
+ await p.disconnectViewer();
+ rejectMasks(new Error('noSession'));
+ await connecting;
+ assert.equal(p.phase,'idle');
+ assert.equal(p.session,null);
+}
 // A click can arrive during preloading. It shares discovery and cannot attach after collapse.
 for(const visible of [true,false]){
  const p=panel(),connected=[];let release,discoveries=0;

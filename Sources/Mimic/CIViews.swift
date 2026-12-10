@@ -159,7 +159,7 @@ struct CISection: View {
 
     private var memberSearch: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField(text("ci.tracking.search"), text: self.$userQuery).textFieldStyle(.roundedBorder).mimicInput()
+            TextField(text("ci.tracking.search"), text: self.$userQuery).mimicRoundedInput()
                 .accessibilityLabel(text("ci.tracking.search")).accessibilityIdentifier("ci.tracking.search")
                 .onChange(of: self.userQuery) { _, query in self.state.searchUsers(query) }
             if self.state.searching { ProgressView().controlSize(.small) }

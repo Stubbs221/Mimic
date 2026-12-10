@@ -10,7 +10,8 @@ import Testing
 
 @MainActor struct CIRepairWorkflowTests {
     /// Injected xcresult facts exercise the native workflow without Xcode, real CI or the fixed user branch.
-    @Test func chat537RemainsVerifiedAcrossThreeFedorImportsThen254ResultsPublishOneCommit() async throws {
+    @Test(arguments: [BootstrapPlatform.ios, .tvos])
+    func chat537RemainsVerifiedAcrossThreeFedorImportsThen254ResultsPublishOneCommit(platform: BootstrapPlatform) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("CIRepairAcceptance-" + UUID().uuidString)
         let checkout = root.appendingPathComponent("checkout"), storage = root.appendingPathComponent("storage"), remote = root.appendingPathComponent("remote.git")
         let suite = UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
@@ -39,16 +40,16 @@ import Testing
         var session = CIRepairSession(snapshot: snapshot, mode: .repairAndPush, jobs: jobs, profileRevision: nil, owner: owner)
         session.source = .init(projectID: 1, branch: "feature/source", headSHA: head, repositoryURL: remote.path)
         session.worktree = root.appendingPathComponent("repair").path; session.stage = "verification"
-        session.mappings = ["Chat", "Fedor"].map { CILocalJob(name: $0, platform: .ios, workspace: "App.xcworkspace", scheme: $0, configuration: "Debug", testPlan: "tests.xctestplan", configurationPaths: ["ci.yml"], inputPaths: [$0]) }
+        session.mappings = ["Chat", "Fedor"].map { CILocalJob(name: $0, platform: $0 == "Fedor" ? platform : .ios, workspace: "App.xcworkspace", scheme: $0, configuration: "Debug", testPlan: "tests.xctestplan", configurationPaths: ["ci.yml"], inputPaths: [$0]) }
         let repairGit = CIRepairGit(); try await repairGit.prepare(session)
         var project = ProjectContext(path: session.worktree!, branch: "(detached)", commit: head)
         project.appleTarget = original.appleTarget; project.developerDirectory = original.developerDirectory
         let destination = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
-        func records(_ scheme: String, count: Int) throws -> [BuildActivity] {
+        func records(_ scheme: String, count: Int, platform: BootstrapPlatform = .ios) throws -> [BuildActivity] {
             let revision = try SourceRevisionReader.capture(path: project.path)
             var provenance = SourceProvenance(admitted: revision); provenance.started = revision; provenance.finished = revision; provenance.stability = "unchangedObserved"
             let tests = (0..<count).map { BuildTest(id: scheme + "Tests/Fixture/test\($0)", target: scheme + "Tests", className: "Fixture", name: "test\($0)") }
-            var parameters = BuildParameters(scheme: scheme, destinationID: destination, platform: .ios, testPlan: "tests"); parameters.intent = .catalogue
+            var parameters = BuildParameters(scheme: scheme, destinationID: destination, platform: platform, testPlan: "tests"); parameters.intent = .catalogue
             var catalogue = BuildActivity(project: project, parameters: parameters, source: "Fixture")
             catalogue.status = .succeeded; catalogue.sourceProvenance = provenance; catalogue.selectedDeveloperDirectory = project.developerDirectory; catalogue.owner = owner; catalogue.workflowID = session.id.uuidString
             catalogue.testCatalogue = .init(project: project, developerDirectory: project.developerDirectory!, parameters: parameters, tests: tests)
@@ -74,17 +75,21 @@ import Testing
         }
         let (first, firstBridge) = try launch(); try first.ciRepair.save(session)
         let chatResult = try await firstBridge.ciRepairRequest(.init(method: "record_ci_repair", parameters: ["sessionID": .string(session.id.uuidString), "jobID": .number(1), "activityIDs": .array([.string(chat[1].id.uuidString)])], threadID: owner))
-        #expect(chatResult["stage"] != .string("blocked"))
+        try #require(chatResult["stage"] != .string("blocked"), Comment(rawValue: chatResult["code"].string ?? "Chat verification failed"))
         session = try first.ciRepair.store.load(session.id); first.stopAndExit()
         #expect(session.verifications.first?.passed == 537)
         for file in ["BillingStatement", "ProductOffer", "SubscriptionPage"] { try "import UnitTestsFoundation\nfixture\n".write(toFile: project.path + "/Fedor/" + file + ".swift", atomically: true, encoding: .utf8) }
-        let fedor = try records("Fedor", count: 254); try history.save(chat + [failed] + fedor)
+        let fedor = try records("Fedor", count: 254, platform: platform)
+        let otherPlatform = try records("Fedor", count: 255, platform: platform == .ios ? .tvos : .ios)
+        try history.save(chat + [failed] + fedor + otherPlatform)
         let (second, secondBridge) = try launch(); defer { second.stopAndExit() }
         session.stage = "verification"; try second.ciRepair.save(session)
-        let fedorResult = try await secondBridge.ciRepairRequest(.init(method: "record_ci_repair", parameters: ["sessionID": .string(session.id.uuidString), "jobID": .number(2), "activityIDs": .array([.string(fedor[1].id.uuidString)])], threadID: owner))
-        #expect(fedorResult["stage"] != .string("blocked"))
+        let wrongPlatformResult = try await secondBridge.ciRepairRequest(.init(method: "record_ci_repair", parameters: ["sessionID": .string(session.id.uuidString), "jobID": .number(2), "activityIDs": .array([.string(otherPlatform[1].id.uuidString)])], threadID: owner))
+        #expect(wrongPlatformResult["code"] == .string("verificationRequired"))
+        let fedorResult = try await secondBridge.ciRepairRequest(.init(method: "record_ci_repair", parameters: ["sessionID": .string(session.id.uuidString), "jobID": .number(2), "stage": .string("verification"), "activityIDs": .array([.string(fedor[1].id.uuidString)])], threadID: owner))
+        try #require(fedorResult["stage"] != .string("blocked"), Comment(rawValue: fedorResult["code"].string ?? "Fedor verification failed"))
         let result = try await secondBridge.ciRepairRequest(.init(method: "publish_ci_repair", parameters: ["sessionID": .string(session.id.uuidString)], threadID: owner))
-        #expect(result["stage"] == .string("pushed"))
+        try #require(result["stage"] == .string("pushed"), Comment(rawValue: result["code"].string ?? "Publication failed"))
         let saved = try second.ciRepair.store.load(session.id)
         #expect(saved.verifications.map(\.passed).sorted() == [254, 537])
         #expect(saved.verifications.first { $0.jobID == 1 }?.activityIDs == [chat[1].id])
@@ -133,7 +138,7 @@ import Testing
         #expect(model.builds.records.isEmpty && model.records.isEmpty)
     }
 
-    @Test func researchCannotGrantTVOSOrBroadenTheSelectedJob() async throws {
+    @Test func researchCannotMapAJobOutsideTheProfileWorkspace() async throws {
         let (root, model, integration, session, defaults, suite) = try fixture(.repairAndPush)
         defer { model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
         let mapping = CILocalJob(name: "unit-test-fedor", platform: .tvos, workspace: "App.xcworkspace", scheme: "Fedor", configuration: "Debug", testPlan: "tests.xctestplan", configurationPaths: ["ci.yml"])

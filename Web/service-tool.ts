@@ -126,6 +126,7 @@ export class ServiceToolPanel {
   this.runButton.className='primary service-run';
   this.extraButton=this.button(t('service.extra'),()=>this.showExtra());
   this.extraButton.className='service-extra';
+  this.extraButton.setAttribute('aria-label',t('service.extra'));
   this.resultButton=this.button(t('service.result'),()=>this.showResult());
   this.resultButton.className='service-result';
   this.status.setAttribute('role','status');
@@ -209,7 +210,7 @@ export class ServiceToolPanel {
    editor.type=field.secret?'password':field.kind==='boolean'?'checkbox':'text';
    editor.autocomplete='off'; editor.spellcheck=false;
    if (field.kind==='integer') editor.inputMode='numeric';
-   if (field.kind==='datetime') { editor.placeholder='ISO 8601'; setTooltip(editor, this.t('service.dateHelp')); }
+   if (field.kind==='datetime') { editor.placeholder=this.t('service.date.empty'); setTooltip(editor, this.t('service.dateHelp')); }
    input=editor;
   }
   input.id='service-field-'+crypto.randomUUID();
@@ -404,7 +405,7 @@ export class ServiceToolPanel {
   this.recoverButton.textContent=this.t(this.recovery?.present?'service.openEnvironment':'service.addEnvironment');
   this.runButton.hidden=showResult;
   this.runButton.disabled=this.pending || !!validation;
-  this.runButton.textContent=action?.title??this.t('service.run');
+  this.runButton.textContent=this.pending?this.t('service.pending'):action?.title??this.t('service.run');
   setTooltip(this.runButton, this.pending ? this.t('service.pending') : validation);
   this.extraButton.hidden=!action || showResult || (!missing && this.extraFields().length===0);
   this.extraButton.disabled=this.pending;
@@ -417,20 +418,33 @@ export class ServiceToolPanel {
   this.fields.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select').forEach(field=>{field.disabled=this.pending;});
   this.outcome.hidden=!showResult;
   if (showResult && result) {
-   this.outcomeStatus.textContent=this.t('service.'+result.phase);
-   this.outcomeContext.textContent=this.contextLabel(result);
-   setTooltip(this.outcome, [this.outcomeStatus.textContent,this.outcomeContext.textContent].join(' · '));
+   this.outcome.dataset.phase=result.phase;
+   this.outcomeStatus.textContent=this.t(result.phase==='unknown'?'service.unknown.short':'service.'+result.phase);
+   this.outcomeContext.textContent=result.phase==='unknown'?this.t('service.unknown.secondary'):this.contextLabel(result);
+   setTooltip(this.outcome, [this.t('service.'+result.phase),this.contextLabel(result)].filter(Boolean).join(' · '));
   }
-  this.status.textContent=this.pending?this.t('service.pending'):missing || showResult?'':validation;
+  this.status.textContent=this.pending||missing||showResult?'':validation;
   this.status.hidden=!this.status.textContent;
  }
 
- private dialog(title:string) {
+ private dialog(title:string,wide=false) {
   this.popup?.remove();
-  const dialog=node('dialog','','service-dialog'),heading=node('div','','service-actions');
+  const opener=document.activeElement;
+  const dialog=node('dialog','','service-dialog'),heading=node('div','','service-dialog-heading');
+  if(wide)dialog.classList.add('service-dialog-wide');
   dialog.setAttribute('aria-label',title);
   dialog.onkeydown=event=>{if(event.key==='Escape')event.stopPropagation();};
-  heading.append(node('strong',title),this.button(this.t('close'),()=>dialog.close()));
+  const close=this.button(this.t('chrome.close'),()=>dialog.close());
+  close.className='quiet';
+  heading.append(node('h2',title),close);
+  dialog.addEventListener('close',()=>{
+   if(this.popup!==dialog)return;
+   const focus=document.activeElement;
+   this.popup=null;
+   dialog.remove();
+   if((!focus||focus===document.body||dialog.contains(focus))&&opener instanceof HTMLElement&&
+      opener.isConnected&&!opener.matches(':disabled'))opener.focus({preventScroll:true});
+  },{once:true});
   dialog.append(heading);
   document.body.append(dialog);
   dialog.showModal();
@@ -442,6 +456,7 @@ export class ServiceToolPanel {
   const action=this.currentAction(),variant=this.currentVariant();
   if (!action || !variant || this.pending) return;
   const dialog=this.dialog(this.t('service.extra'));
+  dialog.append(node('p',[action.title,this.uid.value.trim()?'UID '+this.uid.value.trim():''].filter(Boolean).join(' · '),'service-dialog-context'));
   if (action.hint) dialog.append(node('p',action.hint));
   const fields=this.config?.context.namespace?this.extraFields():variant.fields;
   for (const field of fields) dialog.append(this.editor(field));
@@ -449,8 +464,11 @@ export class ServiceToolPanel {
 
  private showRecent() {
   const dialog=this.dialog(this.t('service.recent'));
-  for (const item of this.config?.state.recent??[]) {
-   dialog.append(this.button(item.uid+' · '+item.contact,()=>{
+  const recent=this.config?.state.recent??[];
+  const list=node('div','','service-dialog-list');
+  if(!recent.length)list.append(node('p',this.t('service.recent.empty')));
+  for (const item of recent) {
+   const pick=this.button([item.uid,item.contact].filter(Boolean).join(' · '),()=>{
     this.uid.value=item.uid;
     if (item.contact && !item.contact.includes('@')) {
      for (const action of this.definition.actions) for (const variant of action.variants) {
@@ -460,8 +478,11 @@ export class ServiceToolPanel {
     dialog.close();
     this.buildForm();
     this.scheduleSave();
-   }));
+   });
+   pick.className='quiet';
+   list.append(pick);
   }
+  dialog.append(list);
   const clear=this.button(this.t('service.clearRecent'),()=>{void this.save(true);dialog.close();});
   clear.disabled=!this.config?.state.recent?.length;
   dialog.append(clear);
@@ -470,9 +491,16 @@ export class ServiceToolPanel {
  private showResult() {
   const result=this.result;
   if (!result) return;
-  const dialog=this.dialog(this.t('service.result')),body=node('pre'),reveal=node('input');
+  const hasSecrets=!!result.secretPayload||JSON.stringify(maskServiceSecrets(result.data))!==JSON.stringify(result.data);
+  const dialog=this.dialog(this.t(hasSecrets?'service.result.secret':'service.result'),true),body=node('pre'),reveal=node('input');
+  const copyStatus=node('span','','service-copy-status');
+  copyStatus.setAttribute('role','status');
+  const copyValue=async(value:string)=>{
+   try{await navigator.clipboard.writeText(value);copyStatus.textContent=this.t('service.copied');}
+   catch{copyStatus.textContent=this.t('service.copy.failed');}
+  };
   reveal.type='checkbox';
-  const label=node('label',this.t('service.reveal'));
+  const label=node('label',this.t('service.reveal'),'service-dialog-reveal');
   label.prepend(reveal);
   dialog.append(node('p',this.contextLabel(result)),node('p',[this.t('service.'+result.phase),result.namespace].filter(Boolean).join(' · ')));
   if (result.subscriptionID) dialog.append(node('p',this.t('service.subscriptionID')+': '+result.subscriptionID));
@@ -482,7 +510,7 @@ export class ServiceToolPanel {
    if (!raw) continue;
    const hidden=result.secretPayload || secretKey(key);
    const row=node('div','','service-actions'),value=node('span',hidden?'••••••':raw);
-   const copy=this.button(this.t('service.copy'),()=>void navigator.clipboard.writeText(raw));
+   const copy=this.button(this.t('service.copy'),()=>void copyValue(raw));
    if (hidden) sensitive.push({value,copy,raw});
    row.append(node('span',key),value,copy); dialog.append(row);
   }
@@ -495,7 +523,10 @@ export class ServiceToolPanel {
    }
   };
   reveal.onchange=paint;
-  dialog.append(label,body,this.button(this.t('service.copyJSON'),()=>void navigator.clipboard.writeText(json())));
+  if(hasSecrets)dialog.append(label);
+  const actions=node('div','','service-actions');
+  actions.append(this.button(this.t('service.copyJSON'),()=>void copyValue(json())),copyStatus);
+  dialog.append(body,actions);
   paint();
  }
 }

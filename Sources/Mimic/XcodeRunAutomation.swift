@@ -6,6 +6,8 @@
 import Foundation
 import MimicCore
 
+struct XcodeRunCancelledBeforeLaunch: Error, Sendable { }
+
 /// Bounded evidence of the native Run step that failed. The activity keeps `code`; `summary` goes to its diagnostic log.
 struct XcodeRunFailure: Error, Sendable, Equatable {
     let step: String
@@ -13,11 +15,13 @@ struct XcodeRunFailure: Error, Sendable, Equatable {
     let detail: String
     /// Xcode returned a definitive build failure: the outcome is known, and `issues` holds its compiler messages.
     let buildFailed: Bool
+    let launchPrevented: Bool
     let issues: String
-    init(step: String, code: BuildError, detail: String, buildFailed: Bool = false, issues: String = "") {
+    init(step: String, code: BuildError, detail: String, buildFailed: Bool = false, launchPrevented: Bool = false, issues: String = "") {
         self.step = step; self.code = code; self.buildFailed = buildFailed
         self.detail = String(DiagnosticText.clean(detail).replacingOccurrences(of: "\n", with: " ").prefix(480))
         self.issues = DiagnosticText.bounded(issues, limit: 256 * 1024).text
+        self.launchPrevented = launchPrevented
     }
     var summary: String { "Xcode Run \(buildFailed ? "failed" : "was not confirmed") at \(step) [\(code.rawValue)]; Xcode diagnostic: \(detail)" }
     var diagnostic: XcodeRunDiagnostic {
@@ -179,12 +183,6 @@ actor XcodeRunAutomation {
             throw XcodeRunFailure(step: "automation.requireIdle", code: .configuration, detail: "Unexpected reply \(result)")
         }
     }
-    func stopOwnedDebug(_ target: Target, actionID: String) throws {
-        _ = try execute(target, step: "stopOwnedDebug", body: """
-        if id of last scheme action result of selectedWorkspace is not \(try literal(actionID)) then error "Action replaced" number -2700
-        stop selectedWorkspace
-        """)
-    }
     /// A changed scheme invalidates launch; the owner must explicitly request another run.
     /// Xcode 26.5 and 27 never report the active run destination to scripting, so this confirms the exact simulator
     /// is still offered once; the 26.5 `debug` command names it by UUID and Xcode 27 verifies the picker through MCP.
@@ -204,8 +202,9 @@ actor XcodeRunAutomation {
         """)
     }
     /// BuildProject already succeeded in this workspace; `debug` preserves Xcode's Run configuration and LLDB.
-    func debugWithoutBuilding(_ target: Target) throws -> String {
+    func debugWithoutBuilding(_ target: Target, authorize: @MainActor @Sendable () async throws -> Void) async throws -> String {
         try verify(target)
+        try await authorize()
         let result = try execute(target, step: "debug", body: """
         set actionResult to debug selectedWorkspace scheme \(try literal(target.scheme)) run destination specifier \(try literal("platform=iOS Simulator,id=" + target.destinationID)) skip building true
         return id of actionResult

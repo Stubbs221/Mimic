@@ -129,10 +129,11 @@ private struct AIUsageProviderView: View {
                 Spacer(minLength: 4)
                 self.warning(state)
             }
-            AIUsageMeter(provider: self.provider, fraction: remaining.map { $0 / 100 }, pace: state)
-                .mimicHelp(self.tooltip(state))
-                .accessibilityLabel(text("usage.period." + period.rawValue))
-                .accessibilityValue(self.remainingText(remaining) + " · " + self.tooltip(state))
+            if let window, let summary = AICompactWindowSummary(window: window, snapshotStale: state == .stale, now: self.usage.currentDate) {
+                AIUsageMeterControl(provider: self.provider, summary: summary, now: self.usage.currentDate)
+            } else {
+                AIUsageMeter(provider: self.provider, fraction: nil, pace: .unavailable).accessibilityHidden(true)
+            }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(self.remainingText(remaining)).mimicFont(.caption).monospacedDigit()
                 Spacer(minLength: 4)
@@ -144,7 +145,7 @@ private struct AIUsageProviderView: View {
                 }
             }
             if state == .stale { Text(text("usage.stale")).mimicFont(.caption).foregroundStyle(.secondary) }
-        }.accessibilityElement(children: .combine)
+        }.accessibilityElement(children: .contain)
     }
     private func remainingText(_ remaining: Double?) -> String {
         remaining.map { "\(Int($0.rounded()))% " + text("usage.remaining") } ?? text("usage.unavailable")
@@ -181,6 +182,42 @@ private struct AIUsageProviderView: View {
 }
 
 // MARK: - Reported balance and pacing
+
+/// The compact graph and the meter remain independent keyboard controls.
+struct AIUsageMeterControl: View {
+    let provider: AIProvider
+    let summary: AICompactWindowSummary
+    let now: Date
+    @State private var showingHelp = false
+    private var theme = MimicTheme()
+
+    var body: some View {
+        Button {
+            self.showingHelp.toggle()
+        } label: {
+            AIUsageMeter(provider: self.provider, fraction: self.summary.fraction, pace: self.summary.pace)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).background(PanelControlRegion())
+        .accessibilityIdentifier("usage.meter." + self.provider.rawValue + "." + self.summary.id.rawValue)
+        .accessibilityLabel(self.summary.title)
+        .accessibilityValue(self.summary.tooltip)
+        .mimicHelp(self.summary.tooltip)
+        .popover(isPresented: self.$showingHelp, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(self.summary.title).mimicFont(.heading)
+                Text(self.summary.forecast).mimicForeground(.muted)
+                Text(self.summary.window.resetsAt == nil ? text("usage.reset.unknown") : text("usage.reset") + " " + self.summary.resetText(now: self.now))
+                    .mimicForeground(.muted)
+                if self.summary.pace.tick != nil { Text(text("usage.compact.paceMarker")).mimicForeground(.muted) }
+            }.mimicFont(.caption).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(12).frame(width: 300)
+                .background(self.theme.color(.surface))
+                .accessibilityIdentifier("usage.meter.help")
+                .onExitCommand { self.showingHelp = false }
+        }
+    }
+}
 
 /// The fill is the reported balance. The marker locates an even rate of use on the same track.
 struct AIUsageMeter: View {

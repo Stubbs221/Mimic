@@ -8,6 +8,19 @@ extension MimicIntegration {
     /// Private UI operations do not expose drafts or terminal traffic to model-visible results.
     func panelRequest(_ request: MimicBridgeRequest) async throws -> BridgeValue {
         guard let threadID = request.threadID else { throw failure("context") }
+        if request.method == PanelBridge.refreshAIUsageTool {
+            guard Set(request.parameters.keys) == ["providers", "manual"],
+                  case let .bool(manual) = request.parameters["manual"],
+                  let ids = request.parameters["providers"]?.array, !ids.isEmpty, ids.count <= AIProvider.allCases.count,
+                  self.layoutStore.load(OpenCodeMimic.panelSurface(threadID: threadID)).blocks.contains(.ai) else {
+                throw failure("arguments")
+            }
+            let providers = ids.compactMap { $0.string.flatMap(AIProvider.init(rawValue:)) }
+            guard Set(providers).count == ids.count else { throw failure("arguments") }
+            if manual { self.model.aiUsage.refreshUsage(providers: providers) }
+            else { for provider in providers { self.model.aiUsage.refreshIfNeeded(provider) } }
+            return .object(["accepted": .bool(true)])
+        }
         if request.method == "panel_macro_preview" {
             let keys = Set(request.parameters.keys)
             guard !threadID.hasPrefix(OpenCodeMimic.threadPrefix),
@@ -23,8 +36,8 @@ extension MimicIntegration {
             } else {
                 guard let source, source.path == request.parameters["checkout"]?.string,
                       source.branch == request.parameters["branch"]?.string,
-                      let profile = model.activeProfile, profile.id == request.parameters["profileID"]?.string,
-                      let pilot = model.macroPilotPreview(for: source) else { throw failure("context") }
+                      let pilot = model.macroPilotPreview(for: source),
+                      pilot.pilotProfileID == request.parameters["profileID"]?.string else { throw failure("context") }
                 preview = pilot
             }
             let bytes = try JSONEncoder().encode(BridgeValue.object(value))
@@ -34,12 +47,12 @@ extension MimicIntegration {
             if preview.state.live, [.launch, .confirmPush, .resume].contains(command.operation), command.live != true {
                 var snapshot = preview.state
                 snapshot.message = "Переподключите Mimic в Codex, чтобы открыть обзор реального запуска."
-                return try BridgeValue.encode(snapshot)
+                return try snapshot.panelPayload()
             }
             if [.launch, .alwaysOn].contains(command.operation), command.macroID == MacroPreviewModel.profileMacroID,
                preview.state.profileBootstrap, source == nil { throw failure("context") }
             preview.apply(command, source: source)
-            return try BridgeValue.encode(preview.state)
+            return try preview.state.panelPayload()
         }
         if ["panel_prepare_ci_request", "panel_ci_delivery", "panel_ci_delivery_result", "panel_ci_control"].contains(request.method) { return try await panelCIRequest(request) }
         if request.method == "panel_profile_control" {
@@ -169,6 +182,11 @@ extension MimicIntegration {
             }
             let current = try expected(p["context"] ?? .null, threadID: threadID)
             if branch == current.branch { return .object(["unchanged": .bool(true)]) }
+            if !model.builds.queueHistoryReady {
+                try await model.builds.recoverQueueHistory()
+                try Task.checkCancellation()
+                guard try expected(p["context"] ?? .null, threadID: threadID) == current else { throw failure("context") }
+            }
             let op = try model.startBranchSwitch(branch, project: current, requestID: id, threadID: threadID)
             return Self.branchMetadata(op)
         case "panel_preview_generator", "panel_generate":

@@ -142,8 +142,22 @@ public enum MimicSocket {
             offset += count
         }
     }
-    /// Blocking socket operations stay off the UI actor. A disconnected caller never repeats a mutation.
-    @concurrent public static func call(_ request: MimicBridgeRequest, path: String = MimicSocket.path) async throws -> MimicBridgeReply {
+    /// Blocking socket operations run on Dispatch so slow peers cannot occupy Swift's cooperative executor.
+    fileprivate static func blockingIO<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
+
+    /// One call opens one connection. A disconnected caller never repeats a mutation.
+    public static func call(_ request: MimicBridgeRequest, path: String = MimicSocket.path) async throws -> MimicBridgeReply {
+        try Task.checkCancellation()
+        return try await blockingIO { try exchange(request, path: path) }
+    }
+
+    private static func exchange(_ request: MimicBridgeRequest, path: String) throws -> MimicBridgeReply {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw MimicBridgeError.unavailable }
         defer { close(fd) }
@@ -192,7 +206,7 @@ public enum MimicSocket {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.fd == fd else { return }
                 let client = accept(fd, nil, nil)
                 guard client >= 0 else { return }
                 var uid: uid_t = 0, gid: gid_t = 0
@@ -214,10 +228,10 @@ public enum MimicSocket {
         self.source?.cancel(); self.source = nil; self.fd = -1
         try? FileManager.default.removeItem(atPath: self.path)
     }
-    @concurrent private static func serve(_ fd: Int32, handler: @MainActor @Sendable (MimicBridgeRequest) async -> MimicBridgeReply) async {
+    private static func serve(_ fd: Int32, handler: @MainActor @Sendable (MimicBridgeRequest) async -> MimicBridgeReply) async {
         defer { close(fd) }
         do {
-            let request = try JSONDecoder().decode(MimicBridgeRequest.self, from: MimicSocket.receive(fd))
+            let request = try await MimicSocket.blockingIO { try JSONDecoder().decode(MimicBridgeRequest.self, from: MimicSocket.receive(fd)) }
             let compatible = request.version == 3 || request.version == 2 && ["prepare_development_update", "get_development_update_state"].contains(request.method)
             let reply: MimicBridgeReply
             if !compatible { reply = .init(id: request.id, error: "unsupportedVersion") }
@@ -225,7 +239,7 @@ public enum MimicSocket {
                 // Internal IPC only: no model/tool registration and no native app-state work.
                 reply = .init(id: request.id, result: .object(["version": .number(3)]))
             } else { reply = await handler(request) }
-            try MimicSocket.send(JSONEncoder().encode(reply), to: fd)
+            try await MimicSocket.blockingIO { try MimicSocket.send(JSONEncoder().encode(reply), to: fd) }
         } catch { /* A malformed/disconnected peer is isolated from other clients and app state. */ }
     }
 }

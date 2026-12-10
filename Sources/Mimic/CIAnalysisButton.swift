@@ -7,9 +7,10 @@ import AppKit
 import SwiftUI
 import MimicCore
 
-/// Delivers the captured CI request to an active panel in the selected chat.
+/// Delivers a pinned CI request to a connected panel or opens a Codex draft for manual sending.
 struct CIAnalysisButton: View {
     let model: TaskCoordinator
+    @ObservedObject var coordinator: CIRepairCoordinator
     let summary: CICompactSummary
     var mode: CIRequestMode = .repairAndPush
     var compact = true
@@ -21,10 +22,13 @@ struct CIAnalysisButton: View {
     @Environment(\.mimicTextScale) private var textScale
     private var theme = MimicTheme()
     private var activeSession: CIRepairSession? {
-        guard let session = self.model.ciRepair.latest(for: self.summary), !session.finished else { return nil }
+        guard let session = self.coordinator.latest(for: self.summary), !session.finished else { return nil }
         return session
     }
     private var labelKey: String {
+        if self.activeSession?.awaitingDraft == true, self.retry || self.compact {
+            return self.retry ? "ci.repair.openDraft" : "ci.repair.resume"
+        }
         if self.retry { return self.activeSession?.blockerCode == "delivery" ? "ci.repair.checkConnection" : "ci.repair.resume" }
         if self.compact, let session = self.activeSession {
             return session.sending ? "ci.analysis.sendingCompact" : session.canResume ? "ci.repair.resume" : "stop"
@@ -58,7 +62,7 @@ struct CIAnalysisButton: View {
                     Text(self.summary.branch).mimicFont(.caption).foregroundStyle(.secondary)
                     if let failure { Text(failure).mimicForeground(.warning) }
                     ForEach(self.panels) { panel in Button(panel.title) { self.deliver(to: panel.id) }.buttonStyle(BootstrapControlStyle()) }
-                    if self.panels.isEmpty { Button(text("ci.repair.checkConnection")) { self.chooseRecipient() }.buttonStyle(BootstrapControlStyle()) }
+                    if self.panels.isEmpty { Button(text("ci.repair.openDraft")) { self.deliver(to: nil) }.buttonStyle(BootstrapControlStyle()) }
                 }.mimicFont(.body).padding(16).frame(width: 360, alignment: .leading)
             }
     }
@@ -69,26 +73,42 @@ struct CIAnalysisButton: View {
                 CIAnalysisSparkles().frame(width: 14 * self.textScale, height: 14 * self.textScale)
                 Text(text(self.labelKey)).mimicFont(.caption, weight: .semibold).fixedSize()
             }.foregroundStyle(self.theme.color(.accent))
-                .frame(width: self.compact ? (self.textScale > 1 ? 78 : 84) * self.textScale : nil, height: 28 * self.textScale)
-                .padding(.horizontal, self.compact ? 0 : 8)
+                .padding(.horizontal, self.compact ? 6 * self.textScale : 8)
+                .frame(minWidth: self.compact ? (self.textScale > 1 ? 78 : 84) * self.textScale : nil)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 28 * self.textScale)
                 .background(self.compact && self.theme.retro ? .clear : self.theme.color(.accent).opacity(0.12),
                             in: RoundedRectangle(cornerRadius: self.theme.retro ? 0 : 10))
         }
     }
 
     private func chooseRecipient() {
-        self.panels = self.model.ciRepair.availablePanels(checkout: self.summary.checkout)
-        self.failure = self.panels.isEmpty ? text("ci.repair.noPanel") : nil
-        if self.panels.count == 1 { self.deliver(to: self.panels[0].id) } else { self.presented = true }
+        self.panels = self.activeSession?.awaitingDraft == true ? [] : self.coordinator.availablePanels(checkout: self.summary.checkout)
+        self.failure = nil
+        switch self.panels.count {
+        case 0: self.deliver(to: nil)
+        case 1: self.deliver(to: self.panels[0].id)
+        default: self.presented = true
+        }
     }
-    private func deliver(to thread: String) {
+    private func deliver(to thread: String?) {
         do {
-            guard let integration = self.model.integration,
-                  self.model.ciRepair.availablePanels(checkout: self.summary.checkout).contains(where: { $0.id == thread })
-            else { throw BuildError.unavailable }
+            guard let integration = self.model.integration else { throw BuildError.unavailable }
+            if let thread, !self.coordinator.availablePanels(checkout: self.summary.checkout).contains(where: { $0.id == thread }) {
+                self.panels = self.coordinator.availablePanels(checkout: self.summary.checkout)
+                self.failure = text("ci.analysis.unavailable")
+                self.presented = true
+                return
+            }
             let resumed = (self.compact || self.retry) ? self.activeSession.flatMap { $0.canResume ? $0 : nil } : nil
-            _ = try integration.prepareCIRequest(self.summary, mode: resumed?.mode ?? self.mode, thread: thread,
-                                                 selectedIDs: resumed?.selectedJobs.map(\.id) ?? self.selectedIDs)
+            let session = try integration.prepareCIRequest(self.summary, mode: resumed?.mode ?? self.mode, thread: thread,
+                                                           selectedIDs: resumed?.selectedJobs.map(\.id) ?? self.selectedIDs)
+            if thread == nil {
+                guard let url = session.codexDraftURL, NSWorkspace.shared.open(url) else {
+                    self.failure = text("ci.repair.draftOpenFailed"); self.presented = true
+                    return
+                }
+            }
             self.presented = false; self.failure = nil
         } catch { self.failure = text("ci.analysis.unavailable"); self.presented = true }
     }

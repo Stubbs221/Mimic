@@ -35,6 +35,7 @@ import MimicCore
     private var timeout: Task<Void, Never>?
     private var ready = false
     private var retiring = false
+    private var waitingForLateExit = false
     var stopped: Bool { process?.isRunning != true }
 
     func start(device: UUID, developer: String) async throws {
@@ -62,7 +63,10 @@ import MimicCore
                 Self.stopping[ObjectIdentifier(child)] = nil
                 guard let self, self.generation == generation else { return }
                 self.ready = false; self.complete(throwing: AppleSimulatorError.connectionLost)
-                if !self.retiring { self.onFailure?() }
+                if self.waitingForLateExit {
+                    await self.stop()
+                    self.onFailure?()
+                } else if !self.retiring { self.onFailure?() }
             }
         }
         do { try child.run() } catch { await stop(); throw AppleSimulatorError.unsupported }
@@ -132,9 +136,10 @@ import MimicCore
             if index == 35 { kill(child.processIdentifier, SIGKILL) }
             try? await Task.sleep(for: .milliseconds(20))
         }
-        guard !child.isRunning else { return }
+        guard !child.isRunning else { waitingForLateExit = true; return }
         Self.stopping[ObjectIdentifier(child)] = nil
         if process === child {
+            waitingForLateExit = false
             generation = UUID(); output?.readabilityHandler = nil; errors?.readabilityHandler = nil
             try? output?.close(); try? errors?.close(); output = nil; errors = nil; process = nil
         }

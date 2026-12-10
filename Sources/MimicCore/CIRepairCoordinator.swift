@@ -12,6 +12,7 @@ import Foundation
     public let store: CIRepairStore
     public let git = CIRepairGit()
     public var busy: Set<UUID> = []
+    private var interruptionRevisions: [UUID: UUID] = [:]
     public struct Panel: Identifiable, Sendable {
         public var id: String
         public var checkout: String
@@ -24,7 +25,7 @@ import Foundation
         let paths = (try? FileManager.default.contentsOfDirectory(at: store.root, includingPropertiesForKeys: nil)) ?? []
         for path in paths.prefix(256) {
             guard let id = UUID(uuidString: path.deletingPathExtension().lastPathComponent), var session = try? store.load(id) else { continue }
-            if !session.finished, session.stage != "blocked" || session.sending {
+            if !session.finished, !session.awaitingDraft, session.stage != "blocked" || session.sending {
                 if session.stage != "blocked" { session.stage = "interrupted" }
                 if session.sending { session.blockerCode = "delivery" }
                 session.delivery = "unknown"
@@ -39,8 +40,36 @@ import Foundation
         if let index = sessions.firstIndex(where: { $0.id == value.id }) { sessions[index] = value }
         else { sessions.append(value) }
     }
+
+    /// In-flight requests compare this revision so reopening a workflow cannot admit an older request.
+    package func interruptionRevision(for id: UUID) -> UUID? { interruptionRevisions[id] }
+
+    package func interrupt(_ id: UUID) throws -> CIRepairSession {
+        var session = try store.load(id)
+        guard session.canStop, !busy.contains(id) else { throw CIRepairError.busy }
+        session.stage = session.awaitingDraft && session.stage == "created" ? "cancelled" : "interrupted"
+        session.delivery = "unknown"
+        session.draftToken = nil
+        session.blockerCode = nil
+        try save(session)
+        interruptionRevisions[id] = UUID()
+        return session
+    }
     public func heartbeat(thread: String, checkout: String, canSend: Bool) {
         panels[thread] = canSend ? .init(id: thread, checkout: checkout, checkedAt: .now) : nil
+    }
+
+    /// Persist ownership before claim awaits CI, so simultaneous callers cannot redeem one draft twice.
+    package func redeemDraft(_ session: CIRepairSession, token: UUID, thread: String, checkout: String?, profileRevision: String?) throws -> CIRepairSession {
+        var current = try store.load(session.id)
+        guard current.awaitingDraft, current.draftToken == token,
+              current.snapshot.project.path == checkout, current.profileRevision == profileRevision,
+              !busy.contains(current.id) else { throw BuildError.notFound }
+        current.owner = thread
+        current.delivery = "sent"
+        current.draftToken = nil
+        try save(current)
+        return current
     }
     public func availablePanels(checkout: String) -> [Panel] {
         panels.values.filter { panel in (panel.checkout == checkout || sessions.contains { $0.snapshot.project.path == checkout && $0.worktree == panel.checkout && $0.owner == panel.id }) && Date().timeIntervalSince(panel.checkedAt) < 15 }.sorted { $0.id < $1.id }

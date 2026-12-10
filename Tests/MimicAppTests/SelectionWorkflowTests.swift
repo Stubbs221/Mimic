@@ -24,7 +24,9 @@ import MimicCore
             var record = BuildActivity(project: project, parameters: parameters, source: "Fixture")
             record.status = .succeeded; record.selectedDeveloperDirectory = project.developerDirectory
             var provenance = SourceProvenance(admitted: revision); provenance.started = revision; provenance.observe(revision); record.sourceProvenance = provenance
-            record.testCatalogue = .init(project: project, developerDirectory: "/fixture/Developer", parameters: parameters, tests: (0..<count).map { .init(id: "Tests\(index)/Suite/test\($0)()", target: "Tests\(index)", className: "Suite", name: "test\($0)()") })
+            record.testCatalogue = .init(project: project, developerDirectory: "/fixture/Developer", parameters: parameters, tests: (0..<count).map {
+                .init(id: "Tests\(index)/Suite/test\($0)()", target: "Tests\(index)", className: "Suite", name: "test\($0)()", caseIdentifiers: $0 == 0 ? ["first", "second"] : nil)
+            })
             catalogueRecords.append(record)
         }
         try history.save(catalogueRecords)
@@ -58,6 +60,7 @@ import MimicCore
             let activityID = UUID()
             let result = try await integration.handle(.init(method: "run_verified_tests", parameters: ["context": context, "selectionID": .string(id.uuidString), "requestID": .string(activityID.uuidString), "workflowID": .string(workflow), "enqueue": .bool(!activities.isEmpty)]))
             #expect(result["parameters"]["testCount"].integer == ids.count)
+            #expect(builds.activity(activityID)?.requestedTestCases == [ids[0]: ["first", "second"]])
             activities.append(activityID)
         }
         #expect(builds.records.filter { $0.parameters.operation == .test }.count == 2)

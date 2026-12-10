@@ -188,8 +188,9 @@ private struct NativeRetroWindowMarker: NSViewRepresentable {
             window.setFrame(retainedFrame, display: false)
             root.frame = CGRect(origin: .zero, size: retainedFrame.size)
             buttons.forEach { $0.0.isHidden = true }
-            window.backgroundColor = NativeRetro.color("surface", appearance: choice); window.isOpaque = true
         }
+        window.backgroundColor = choice == .windowsXP ? .clear : NativeRetro.color("surface", appearance: choice)
+        window.isOpaque = choice != .windowsXP
         chrome?.choice = choice; chrome?.scale = scale; chrome?.refresh()
         if let responder, window.firstResponder !== responder { window.makeFirstResponder(responder) }
     }
@@ -219,7 +220,7 @@ private struct NativeRetroWindowMarker: NSViewRepresentable {
     private let title = NativeRetroWindowTitle()
     init(content: NSView) {
         self.content = content; super.init(frame: content.frame)
-        artwork.kind = .frame; addSubview(artwork); addSubview(content); addSubview(title)
+        artwork.kind = .windowFrame; addSubview(artwork); addSubview(content); addSubview(title)
         content.translatesAutoresizingMaskIntoConstraints = true; content.autoresizingMask = []
         setAccessibilityElement(false)
     }
@@ -232,9 +233,11 @@ private struct NativeRetroWindowMarker: NSViewRepresentable {
     override func layout() {
         super.layout()
         let h = NativeRetro.titleHeight(choice) * scale
-        let contentFrame = CGRect(x: 3, y: 3, width: max(0, bounds.width - 6), height: max(0, bounds.height - h - 6))
+        let titleInset: CGFloat = choice == .windowsXP ? 0 : 3
+        let contentFrame = CGRect(x: 3, y: 3, width: max(0, bounds.width - 6), height: max(0, bounds.height - h - 3 - titleInset))
         if content.frame != contentFrame { content.frame = contentFrame }
-        artwork.frame = bounds; title.frame = CGRect(x: 3, y: bounds.height - h - 3, width: max(0, bounds.width - 6), height: h)
+        artwork.frame = bounds
+        title.frame = CGRect(x: titleInset, y: bounds.height - h - titleInset, width: max(0, bounds.width - 2 * titleInset), height: h)
     }
 }
 
@@ -277,9 +280,10 @@ private struct NativeRetroWindowMarker: NSViewRepresentable {
     override func layout() {
         super.layout(); artwork.frame = bounds
         let size = CGSize(width: choice == .windowsXP ? 21 : 16, height: choice == .windowsXP ? 21 : 14)
-        var right = bounds.width - 3
+        let left: CGFloat = choice == .windowsXP ? 8 : 5
+        var right = bounds.width - (choice == .windowsXP ? 6 : 3)
         for caption in captions.reversed() where !caption.isHidden { right -= size.width; caption.frame = CGRect(x: right, y: (bounds.height - size.height) / 2, width: size.width, height: size.height); right -= 2 }
-        label.frame = CGRect(x: 5, y: (bounds.height - 18 * scale) / 2, width: max(0, right - 9), height: 18 * scale)
+        label.frame = CGRect(x: left, y: (bounds.height - 18 * scale) / 2, width: max(0, right - left - 4), height: 18 * scale)
     }
 }
 

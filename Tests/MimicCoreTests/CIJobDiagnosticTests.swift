@@ -8,7 +8,7 @@ import Testing
 @testable import MimicCore
 
 actor DiagnosticHTTPFixture: CIHTTPTransport {
-    enum Mode: Sendable { case success, wrongJob, wrongPipeline, wrongProject, wrongSHA, oversized, missing, forbidden, noError, partial, longLine }
+    enum Mode: Sendable { case success, snapshotFailure, wrongJob, wrongPipeline, wrongProject, wrongSHA, oversized, missing, forbidden, noError, partial, longLine }
     let mode: Mode
     var paths: [String] = []
     init(_ mode: Mode) { self.mode = mode }
@@ -21,8 +21,15 @@ actor DiagnosticHTTPFixture: CIHTTPTransport {
             if mode == .missing { return .init(data: Data(), status: 404) }
             if mode == .oversized { return .init(data: Data(repeating: 65, count: maximumBytes + 1), status: 200) }
             if mode == .noError { return .init(data: Data("building\n".utf8), status: 200) }
+            if mode == .snapshotFailure {
+                let failed = "Test Case '-[SnapshotTests test_Config2]' failed (0.2 seconds)."
+                let lines = ["[xctest] *** ERROR: failed to load 'RawCamera' bundle", "Test Case '-[SnapshotTests test_Config1]' passed (0.1 seconds)."]
+                    + Array(repeating: "running tests", count: 30)
+                    + ["Fixture.swift:42: error: -[SnapshotTests test_Config2] : failed - Snapshot does not match reference", failed]
+                return .init(data: Data(lines.joined(separator: "\n").utf8), status: 200)
+            }
             if mode == .longLine { return .init(data: Data(("error: " + String(repeating: "a", count: 20_000)).utf8), status: 200) }
-            let lines = Array(repeating: "compile", count: 1770) + ["TOKEN=opaque-value", "Authorization: Bearer private-value", "-----BEGIN PRIVATE KEY-----", "secret key bytes", "-----END PRIVATE KEY-----", "\u{1B}[31mbuild-for-testing\u{1B}[0m", "error: Swift package target 'UnitTestsFoundation' is linked as a static library but cannot be built dynamically because there is a package product with the same name.", "credential fixture-token", "PASSWORD='do not expose'", "exit 65"]
+            let lines = Array(repeating: "compile", count: 1769) + ["warning: skipping cache due to an error: cache lock missing", "TOKEN=opaque-value", "Authorization: Bearer private-value", "-----BEGIN PRIVATE KEY-----", "secret key bytes", "-----END PRIVATE KEY-----", "\u{1B}[31mbuild-for-testing\u{1B}[0m", "error: Swift package target 'UnitTestsFoundation' is linked as a static library but cannot be built dynamically because there is a package product with the same name.", "credential fixture-token", "PASSWORD='do not expose'", "exit 65"]
             return .init(data: Data((lines.joined(separator: "\n") + "\n" + (mode == .partial ? "TOKEN=unfinished" : "")).utf8), status: 200, moreData: mode == .partial)
         }
         let job: [String: Any] = ["id": mode == .wrongJob ? 2 : 18335835, "pipeline": ["id": mode == .wrongPipeline ? 3 : 2886895, "project_id": mode == .wrongProject ? 8 : 272, "sha": mode == .wrongSHA ? "other" : "pinned"], "commit": ["id": "pinned"]]
@@ -52,6 +59,13 @@ struct CIJobDiagnosticTests {
         for secret in ["opaque-value", "private-value", "secret key bytes", "fixture-token", "do not expose", "unfinished", "\u{1B}"] { #expect(!text.contains(secret)) }
         #expect(result.sha == "pinned" && result.snapshotID == snapshot.taskID && result.source.hasSuffix("/projects/272/jobs/18335835/trace"))
         #expect(await transport.paths == ["/api/v4/projects/272/jobs/18335835", "/api/v4/projects/272/jobs/18335835/trace"])
+    }
+    @Test func reportsSnapshotAssertionInsteadOfFrameworkStartupError() async throws {
+        let (connection, snapshot, input) = context()
+        let result = try await GitLabClient(transport: DiagnosticHTTPFixture(.snapshotFailure))
+            .diagnostic(input, snapshot: snapshot, connection: connection, token: "fixture-token")
+        #expect(result.lines.contains { $0.number == 33 && $0.text.contains("Snapshot does not match reference") })
+        #expect(!result.lines.contains { $0.text.contains("RawCamera") })
     }
     @Test(arguments: [DiagnosticHTTPFixture.Mode.wrongJob, .wrongPipeline, .wrongProject, .wrongSHA]) func mismatchedMetadataNeverReadsTrace(mode: DiagnosticHTTPFixture.Mode) async throws {
         let (connection, snapshot, input) = context(), transport = DiagnosticHTTPFixture(mode)

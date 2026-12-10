@@ -3,6 +3,7 @@
 """Check exported Figma integrity and coverage offline. --complete is a separate gate."""
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -858,6 +859,14 @@ def validate(contract, coverage, root=None, complete=False):
     for row in rows:
         if row.get('textScale') != [1]:
             fail(f'coverage.json/{row["id"]}', 'Mimic uses a single 100% acceptance scale')
+        if any(re.search(r'(?:200-percent|200%)', size) for size in row['sizes']):
+            fail(f'coverage.json/{row["id"]}', 'replace obsolete scale labels with the actual width at 100%')
+        web_hosts = row['web'].get('hosts')
+        if (not isinstance(web_hosts, list) or len(set(web_hosts)) != len(web_hosts)
+                or not set(web_hosts).issubset({'codex', 'openCode'})
+                or bool(web_hosts) != row['web']['applicable']):
+            fail(f'coverage.json/{row["id"]}/web', 'declare the applicable Codex and OpenCode hosts')
+            web_hosts = []
         for node in row['figmaNodes']:
             if node not in nodes:
                 fail(f'coverage.json/{row["id"]}', f'unknown Figma node {node}; fix reference and resolve live node')
@@ -865,6 +874,9 @@ def validate(contract, coverage, root=None, complete=False):
             registered[(view['file'], view['type'], view['kind'])] += 1
         for platform in ['native', 'web']:
             surface = row[platform]
+            sizes = surface.get('sizes', row['sizes'])
+            if not sizes or not set(sizes).issubset(row['sizes']):
+                fail(f'coverage.json/{row["id"]}/{platform}', 'use applicable sizes from the family')
             if not surface['applicable'] and not surface.get('reason') and not surface.get('views'):
                 fail(f'coverage.json/{row["id"]}/{platform}', 'non-applicability needs an explicit reason')
             if root:
@@ -886,14 +898,38 @@ def validate(contract, coverage, root=None, complete=False):
                 if not proof.get('sourceSnapshot') or not proof.get('cases'):
                     fail(f'coverage.json/{row["id"]}/{platform}', 'missing runtime evidence tied to source snapshot')
                     continue
-                cells = {(c['theme'], c['size'], c['textScale'], c['state']): c for c in proof['cases']}
-                for theme in row['themes']:
-                    for size in row['sizes']:
-                        for scale in row['textScale']:
-                            for state in row['states']:
-                                cell = cells.get((theme, size, scale, state))
-                                if not cell or cell.get('result') not in {'PASS', 'N/A'} or not cell.get('artifact') or cell.get('result') == 'N/A' and not cell.get('reason'):
-                                    fail(f'coverage.json/{row["id"]}/{platform}/{theme}/{size}/{scale}/{state}', 'missing passing matrix cell or justified non-applicability evidence')
+                evidence_path = f'coverage.json/{row["id"]}/{platform}'
+                snapshot = proof['sourceSnapshot']
+                source_files = snapshot.get('files', {}) if isinstance(snapshot, dict) else {}
+                if not source_files or not set(row[platform]['files']).issubset(source_files):
+                    fail(evidence_path, 'source snapshot must include SHA-256 hashes for the surface files')
+                elif root:
+                    for file, digest in source_files.items():
+                        if not evidence_file(root, file, digest):
+                            fail(evidence_path, f'source snapshot missing or changed: {file}')
+                hosts = ['macOS'] if platform == 'native' else web_hosts
+                sizes = row[platform].get('sizes', row['sizes'])
+                cells = {}
+                for cell in proof['cases']:
+                    key = tuple(cell.get(field) for field in ('host', 'theme', 'size', 'textScale', 'state'))
+                    if key in cells or any(value not in options for value, options in zip(
+                        key, (hosts, row['themes'], sizes, row['textScale'], row['states'])
+                    )):
+                        fail(evidence_path, f'duplicate or inapplicable runtime case: {key}')
+                    cells[key] = cell
+                for host in hosts:
+                    for theme in row['themes']:
+                        for size in sizes:
+                            for scale in row['textScale']:
+                                for state in row['states']:
+                                    cell = cells.get((host, theme, size, scale, state), {})
+                                    artifact = cell.get('artifact', proof.get('artifact'))
+                                    digest = cell.get('artifactSHA256', proof.get('artifactSHA256'))
+                                    path = f'{evidence_path}/{host}/{theme}/{size}/{scale}/{state}'
+                                    if cell.get('result') not in {'PASS', 'N/A'} or not artifact or cell.get('result') == 'N/A' and not cell.get('reason'):
+                                        fail(path, 'missing passing matrix cell or justified non-applicability evidence')
+                                    elif root and not evidence_file(root, artifact, digest):
+                                        fail(path, 'missing or changed runtime artifact')
     inventory = Counter((v['file'], v['type'], v['kind']) for v in contract['nativeInventory'])
     for view in (inventory - registered).elements():
         fail(f'{view[0]}::{view[1]}', 'UI declaration absent from coverage; assign owning family')
@@ -904,6 +940,11 @@ def validate(contract, coverage, root=None, complete=False):
     for block in coverage['builtInBlocks']:
         if block['family'] not in family_ids:
             fail('coverage.json/builtInBlocks/' + block['id'], f'unknown family {block["family"]}')
+        else:
+            family = next(row for row in rows if row['id'] == block['family'])
+            for host in ('codex', 'openCode'):
+                if block.get(host) is not (host in family['web'].get('hosts', [])):
+                    fail('coverage.json/builtInBlocks/' + block['id'], f'{host} applicability differs from owning family')
     for fixture in contract.get('measuredProgressFixtures', []):
         completed, total = fixture['steps']
         if total <= 0 or not 0 <= completed <= total or abs(fixture['extent'] - fixture['track'] * completed / total) > .5:
@@ -953,6 +994,16 @@ def validate(contract, coverage, root=None, complete=False):
     return errors
 
 
+def evidence_file(root, relative, digest):
+    """Evidence refers to an immutable file inside the checked snapshot."""
+    if not isinstance(relative, str) or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        return False
+    if Path(relative).is_absolute():
+        return False
+    path = (root / relative).resolve()
+    return path.is_relative_to(root.resolve()) and path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     home = Path(__file__).resolve().parents[1]
@@ -972,7 +1023,8 @@ def main():
     except json.JSONDecodeError as error:
         print(f'FAIL contract JSON:{error.lineno}: {error.msg}; repair the exported JSON')
         return 1
-    errors = validate(contract, coverage, args.root, args.complete)
+    root = args.root or (home if args.complete and public else None)
+    errors = validate(contract, coverage, root, args.complete)
     if errors:
         print('\n'.join('FAIL ' + error for error in errors))
         return 1

@@ -32,6 +32,7 @@ public struct BranchSwitchOperation: Codable, Identifiable, Sendable {
     public var developSHA: String?
     public var resultSHA: String?
     public var worktree: String?
+    public var rebaseBackupRef: String?
     /// Separate from our temporary rebase tree: this is the linked checkout occupying the selected branch.
     public var worktreeRelease: BranchWorktreeRelease?
     public var stashSHA: String?
@@ -74,7 +75,7 @@ public struct BranchSwitchOperation: Codable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, source, target, originRef, fetchFromOrigin, createsTrackingBranch, rebase, sourceThreadID, phase, targetSHA, developSHA, resultSHA, worktree, worktreeRelease
-        case stashSHA, stashName, conflict, conflictPaths, stoppedCommit, ownerThreadID, delivery, deliveryThreadID
+        case rebaseBackupRef, stashSHA, stashName, conflict, conflictPaths, stoppedCommit, ownerThreadID, delivery, deliveryThreadID
         case error, refUpdated, didSwitch, createdAt, completedAt
     }
 }

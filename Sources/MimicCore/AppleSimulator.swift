@@ -128,6 +128,7 @@ public actor AppleSimulatorSession {
     private var occupied = false
     private var lost = false
     private var revision: UInt64 = 0
+    private var hasObservation = false
     public init(call: @escaping Call) { self.call = call }
     public var descriptor: AppleSimulatorDescriptor? { self.session?.descriptor }
     public var connectionIsLost: Bool { self.lost }
@@ -164,6 +165,7 @@ public actor AppleSimulatorSession {
         let descriptor = AppleSimulatorDescriptor(id: sessionID, deviceID: deviceID, workspace: workspace)
         self.session = Session(descriptor: descriptor, secret: key, workspaceIdentifier: workspaceIdentifier ?? workspace?.path)
         self.revision = 0
+        self.hasObservation = false
         return descriptor
     }
 
@@ -172,6 +174,7 @@ public actor AppleSimulatorSession {
         let current = try self.admit(sessionID)
         guard let workspace = current.descriptor.workspace else { throw AppleSimulatorError.arguments }
         self.occupied = true
+        self.hasObservation = false
         defer { self.occupied = false }
         _ = try await self.invoke("DeviceInteractionInstallAndRun", ["interactionSessionKey": .string(current.secret), "workspaceIdentifier": .string(current.workspaceIdentifier ?? workspace.path)])
     }
@@ -198,7 +201,7 @@ public actor AppleSimulatorSession {
     }
     private func synthesize(sessionID: UUID, action: AppleSimulatorAction?, observedRevision: UInt64?) async throws -> AppleSimulatorObservation {
         let current = try self.admit(sessionID)
-        if action != nil { guard self.revision > 0, observedRevision == self.revision else { throw AppleSimulatorError.arguments } }
+        if action != nil { guard self.hasObservation, observedRevision == self.revision else { throw AppleSimulatorError.arguments } }
         var arguments: [String: BridgeValue] = ["interactSessionKey": .string(current.secret)]
         if let action { arguments["interactionCommand"] = .string(try action.command()) }
         self.occupied = true
@@ -214,6 +217,7 @@ public actor AppleSimulatorSession {
             self.lost = true
             throw action == nil ? AppleSimulatorError.invalidResponse : AppleSimulatorError.observationUnavailable
         }
+        self.hasObservation = true
         return AppleSimulatorObservation(sessionID: current.descriptor.id, revision: self.revision, applicationState: state, screenshot: screenshot, hierarchy: hierarchy)
     }
     private func admit(_ id: UUID) throws -> Session {

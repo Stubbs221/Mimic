@@ -11,7 +11,9 @@ import MimicCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let model: TaskCoordinator
+    private var model: TaskCoordinator!
+    private var startupTask: Task<Void, Never>?
+    private var reopenWhenReady = false
     private var status: NSStatusItem!
     private var statusIconAnimator: StatusIconAnimator!
     private let expressMenu = ExpressMenuController()
@@ -26,19 +28,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var activityPanel: BootstrapActivityPanel!
     private var buildPanel: BuildActivityPanel!
     private var macroPanel: MacroActivityPanel!
+    private var macroIsland: MacroIslandPanel!
     private var localClickMonitor: Any?
     private var keyMonitor: Any?
     private var clickMonitor: Any?
     private var allowExit = false
     private var updateLifecycle: MimicUpdateLifecycle?
 
-    init(model: TaskCoordinator = TaskCoordinator()) {
+    init(model: TaskCoordinator? = nil) {
         self.model = model
         super.init()
     }
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        if model != nil { finishLaunching(); return }
+        let directory = TaskCoordinator.defaultSupportDirectory
+        startupTask = Task { [weak self] in
+            let history = await BuildCoordinator.loadHistory(directory: directory)
+            guard let self, !Task.isCancelled else { return }
+            self.startupTask = nil
+            self.model = TaskCoordinator(buildHistory: history)
+            self.finishLaunching()
+        }
+    }
+
+    /// The bridge and the UI become ready together, after durable request IDs have been restored.
+    private func finishLaunching() {
         self.model.appIconSettings.activate(dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         self.iconAppearanceObservation = NSApp.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
@@ -56,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applicationMenu.addItem(show)
         let map = NSMenuItem(title: text("interface.map.title"), action: #selector(self.showInterfaceMap), keyEquivalent: "2"); map.target = self
         applicationMenu.addItem(map)
+        let openMacros = NSMenuItem(title: "Открыть карусель макросов", action: #selector(self.openMacroIsland), keyEquivalent: "m")
+        openMacros.keyEquivalentModifierMask = [.command, .shift]; openMacros.target = self
+        applicationMenu.addItem(openMacros)
         applicationMenu.addItem(.separator())
         applicationMenu.addItem(NSMenuItem(title: text("quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         let editItem = NSMenuItem(title: text("edit"), action: nil, keyEquivalent: ""); rootMenu.addItem(editItem)
@@ -86,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.panelMotion.visibilityChanged = { [weak self] in self?.model.panelVisibilityChanged($0) }
         self.panel.dismiss = { [weak self] in self?.hidePanels(source: .keyboard) }
         self.buildPanel = BuildActivityPanel(model: self.model)
-        self.model.builds.showOverlay = { [weak self] id in self?.model.builds.overlaySelection = id; self?.buildPanel.show() }
+        self.model.builds.showOverlay = { [weak self] id in self?.buildPanel.show(id) }
         self.buildPanel.anchor = { [weak self] in self?.panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame }
         self.activityPanel = BootstrapActivityPanel(model: self.model)
         self.activityPanel.anchor = { [weak self] in
@@ -95,14 +114,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.activityPanel.open = { [weak self] in self?.openBesideActivity() }
         self.macroPanel = MacroActivityPanel(model: self.model)
-        self.model.showMacroActivity = { [weak self] preview, id, source in
+        self.macroIsland = MacroIslandPanel(model: self.model)
+        self.model.setMacroActivityVisible = { [weak self] preview, id, source, visible in
             guard let self else { return }
-            self.macroPanel.show(model: self.model, preview: preview, macroID: id, source: source)
+            if visible {
+                self.macroPanel.show(model: self.model, preview: preview, macroID: id, source: source)
+            } else {
+                self.macroPanel.hide(preview: preview, macroID: id)
+            }
+        }
+        self.model.showAgentMacroReview = { [weak self] preview, review in
+            guard let self else { return }
+            self.macroPanel.show(model: self.model, preview: preview, macroID: review.entry.id, source: review.source, agentLaunch: review)
         }
         self.installClickMonitors()
         self.observeAppearance()
         self.screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                self?.macroIsland?.place()
                 guard let self, let screen = self.panel.screen ?? NSScreen.main else { return }
                 self.model.panelLayout.cancelDrag()
                 self.panel.setFrame(BootstrapActivityPanel.clamped(self.panel.frame, to: screen.visibleFrame), display: true)
@@ -157,6 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             UserDefaults.standard.removeObject(forKey: "mimic.reopenAfterUpdate")
             self.showMainPanel(source: .current)
         }
+        if reopenWhenReady, !self.panel.isVisible { self.showMainPanel(source: .current) }
+        reopenWhenReady = false
         integration.refreshInstalledPluginIfNeeded()
         updater.start()
         // These development flags never execute a project command.
@@ -179,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func updateStatus() {
         self.activityPanel?.update()
         self.buildPanel?.update()
+        self.macroIsland?.update()
         let activity = StatusIconActivity(model: self.model)
         if let button = self.status.button {
             let health = text(activity.healthKey)
@@ -188,12 +220,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { self.togglePanel() }
+        if !hasVisibleWindows {
+            if panel == nil { reopenWhenReady = true }
+            else { self.togglePanel() }
+        }
         return true
     }
 
     /// Route deactivation through the same visibility owner instead of AppKit ordering out behind it.
-    func applicationDidResignActive(_: Notification) { self.hidePanelsForExternalInteraction(source: .automatic); expressMenu.close(returnFocus: false) }
+    func applicationDidResignActive(_: Notification) {
+        guard panel != nil else { return }
+        self.hidePanelsForExternalInteraction(source: .automatic); expressMenu.close(returnFocus: false)
+    }
 
     // MARK: - Status item and anchored panels
 
@@ -224,6 +262,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        let macros = NSMenuItem(title: self.macroIsland?.enabled == true ? "Скрыть панель макросов" : "Показать панель макросов",
+                                action: #selector(self.toggleMacroIsland), keyEquivalent: "")
+        macros.target = self
+        menu.addItem(macros)
         let map = NSMenuItem(title: text("interface.map.title"), action: #selector(self.showInterfaceMap), keyEquivalent: ""); map.target = self
         menu.addItem(map)
         let setup = NSMenuItem(title: text("setup.title"), action: #selector(self.openSetup), keyEquivalent: ""); setup.target = self; menu.addItem(setup)
@@ -370,13 +412,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openSetup() { self.showSetup() }
+    @objc private func openMacroIsland() { self.macroIsland?.revealFromKeyboard() }
+    @objc private func toggleMacroIsland() { self.macroIsland?.toggle() }
 
     @objc
     private func showTasks() { self.model.showHistory(source: .current) }
 
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        guard model != nil else { return .terminateNow }
         if self.model.updateReserved {
-            if self.model.integration?.developmentUpdateReady == true { return .terminateNow }
+            if self.model.integration?.canTerminateForUpdate == true { return .terminateNow }
+            if self.model.integration?.isPreparingUpdate == true { return .terminateCancel }
             // A refused exit must reopen admission, rather than strand a completed update reservation.
             let owner = self.model.updateOwner
             if self.model.updater?.hasPendingInstallation == true { self.model.updater?.deferInstallation() }
@@ -390,7 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if self.allowExit { return .terminateNow }
         if !self.model.busy && !self.model.requestingBootstrap && self.model.pendingCount == 0 && !self.model.switchingBranch && !self.model.analysis.isActive && self.model.aiSettings.checking == nil {
-            if self.model.simulatorScreen.canExit { return .terminateNow }
+            if self.model.simulatorScreen.canExit, !self.model.hasUnflushedHistory, self.model.builds.admittingCount == 0 { return .terminateNow }
             DispatchQueue.main.async { self.model.stopAndExit() }
             return .terminateLater
         }
@@ -403,6 +449,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_: Notification) {
+        startupTask?.cancel()
+        guard model != nil else { return }
         self.statusIconAnimator?.stop()
         self.model.aiUsage.stop()
         expressMenu.close(returnFocus: false)
@@ -412,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.model.integration?.stop(); self.model.remoteTests.stop()
         self.buildPanel.stop()
         self.macroPanel.stop()
+        self.macroIsland?.stop()
         self.panelMotion.stop(); self.activityPanel.stop(); self.model.panelVisibilityChanged(false); self.model.clearDiagnosticsForExit()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }

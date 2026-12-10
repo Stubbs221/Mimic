@@ -23,26 +23,30 @@ import MimicCore
 
 extension View {
     /// The original SwiftUI presentation remains the path for B.
-    func mimicPopover<Content: View>(isPresented: Binding<Bool>, width: CGFloat = 400, @ViewBuilder content: () -> Content) -> some View {
-        modifier(NativeRetroPopoverModifier(presented: isPresented, width: width, popup: content()))
+    func mimicPopover<Content: View>(isPresented: Binding<Bool>, width: CGFloat = 400, keepsPresentationOnThemeChange: Bool = false, contentOwnsScrolling: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        modifier(NativeRetroPopoverModifier(presented: isPresented, width: width, keepsPresentationOnThemeChange: keepsPresentationOnThemeChange, contentOwnsScrolling: contentOwnsScrolling, popup: content()))
     }
 }
 
 private struct NativeRetroPopoverModifier<Popup: View>: ViewModifier {
     @Binding var presented: Bool
     let width: CGFloat
+    let keepsPresentationOnThemeChange: Bool
+    let contentOwnsScrolling: Bool
     let popup: Popup
     @Environment(\.mimicPanelAppearance) private var appearance
     func body(content: Content) -> some View {
         content.popover(isPresented: Binding(get: { presented && !appearance.isRetro }, set: { if !appearance.isRetro { presented = $0 } }), arrowEdge: .bottom) { popup }
-            .background(NativeRetroPopoverAnchor(presented: $presented, width: width, popup: popup))
-            .onChange(of: appearance) { _, _ in presented = false }
+            .background(NativeRetroPopoverAnchor(presented: $presented, width: width, keepsPresentationOnThemeChange: keepsPresentationOnThemeChange, contentOwnsScrolling: contentOwnsScrolling, popup: popup))
+            .onChange(of: appearance) { _, _ in if !keepsPresentationOnThemeChange { presented = false } }
     }
 }
 
 private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
     @Binding var presented: Bool
     let width: CGFloat
+    let keepsPresentationOnThemeChange: Bool
+    let contentOwnsScrolling: Bool
     let popup: Popup
     @Environment(\.mimicPanelAppearance) private var appearance
     @Environment(\.mimicTextScale) private var scale
@@ -59,7 +63,7 @@ private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
         let content = AnyView(body)
         view.attached = { [weak view, weak controller] in
             guard let view, let controller else { return }
-            controller.update(content: content, appearance: appearance, width: width, anchor: view, presented: presented)
+            controller.update(content: content, appearance: appearance, width: width, anchor: view, presented: presented, keepsPresentationOnThemeChange: keepsPresentationOnThemeChange, contentOwnsScrolling: contentOwnsScrolling)
         }
         view.attached?()
     }
@@ -83,6 +87,7 @@ private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
     private var hosting: NSHostingView<AnyView>?
     private var scroll: NSScrollView?
     private var rail: NativeRetroScrollbar?
+    private var outerGutter: CGFloat = 17
     private weak var owner: NSWindow?
     private weak var responder: NSResponder?
     private weak var anchor: NSView?
@@ -95,27 +100,36 @@ private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
         if let monitor { NSEvent.removeMonitor(monitor) }; if let global { NSEvent.removeMonitor(global) }
         observers.forEach(NotificationCenter.default.removeObserver)
     }
-    func update(content: AnyView, appearance: PanelAppearance, width: CGFloat, anchor: NSView, presented: Bool) {
+    func update(content: AnyView, appearance: PanelAppearance, width: CGFloat, anchor: NSView, presented: Bool, keepsPresentationOnThemeChange: Bool = false, contentOwnsScrolling: Bool = false) {
         guard appearance.isRetro, presented else { close(notify: false); return }
-        if panel != nil, self.appearance != appearance { close(); return }
+        if panel != nil, self.appearance != appearance {
+            close(notify: !keepsPresentationOnThemeChange)
+            if !keepsPresentationOnThemeChange { return }
+        }
         guard let owner = anchor.window, owner.isVisible, !anchor.isHiddenOrHasHiddenAncestor, !anchor.bounds.isEmpty else { close(returnFocus: false); return }
         self.anchor = anchor; self.appearance = appearance
+        outerGutter = contentOwnsScrolling ? 0 : 17
         if let hosting { hosting.rootView = content; resize(width: width); return }
         self.owner = owner; responder = owner.firstResponder
         let hosting = NSHostingView(rootView: content); self.hosting = hosting
         let available = (owner.screen ?? NSScreen.main)?.visibleFrame ?? owner.frame
-        let panelWidth = min(width + 17, max(40, available.width - 8))
-        hosting.frame = CGRect(x: 0, y: 0, width: max(1, panelWidth - 17), height: 1)
+        let panelWidth = min(width + outerGutter, max(40, available.width - 8))
+        hosting.frame = CGRect(x: 0, y: 0, width: max(1, panelWidth - outerGutter), height: 1)
         hosting.layoutSubtreeIfNeeded()
         let height = min(max(80, ceil(hosting.fittingSize.height)), max(80, available.height - 16))
         let root = NSView(frame: CGRect(x: 0, y: 0, width: panelWidth, height: height))
         let background = NativeRetroArtwork.ArtworkView(frame: root.bounds); background.kind = .frame; background.appearanceChoice = appearance; root.addSubview(background)
         let scroll = NSScrollView(frame: root.bounds.insetBy(dx: 3, dy: 3)); scroll.hasVerticalScroller = false; scroll.drawsBackground = false
         self.scroll = scroll; background.autoresizingMask = [.width, .height]
-        hosting.frame.size = CGSize(width: max(1, scroll.bounds.width - 17), height: max(height - 6, ceil(hosting.fittingSize.height)))
+        hosting.frame.size = CGSize(width: max(1, scroll.bounds.width - outerGutter), height: max(height - 6, ceil(hosting.fittingSize.height)))
         scroll.documentView = hosting; root.addSubview(scroll)
-        let rail = NativeRetroScrollbar(scroll: scroll); rail.appearanceChoice = appearance; scroll.addSubview(rail); rail.refresh()
-        self.rail = rail
+        if !contentOwnsScrolling {
+            let rail = NativeRetroScrollbar(scroll: scroll)
+            rail.appearanceChoice = appearance
+            scroll.addSubview(rail)
+            rail.refresh()
+            self.rail = rail
+        }
         let panel = NativeRetroPopupPanel(contentRect: root.bounds, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false; panel.level = .popUpMenu; panel.contentView = root; panel.cancel = { [weak self] in self?.close() }
         panel.backgroundColor = NativeRetro.color("surface", appearance: appearance); panel.hasShadow = true
@@ -148,10 +162,10 @@ private struct NativeRetroPopoverAnchor<Popup: View>: NSViewRepresentable {
         guard let panel, let hosting, let scroll, let owner, let anchor, let root = panel.contentView else { return }
         let available = (owner.screen ?? NSScreen.main)?.visibleFrame ?? owner.frame
         hosting.layoutSubtreeIfNeeded()
-        let size = CGSize(width: min(width + 17, available.width - 8), height: min(max(80, ceil(hosting.fittingSize.height)), max(80, available.height - 16)))
+        let size = CGSize(width: min(width + outerGutter, available.width - 8), height: min(max(80, ceil(hosting.fittingSize.height)), max(80, available.height - 16)))
         if root.bounds.size != size { panel.setContentSize(size) }
         scroll.frame = root.bounds.insetBy(dx: 3, dy: 3)
-        let documentSize = CGSize(width: max(1, scroll.bounds.width - 17), height: max(scroll.bounds.height, ceil(hosting.fittingSize.height)))
+        let documentSize = CGSize(width: max(1, scroll.bounds.width - outerGutter), height: max(scroll.bounds.height, ceil(hosting.fittingSize.height)))
         if hosting.frame.size != documentSize { hosting.frame.size = documentSize }
         rail?.refresh()
         let point = Self.origin(anchor: owner.convertToScreen(anchor.convert(anchor.bounds, to: nil)), size: size, available: available)

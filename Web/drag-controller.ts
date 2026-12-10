@@ -1,14 +1,11 @@
 // Created by Василий Маслов on 07.10.2026.
 import {panelIsHidden} from './panel-visibility';
-import {DragPreview,type Block,type Layout,type InsertionTarget} from './layout';
-import {dragHoldMS,HoldGesture,DragResize,resizeZone,scrollSpeed} from './drag-gesture';
+import {DragPreview,type Block,type Layout} from './layout';
+import {DragGesture,DropGeometry,scrollSpeed,type Cell,type Point} from './drag-gesture';
 
-type Point={x:number;y:number};
-type Cell={row:string;slot:number;full:boolean;x:number;y:number;width:number;height:number};
-type Session={block:Block;node:HTMLElement;pointer:number;gesture:HoldGesture;origin:Layout;
- x:number;y:number;grab:Point;anchor:Point;editing:boolean;resize:DragResize;
- hold:ReturnType<typeof setTimeout>;frame:number;lastTick:number;target:InsertionTarget|null;
- lastHit:Point|null;valid:boolean;morph:Animation|null;preview:DragPreview;placeholder:Cell|null};
+type Session={block:Block;node:HTMLElement;pointer:number;gesture:DragGesture;origin:Layout;
+ x:number;y:number;grab:Point;anchor:Point;editing:boolean;sourceSize:'mini'|'full';geometry:DropGeometry|null;
+ frame:number;lastTick:number;lastHit:{point:Point;visible:boolean}|null;morph:Animation|null;preview:DragPreview;placeholder:Cell|null};
 type Options={grid:HTMLElement;toolbar:HTMLElement;nodes:Map<Block,{node:HTMLElement}>;
  getLayout:()=>Layout;editing:()=>boolean;blocked:()=>boolean;render:()=>void;
  animate:(mutation:()=>void)=>void;commit:(next:Layout,origin:Layout,editing:boolean)=>Promise<void>};
@@ -35,20 +32,21 @@ export class CardDragController {
   window.addEventListener('click',event=>{if(this.suppressClick&&event.detail!==0){this.suppressClick=false;event.preventDefault();event.stopImmediatePropagation();}},true);
   window.addEventListener('pointermove',event=>{
    const s=this.session;if(!s||event.pointerId!==s.pointer)return;
-   s.x=event.clientX;s.y=event.clientY;s.gesture.move(s.x,s.y);
-   if(s.gesture.phase==='cancelled'){this.suppressClick=true;this.release(s);}
+   s.x=event.clientX;s.y=event.clientY;
+   if(s.gesture.move({x:s.x,y:s.y}))this.activate(s);
   });
   window.addEventListener('pointerup',event=>{
    const s=this.session;if(!s||event.pointerId!==s.pointer)return;
    s.x=event.clientX;s.y=event.clientY;
    if(s.gesture.phase==='dragging'){
-    // Resolve the last pointer position synchronously; dwell itself only advances on live frames.
-    this.update(false);void this.finish(s);
+    // Pointer-up can arrive before the animation frame for the last movement.
+    this.update();void this.finish(s);
    }else this.release(s);
   });
   window.addEventListener('pointercancel',event=>{if(event.pointerId===this.session?.pointer)this.cancel();});
   options.grid.addEventListener('lostpointercapture',event=>{if(event.pointerId===this.session?.pointer)this.cancel();});
   window.addEventListener('blur',()=>this.cancel());window.addEventListener('pagehide',()=>this.cancel());
+  window.addEventListener('resize',()=>this.cancel());
   document.addEventListener('visibilitychange',()=>{if(panelIsHidden())this.cancel();});
  }
 
@@ -56,18 +54,21 @@ export class CardDragController {
   const hit=event.target as HTMLElement;
   if(event.button!==0||this.session||this.saving||this.options.blocked()||
    (!hit.closest('.block-title,.drag-handle')&&isBlockControl(hit))||!this.options.getLayout().rows.some(r=>r.slots.includes(block)))return;
-  const node=this.options.nodes.get(block)!.node,rect=this.box(node),now=performance.now(),gesture=new HoldGesture();
-  gesture.press(event.clientX,event.clientY,now);
-  const s:Session={block,node,pointer:event.pointerId,gesture,origin:structuredClone(this.options.getLayout()),
+  const node=this.options.nodes.get(block)!.node,rect=this.box(node),gesture=new DragGesture();
+  gesture.press({x:event.clientX,y:event.clientY});
+  const origin=structuredClone(this.options.getLayout());
+  const sourceRow=origin.rows.find(row=>row.slots.includes(block))!;
+  const s:Session={block,node,pointer:event.pointerId,gesture,origin,
    x:event.clientX,y:event.clientY,grab:{x:event.clientX-rect.x,y:event.clientY-rect.y},anchor:{x:0,y:0},
-   editing:this.options.editing(),resize:new DragResize(this.options.getLayout().rows.find(r=>r.slots.includes(block))!.slots.length===1?'full':'mini',{x:event.clientX,y:event.clientY}),
-   hold:setTimeout(()=>this.activate(s),dragHoldMS),frame:0,lastTick:now,target:null,lastHit:null,valid:false,morph:null,preview:new DragPreview(this.options.getLayout(),block),placeholder:null};
+   editing:this.options.editing(),sourceSize:sourceRow.slots.length===1?'full':'mini',
+   geometry:null,frame:0,lastTick:0,lastHit:null,morph:null,preview:new DragPreview(origin,block),placeholder:null};
   this.session=s;this.options.toolbar.inert=true;
  }
 
  cancel(){
   const s=this.session;if(!s)return;
-  if(s.gesture.phase==='dragging'){this.suppressClick=true;this.settle(s,()=>{});}else this.release(s);
+  this.suppressClick=true;
+  if(s.gesture.phase==='dragging')this.settle(s,()=>{});else this.release(s);
  }
 
  private box(node:HTMLElement){const grid=this.options.grid.getBoundingClientRect();return{x:grid.x+node.offsetLeft,y:grid.y+node.offsetTop,width:node.offsetWidth,height:node.offsetHeight};}
@@ -76,19 +77,20 @@ export class CardDragController {
   return layout.rows.flatMap(row=>row.slots.flatMap((block,slot)=>{
    const node=block?this.options.nodes.get(block)?.node:this.options.grid.querySelector<HTMLElement>(`.empty-slot[data-row="${row.id}"][data-slot="${slot}"]`);
    if(!node||node.hidden)return[];
-   return[{row:row.id,slot,full:row.slots.length===1,x:node.offsetLeft,y:node.offsetTop,width:node.offsetWidth,height:node.offsetHeight}];
+   return[{row:row.id,slot,x:node.offsetLeft,y:node.offsetTop,width:node.offsetWidth,height:node.offsetHeight}];
   }));
  }
  private activate(s:Session){
   if(this.session!==s)return;
-  if(!s.gesture.activate(performance.now())){if(s.gesture.phase==='waiting')s.hold=setTimeout(()=>this.activate(s),1);return;}
-  s.resize=new DragResize(s.origin.rows.find(r=>r.slots.includes(s.block))!.slots.length===1?'full':'mini',{x:s.x,y:s.y});
-  this.suppressClick=true;this.layout=structuredClone(s.origin);this.options.grid.classList.add('drag-active');s.node.classList.add('dragging');s.node.dataset.dragActive='true';
-  this.options.render();const rect=this.box(s.node);
+  this.suppressClick=true;this.layout=s.preview.origin;this.options.grid.classList.add('drag-active');s.node.classList.add('dragging');s.node.dataset.dragActive='true';
+  // Render the collapsed original layout once, including empty halves, before measuring targets.
+  this.options.render();
+  const rect=this.box(s.node);
+  s.geometry=new DropGeometry(s.origin.rows,this.cells(),this.options.grid.clientWidth);
   s.grab={x:Math.max(0,Math.min(s.grab.x,rect.width)),y:Math.max(0,Math.min(s.grab.y,rect.height-16))};
   s.anchor={x:s.grab.x/rect.width,y:s.grab.y/rect.height};
   try{this.options.grid.setPointerCapture(s.pointer);}catch{this.cancel();return;}
-  this.guides.hidden=false;this.update();s.lastTick=performance.now();
+  this.placeholder.hidden=true;this.guides.hidden=false;this.update();s.lastTick=performance.now();
   s.frame=requestAnimationFrame(time=>this.tick(time));
  }
  private moveSource(s:Session){
@@ -105,60 +107,47 @@ export class CardDragController {
    {duration:parseFloat(style.getPropertyValue('--motion-drag-geometry')),easing:style.getPropertyValue('--motion-geometry-ease').trim()});
  }
 
- private resolve(s:Session,cells:Cell[],point:Point,resized:boolean):InsertionTarget|null{
-  const source=this.layout!.rows.find(r=>r.slots.includes(s.block))!;
-  const own=cells.find(c=>c.row===source.id&&c.slot===source.slots.indexOf(s.block));
-  // The displayed rectangle and the accepted preview own the same target until a deliberate exit.
-  const held=s.placeholder;
-  if(!resized&&s.preview.valid&&held&&point.x>=held.x-12&&point.x<=held.x+held.width+12&&point.y>=held.y-12&&point.y<=held.y+held.height+12)return s.preview.target;
-  if(own&&point.x>=own.x-12&&point.x<=own.x+own.width+12&&point.y>=own.y-12&&point.y<=own.y+own.height+12){
-   return s.resize.size==='mini'?{row:source.id,slot:resized?(point.x<this.options.grid.clientWidth/2?0:1):source.slots.indexOf(s.block)}:{before:source.id};
-  }
-  const last=cells.reduce<Cell|undefined>((a,c)=>!a||c.y+c.height>a.y+a.height?c:a,undefined);
-  if(!last)return null;if(point.y>last.y+last.height)return{};
-  const distance=(c:Cell)=>Math.hypot(Math.max(c.x-point.x,0,point.x-c.x-c.width),Math.max(c.y-point.y,0,point.y-c.y-c.height));
-  const cell=cells.filter(c=>point.x>=c.x-6&&point.x<=c.x+c.width+6&&point.y>=c.y-6&&point.y<=c.y+c.height+6).sort((a,b)=>distance(a)-distance(b))[0];
-  if(!cell)return null;
-  if(s.resize.size==='mini'&&!cell.full)return{row:cell.row,slot:cell.slot};
-  const index=this.layout!.rows.findIndex(r=>r.id===cell.row);
-  return{before:point.y<cell.y+cell.height/2?cell.row:this.layout!.rows[index+1]?.id};
- }
-
- private update(advanceDwell=true){
-  const s=this.session;if(!s||s.gesture.phase!=='dragging')return;
-  const grid=this.options.grid.getBoundingClientRect(),point={x:s.x-grid.x,y:s.y-grid.y},cells=this.cells();
-  const bottom=Math.max(0,...cells.map(c=>c.y+c.height));
+ private update(){
+  const s=this.session;
+  if(!s||s.gesture.phase!=='dragging'||!s.geometry)return;
+  const grid=this.options.grid.getBoundingClientRect();
+  const point={x:s.x-grid.x,y:s.y-grid.y};
   const hit=document.elementFromPoint(s.x,s.y);
-  const valid=s.x>=0&&s.x<=innerWidth&&s.y>=0&&s.y<=innerHeight&&point.x>=0&&point.x<=grid.width&&point.y>=0&&point.y<=bottom+32&&
-   !hit?.closest('.context-bar,.panel-toolbar,header,.block-catalog');
-  const zone=valid?resizeZone(point.x,grid.width):null;
-  const resized=advanceDwell&&s.block!=='cleanup'?s.resize.update(zone,{x:s.x,y:s.y},performance.now()):false;
-  const moved=!s.lastHit||point.x!==s.lastHit.x||point.y!==s.lastHit.y;
-  const held=s.placeholder;
-  const retaining=valid&&!resized&&s.preview.valid&&held&&point.x>=held.x-12&&point.x<=held.x+held.width+12&&point.y>=held.y-12&&point.y<=held.y+held.height+12;
-  s.valid=valid;
-  if(valid&&!retaining&&(moved||resized||s.target===null)){
-   const target=this.resolve(s,cells,point,resized);
-   const before=s.node.getBoundingClientRect();
-   const side=s.block==='cleanup'?(point.x<grid.width/2?0:1):(zone==='right'?1:0);
-   s.valid=s.preview.propose(target,s.resize.size,side);
-   if(s.valid){
-    s.target=s.preview.target;const next=s.preview.preview;
-    if(JSON.stringify(next.rows)!==JSON.stringify(this.layout!.rows)){
-     this.options.animate(()=>{this.layout=next;this.options.render();});this.moveSource(s);if(resized)this.morph(s,before);
-    }
-   }
-  }else if(!valid)s.preview.propose(null);
-  s.lastHit=point;this.moveSource(s);this.feedback(s);
+  const visible=!!hit&&!hit.closest('.context-bar,.panel-toolbar,header,.block-catalog');
+  if(s.lastHit?.point.x===point.x&&s.lastHit.point.y===point.y&&s.lastHit.visible===visible)return;
+  s.lastHit={point,visible};
+  const previous=this.layout!;
+  // Hitting the visible result accepts it even if the original row was somewhere else.
+  const placed=s.placeholder;
+  if(visible&&s.preview.valid&&previous!==s.preview.origin&&placed&&
+    point.x>=placed.x&&point.x<placed.x+placed.width&&point.y>=placed.y&&point.y<placed.y+placed.height){
+   this.moveSource(s);
+   return;
+  }
+  const drop=visible?s.geometry.drop(point,s.sourceSize,s.block==='cleanup'):null;
+  const accepted=s.preview.propose(drop?.target??null,drop?.size,drop?.miniSlot);
+  if(accepted&&s.preview.preview!==previous){
+   const resized=previous.rows.find(row=>row.slots.includes(s.block))?.slots.length!==
+    s.preview.preview.rows.find(row=>row.slots.includes(s.block))?.slots.length;
+   const before=resized?s.node.getBoundingClientRect():null;
+   this.options.animate(()=>{this.layout=s.preview.preview;this.options.render();});
+   this.moveSource(s);
+   if(before)this.morph(s,before);
+   this.feedback(s);
+  }else{
+   this.moveSource(s);
+   if(accepted&&this.placeholder.hidden)this.feedback(s);
+   else if(!accepted)this.placeholder.hidden=true;
+  }
  }
  private feedback(s:Session){
-  const source=this.layout!.rows.find(r=>r.slots.includes(s.block))!;
+  const source=this.layout!.rows.find(row=>row.slots.includes(s.block))!;
   const cell=this.cells().find(c=>c.row===source.id&&c.slot===source.slots.indexOf(s.block));
   s.placeholder=cell??null;
-  this.placeholder.hidden=!s.valid||!s.preview.valid||!cell;
+  this.placeholder.hidden=!cell;
   if(cell)Object.assign(this.placeholder.style,{left:`${cell.x}px`,top:`${cell.y}px`,width:`${cell.width}px`,height:`${cell.height}px`});
-
  }
+
  private tick(time:number){
   const s=this.session;if(!s||s.gesture.phase!=='dragging')return;
   const elapsed=Math.min(.05,(time-s.lastTick)/1000);s.lastTick=time;
@@ -167,7 +156,7 @@ export class CardDragController {
   this.update();s.frame=requestAnimationFrame(next=>this.tick(next));
  }
  private release(s:Session){
-  clearTimeout(s.hold);cancelAnimationFrame(s.frame);s.morph?.cancel();s.morph=null;this.session=null;
+  cancelAnimationFrame(s.frame);s.morph?.cancel();s.morph=null;this.session=null;
   if(this.options.grid.hasPointerCapture(s.pointer))this.options.grid.releasePointerCapture(s.pointer);
   s.node.classList.remove('dragging');this.options.grid.classList.remove('drag-active');delete s.node.dataset.dragActive;this.guides.hidden=true;
   this.options.toolbar.inert=this.saving;
@@ -179,7 +168,7 @@ export class CardDragController {
   const next=this.layout!;
   // Row UUIDs created during preview are not a user-visible change when the slots return to their origin.
   const changed=JSON.stringify(next.rows.map(r=>r.slots))!==JSON.stringify(s.origin.rows.map(r=>r.slots));
-  if(!s.valid||!s.preview.valid||!s.target||!changed){this.settle(s,()=>{});return;}
+  if(!s.preview.valid||!changed){this.settle(s,()=>{});return;}
   this.saving=true;
   // Keep the optimistic preview visible until commit owns it, then remove the drag presentation.
   this.settle(s,()=>{this.layout=next;});

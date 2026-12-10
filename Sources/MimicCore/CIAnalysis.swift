@@ -33,11 +33,15 @@ public struct CIAnalysisSnapshot: AnalysisSnapshot, Codable {
     /// Codex's installed deep-link contract opens a new draft with this checkout and prefilled prompt.
     /// No unsupported auto-submit parameter or simulated keyboard input is used.
     public var newChatURL: URL? {
+        codexDraftURL(prompt: prompt(fragment: text, comment: ""))
+    }
+
+    package func codexDraftURL(prompt: String) -> URL? {
         guard self.summary.checkout.hasPrefix("/") else { return nil }
         var parts = URLComponents(); parts.scheme = "codex"; parts.host = "new"
         parts.queryItems = [URLQueryItem(name: "path", value: self.summary.checkout),
                             URLQueryItem(name: "mode", value: "codex"),
-                            URLQueryItem(name: "prompt", value: self.prompt(fragment: self.text, comment: ""))]
+                            URLQueryItem(name: "prompt", value: prompt)]
         return parts.url
     }
 

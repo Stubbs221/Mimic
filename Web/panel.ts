@@ -1,5 +1,5 @@
 import {element,button,surface,setTooltip} from './ui-kit';
-import {PanelFeedback,type PanelLifecycle} from './panel-feedback';
+import {PanelFeedback,PanelTaskFeedback,type PanelLifecycle,type TaskNotice} from './panel-feedback';
 import {remoteBranchPicker} from './ci-branch-picker';
 import {WorkPanel,type WorkSnapshot} from './work-panel';
 // Shared appearance is private presentation metadata; task and workspace identities stay stable.
@@ -10,7 +10,7 @@ import {MCPPanelTransport} from './mcp-panel-transport';
 import {ToolFailure} from './panel-transport';
 import {OpenCodePanelTransport,type OpenCodePanelHost} from './open-code-panel-transport';
 import {panelIsHidden,setPanelHostVisible} from './panel-visibility';
-import {cancelRetroInteractions,installRetroInteractions,fadePopup} from './retro-interactions';
+import {afterRetroPointerRelease,cancelRetroInteractions,installRetroInteractions,fadePopup,RetroScrollbar} from './retro-interactions';
 import {installTooltips} from './tooltip';
 import {BranchSwitchPanel,type BranchOperation} from './branch-switch';
 import {PanelChrome,type BranchChoice} from './panel-chrome';
@@ -20,6 +20,7 @@ import {SimulatorPanel,type Frame,type SimulatorState,type SimulatorActivity,typ
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { OpenAIExtensions } from '@openai/mcp-extensions/app';
 import ru from './ru.json';
+import designTokens from '../Sources/MimicCore/Resources/panel-design-tokens.json';
 import {tools,defaultFavorites,toolRoles,toolSymbols,toolForRole,validateFavorites,toolTask,elapsed,statusSymbols,type ToolID,type ToolsPreferences} from './tools';
 import {renderCISetup,renderCIConnections,renderCompactRuns,middleText,ciIdentity,ciActive,type CICompactSummary,type CIConnections} from './ci-compact';
 import {PanelCIView,type CIInspection} from './ci-details';
@@ -32,6 +33,7 @@ import {PrivateTerminal,TerminalSelection} from './terminal';
 import {BootstrapTerminalPlaceholder} from './bootstrap-terminal-placeholder';
 import {CardDragController,isBlockControl} from './drag-controller';
 import {CleanupCard,type CleanupTool,type CleanupState} from './cleanup-card';
+import {AIUsageCard,type AIUsageSnapshot} from './ai-usage';
 import {MacroPreviewPanel,type MacroPreviewSnapshot} from './macro-preview';
 
 type Context={checkoutId:string;branch:string;sha:string;xcode:string;appleTarget:unknown;profileID:string|null;profileRevision:string|null};
@@ -41,13 +43,13 @@ function stableJSON(value:unknown):string{return JSON.stringify(value,(_key,item
 const actionValues=new Map<string,Record<string,string>>();
 const remoteFields=new Map<string,Record<string,{defaultValue:string;choices:string[]}>>();
 type LocalTask={id:string;cleanupPhase?:string;panelResult?:unknown;toolID?:ToolID|null;isPreview?:boolean;actionID?:string;title:string;status:string;createdAt:string;context:Context;diagnosticAvailable:boolean;terminalAvailable?:boolean;canCancel:boolean;needsInput?:boolean;progress?:string|null;startedAt?:string|null;finishedAt?:string|null;error?:string|null;bootstrap?:{platform:'ios'|'tvos';phase:string;fraction:number;resolvedSteps?:number;totalSteps?:number;canRepeat?:boolean;stages?:string[];currentStage?:string|null;completedStages?:string[]}};
-type Build=LocalTask&{actionKey?:string;tracking:string;phase:string;source:string;duration?:number;errorCode?:string|null;parameters:{operation:string;backend:string;scheme:string;configuration:string;destinationID:string;workspaceTab:string;testPlan?:string;testIdentifiers?:string[];testTarget?:string};errorCount?:number;warningCount?:number};
-type Run={id:string;actionID?:string;branch:string;plan:string;status:string;createdAt:string;updatedAt?:string;error?:string;jenkinsURL?:string;gitlabURL?:string;allureURL?:string;pipelineID?:number;sha?:string;jobs:{name:string;status:string;allowFailure:boolean;url:string}[]};
+type Build=LocalTask&{actionKey?:string;tracking:string;phase:string;source:string;duration?:number;destinationName?:string|null;errorCode?:string|null;parameters:{operation:string;backend:string;scheme:string;configuration:string;destinationID:string;workspaceTab:string;testPlan?:string;testIdentifiers?:string[];testTarget?:string};errorCount?:number;warningCount?:number};
+type Run={id:string;actionID?:string;branch:string;plan:string;status:string;createdAt:string;updatedAt?:string;error?:string;jenkinsURL?:string;jenkinsQueueURL?:string;gitlabURL?:string;allureURL?:string;pipelineID?:number;sha?:string;jobs:{name:string;status:string;allowFailure:boolean;url:string}[]};
 type HistorySelection={type:'task'|'run'|'build';id:string};
 type HistoryItem=(LocalTask&{type:'task'})|(Build&{type:'build'})|(Run&{type:'run'});
 type UIBinding={role:string;actionID:string;fields:Record<string,string>};
 type UIInterface={version:number;bindings:UIBinding[];toolTitles?:Record<string,string>;generatorTitles?:Record<string,string>;toolDescriptions?:Record<string,string>;toolEffects?:Record<string,string>;generatorDescriptions?:Record<string,string>};
-type State={cleanup?:CleanupState;ciRepairs?:CIRepairState[];ciConnections?:CIConnections;ciUnconfirmed?:{actionID:string;parameters:Record<string,string>}[];lifecycle?:PanelLifecycle;ciScopeID?:string|null;ciLoading?:boolean;ciAccount?:string|null;ciConfigured?:boolean;buildCardActivityID?:string|null;serviceTools?:ServiceCatalog[];customPanels?:CustomPanel[];work?:WorkSnapshot;delivery?:MimicDelivery;appearance?:unknown;codexAppearance?:unknown;branchRebase?:boolean;branchSwitch?:BranchOperation|null;checkoutLocked?:boolean;toolsPreferences?:ToolsPreferences;ciSummaries?:CICompactSummary[];ciSummary?:CICompactSummary|null;notices?:{id:string;taskID:string;title:string;body:string}[];layout?:Layout;workspace?:{simulatorView?:{deviceID?:string|null;compact:boolean};toolSelection?:ToolID|null;toolGenerator?:'ui'|'module'|'feature'|null;expanded?:Block;selection?:string;drafts?:Record<string,Record<string,string>>};needsBinding?:boolean;queue?:LocalTask[];interface?:UIInterface|null;simulator?:SimulatorState;context:Context|null;actions:Action[];tasks:LocalTask[];builds?:Build[];runs:Run[];jenkinsConfigured:boolean;progress?:string};
+type State={aiUsage?:AIUsageSnapshot|null;profileImport?:{importing:boolean;failed:boolean};cleanup?:CleanupState;ciRepairs?:CIRepairState[];ciConnections?:CIConnections;ciUnconfirmed?:{actionID:string;parameters:Record<string,string>}[];lifecycle?:PanelLifecycle;ciScopeID?:string|null;ciLoading?:boolean;ciAccount?:string|null;ciConfigured?:boolean;buildCardActivityID?:string|null;serviceTools?:ServiceCatalog[];customPanels?:CustomPanel[];work?:WorkSnapshot;delivery?:MimicDelivery;appearance?:unknown;codexAppearance?:unknown;branchRebase?:boolean;branchSwitch?:BranchOperation|null;checkoutLocked?:boolean;toolsPreferences?:ToolsPreferences;ciSummaries?:CICompactSummary[];ciSummary?:CICompactSummary|null;notices?:TaskNotice[];layout?:Layout;workspace?:{simulatorView?:{deviceID?:string|null;compact:boolean};toolSelection?:ToolID|null;toolGenerator?:'ui'|'module'|'feature'|null;expanded?:Block;selection?:string;drafts?:Record<string,Record<string,string>>};needsBinding?:boolean;queue?:LocalTask[];interface?:UIInterface|null;simulator?:SimulatorState;context:Context|null;actions:Action[];tasks:LocalTask[];builds?:Build[];runs:Run[];jenkinsConfigured:boolean;progress?:string};
 type MacroPilotState={profileID:string;checkout:string;branch:string;snapshot:MacroPreviewSnapshot};
 type MacroPanelState=State&{macroPreview?:MacroPreviewSnapshot;macroPilot?:MacroPilotState};
 type Diagnostic={task:LocalTask;text:string;truncated:boolean;outputUnavailable:boolean;analysisPrompt:string};
@@ -69,16 +71,23 @@ const canSend=()=>!!(openCode||extensions.message);
 const preview=new URL(location.href).searchParams.get('preview')==='1';
 const simulatorDeveloperControls=preview&&new URL(location.href).searchParams.has('simDeveloper');
 let state:MacroPanelState|null=null, selection:HistorySelection|null=null;
-const feedback=new PanelFeedback();
+const feedback=new PanelFeedback(),taskFeedback=new PanelTaskFeedback();
+let errorOrigin:HTMLElement|null=null;
 let busy=false, stale=false, branches:string[]=[], selectedBranch='', branchQuery='', plan='SMOKE';
 let diagnostic:Diagnostic|null=null, fragment='', comment='', notice='';
+const diagnosticDelivery=new WeakMap<Diagnostic,{stage:'pending'|'error'|'unknown'|'sent';message:string}>();
+let diagnosticSending:Diagnostic|null=null;
 let diagnosticSource:'history'|'bootstrap'='history';
 const pendingIDs=new Map<string,string>();
 function status(value:string){return element('span',t(value),'status '+value);}
 function date(value:string){return new Date(value).toLocaleString('ru-RU',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});}
 function link(label:string,url?:string){if(!url)return null;try{if(new URL(url).protocol!=='https:')return null;}catch{return null;}const a=element('a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.onclick=event=>{if(!preview){event.preventDefault();void transport.openLink(url).catch(showError);}};return a;}
 const card=surface;
-function showError(value:unknown){feedback.set(value instanceof Error?value.message:t('error'),value instanceof ToolFailure?value.code:'action',stableJSON(state?.context),state?.lifecycle);render();}
+function showError(value:unknown,origin=document.activeElement){
+ errorOrigin=origin instanceof HTMLElement?origin:null;
+ feedback.set(value instanceof Error?value.message:t('panel.feedback.error'),value instanceof ToolFailure?value.code:'action',stableJSON(state?.context),state?.lifecycle);
+ render();
+}
 async function tool(name:string,args:Record<string,unknown>={}):Promise<any>{return preview?fixtureTool(name,args):transport.call(name,args);}
 function releaseRejectedRequest(key:string,error:unknown){if(error instanceof ToolFailure&&!['unavailable','unknown'].includes(error.code))pendingIDs.delete(key);}
 let panelRevision='',revisionPolling=true,refreshingState=false,openCodeAttached=false;
@@ -93,7 +102,7 @@ async function refresh(recheckTools=false,poll=false){
  try{
   let next:State|undefined;
   if(openCode&&!openCodeAttached)next=await initializeOpenCode();
-  if(!next&&poll&&!preview&&revisionPolling){
+  if(poll&&!preview&&revisionPolling){
    try{const result=await tool('panel_poll_state',{afterRevision:panelRevision});panelRevision=result.revision;if(!result.changed){feedback.accept(stableJSON(state?.context),state?.lifecycle);stale=false;render();return;}next=result.state;}
    catch{
     // Older helpers and hosts may reject an unknown app-only tool before returning a typed failure.
@@ -107,8 +116,22 @@ async function refresh(recheckTools=false,poll=false){
  }catch{stale=true;render();}finally{refreshingState=false;scheduleStatePoll();}
 }
 
-function accept(next:State){if(!next||!Array.isArray(next.tasks)||!Array.isArray(next.runs))return;feedback.accept(stableJSON(next.context),next.lifecycle);const old=stableJSON(state?.context),oldCheckout=state?.context?.checkoutId,oldInstance=state?.lifecycle?.instanceID;state=next;for(const [id,view]of serviceViews)if(!next.serviceTools?.some(p=>p.block===id)||old!==stableJSON(next.context)){view.dispose();serviceViews.delete(id);}for(const [id,view]of customPanelViews)if(!next.customPanels?.some(p=>p.block===id)||old!==stableJSON(next.context)){view.dispose();customPanelViews.delete(id);}if(oldInstance!==next.lifecycle?.instanceID)simulatorPanel.invalidate();for(const id of actionValues.keys())if(!next.actions.some(a=>a.id===id))actionValues.delete(id);updateSimulator();if(!selectedBranch)selectedBranch=next.context?.branch??'';if(old!==stableJSON(next.context)){if(oldCheckout!==next.context?.checkoutId){if(oldCheckout){watchedSimulatorID=null;compactSimulatorWatching=false;}bootstrapTerminalTask=null;bootstrapFailedAttempt=null;void bootstrapTerminal?.detach();}bootstrapLaunchError='';if(diagnosticSource==='bootstrap')diagnostic=null;remoteFields.clear();buildCatalogue=null;buildValues.simulatorConfirmed='false';buildValues.workspaceTab='';buildValues.destinationID='';previews.clear();branches=[];selectedBranch=next.context?.branch??'';simulatorPanel.invalidate();void syncContext();}if(selection?.type==='task'&&!next.tasks.some(x=>x.id===selection?.id))selection=null;if(selection?.type==='run'&&!next.runs.some(x=>x.id===selection?.id))selection=null;if(selection?.type==='build'&&!next.builds?.some(x=>x.id===selection?.id))selection=null;notifyChanges(next);}
-async function perform(operation:()=>Promise<void>){if(busy)return;const captured=stableJSON(state?.context);busy=true;feedback.clear();notice='';render();try{await operation();}catch(e){if(captured===stableJSON(state?.context))showError(e);}finally{busy=false;render();}}
+function accept(next:State){if(!next||!Array.isArray(next.tasks)||!Array.isArray(next.runs))return;feedback.accept(stableJSON(next.context),next.lifecycle);const old=stableJSON(state?.context),oldCheckout=state?.context?.checkoutId,oldInstance=state?.lifecycle?.instanceID;
+ if(next.aiUsage===undefined&&oldInstance===next.lifecycle?.instanceID&&state?.aiUsage&&next.layout?.rows.some(row=>row.slots.includes('ai')))next={...next,aiUsage:state.aiUsage};
+ state=next;for(const [id,view]of serviceViews)if(!next.serviceTools?.some(p=>p.block===id)||old!==stableJSON(next.context)){view.dispose();serviceViews.delete(id);}for(const [id,view]of customPanelViews)if(!next.customPanels?.some(p=>p.block===id)||old!==stableJSON(next.context)){view.dispose();customPanelViews.delete(id);}if(oldInstance!==next.lifecycle?.instanceID)simulatorPanel.invalidate();for(const id of actionValues.keys())if(!next.actions.some(a=>a.id===id))actionValues.delete(id);updateSimulator();if(!selectedBranch)selectedBranch=next.context?.branch??'';if(old!==stableJSON(next.context)){notice='';if(oldCheckout!==next.context?.checkoutId){if(oldCheckout){watchedSimulatorID=null;compactSimulatorWatching=false;}bootstrapTerminalTask=null;bootstrapFailedAttempt=null;void bootstrapTerminal?.detach();}bootstrapLaunchError='';if(diagnosticSource==='bootstrap')diagnostic=null;remoteFields.clear();buildCatalogue=null;buildValues.simulatorConfirmed='false';buildValues.workspaceTab='';buildValues.destinationID='';previews.clear();branches=[];selectedBranch=next.context?.branch??'';simulatorPanel.invalidate();void syncContext();}if(selection?.type==='task'&&!next.tasks.some(x=>x.id===selection?.id))selection=null;if(selection?.type==='run'&&!next.runs.some(x=>x.id===selection?.id))selection=null;if(selection?.type==='build'&&!next.builds?.some(x=>x.id===selection?.id))selection=null;
+ taskFeedback.accept(stableJSON([next.context?.checkoutId,next.lifecycle?.instanceID]),next.notices,[
+  ...next.tasks,...(next.builds??[]).map(item=>({...item,title:item.title??t(item.actionKey??'build.action.build')})),
+  ...next.runs.map(item=>({...item,title:item.branch}))
+ ],t);
+}
+async function perform(operation:()=>Promise<void>){
+ if(busy)return;
+ const captured=stableJSON(state?.context),previous=feedback.currentFailure(),origin=document.activeElement;
+ busy=true;notice='';render();
+ try{await operation();feedback.clear(previous);}
+ catch(error){if(captured===stableJSON(state?.context))showError(error,origin);}
+ finally{busy=false;render();}
+}
 function selectItem(type:HistorySelection['type'],id:string,scroll=true){
  selection={type,id};historyOpen=true;diagnostic=null;diagnosticSource='history';
  scheduleWorkspace();notice='';render();
@@ -137,15 +160,41 @@ async function local(action:string){const role=action.startsWith('bootstrap_')?'
 async function reviewRole(role:string){const action=uiAction(role);if(!action)return;await perform(async()=>{const result=await tool('get_action_configuration',{actionID:action.id});if(stableJSON(result.context)!==stableJSON(state?.context))throw new Error(t('stale'));remoteFields.set(action.id,result.fields);if(role==='uiTests'){const id=uiBinding(role)?.fields.plan;if(id&&result.fields[id]?.choices?.includes(result.fields[id].defaultValue))plan=result.fields[id].defaultValue;}});}
 async function remote(){await runRole('uiTests',{branch:selectedBranch,plan});}
 async function search(){await perform(async()=>{const result=await tool('list_remote_branches',{query:branchQuery});branches=result.branches;if(!branches.includes(selectedBranch))selectedBranch=branches[0]??'';});}
-async function analyze(id:string,inline=false){if(diagnostic?.task.id===id){diagnosticSource=inline?'bootstrap':'history';render();return;}await perform(async()=>{
+async function analyze(id:string,inline=false){if(diagnostic?.task.id===id&&!['sent','unknown'].includes(diagnosticDelivery.get(diagnostic)?.stage??'')){diagnosticSource=inline?'bootstrap':'history';render();return;}await perform(async()=>{
  if(inline&&bootstrapFailedAttempt?.id===id){diagnostic={task:bootstrapFailedAttempt,text:bootstrapFailedAttempt.error??'',truncated:false,outputUnavailable:true,analysisPrompt:''};diagnosticSource='bootstrap';fragment=diagnostic.text;comment='';return;}
  const captured=stableJSON(state?.context),result=await tool('get_task_diagnostic',{taskID:id}) as Diagnostic;
  if(captured!==stableJSON(state?.context)||!inline&&(selection?.type!=='task'||selection.id!==id))return;
  diagnostic=result;diagnosticSource=inline?'bootstrap':'history';fragment=result.text;comment='';
  });}
-async function send(newChat=false){await perform(async()=>{if(!diagnostic||!canSend()&&!preview)throw new Error(t('unsupported'));const task=diagnostic.task;const numbered=cleanFragment(fragment,64*1024).split('\n').map((line,i)=>`${i+1}: ${line}`).join('\n');const message=`${diagnostic.analysisPrompt.split('<diagnostic-data>')[0]||t('promptIntro')+'\n'+stableJSON(task)}\n<diagnostic-data>\n${numbered}\n</diagnostic-data>\n<user-comment>\n${cleanFragment(comment,8192)}\n</user-comment>`;if(!preview)try{await transport.sendMessage(message,newChat);}catch(error){if(error instanceof ToolFailure&&error.code==='unknown'){diagnostic=null;diagnosticNode=null;diagnosticNodeID=null;}throw error;}else fixtureSentMessage=message;notice=t('sent');diagnostic=null;diagnosticNode=null;diagnosticNodeID=null;});}
+async function send(newChat=false){
+ const submitted=diagnostic;
+ if(!submitted||busy||diagnosticSending||(!canSend()&&!preview)||['sent','unknown'].includes(diagnosticDelivery.get(submitted)?.stage??''))return;
+ const numbered=cleanFragment(fragment,64*1024).split('\n').map((line,i)=>`${i+1}: ${line}`).join('\n');
+ const message=`${submitted.analysisPrompt.split('<diagnostic-data>')[0]||t('promptIntro')+'\n'+stableJSON(submitted.task)}\n<diagnostic-data>\n${numbered}\n</diagnostic-data>\n<user-comment>\n${cleanFragment(comment,8192)}\n</user-comment>`;
+ diagnosticSending=submitted;diagnosticDelivery.set(submitted,{stage:'pending',message:t('diagnostic.pending')});render();
+ try{
+  if(!preview)await transport.sendMessage(message,newChat);else fixtureSentMessage=message;
+  diagnosticDelivery.set(submitted,{stage:'sent',message:t(openCode?'diagnostic.sentOpenCode':'diagnostic.sentCodex')});
+ }catch(error){
+  diagnosticDelivery.set(submitted,{stage:error instanceof ToolFailure&&error.code==='unknown'?'unknown':'error',message:error instanceof Error?error.message:t('unsupported')});
+ }finally{diagnosticSending=null;render();}
+}
 // MARK: - Persistent configurable workspace
-const banner=element('div'),contextBar=element('div','','context-bar'),contextDetail=element('details'),toolbar=element('div','','panel-toolbar'),catalogHost=element('section','','card block-catalog'),gridHost=element('div','','panel-grid'),historyHost=element('section','','card history-card'),queueHost=element('p','','queue-summary');
+// MARK: - Panel notices
+const taskStatus=element('p','','panel-task-notice'),feedbackRow=element('div','','panel-action-feedback');
+const feedbackMessage=element('p','','panel-feedback-message');
+const feedbackDismiss=button(t('chrome.close'),()=>{
+ const origin=errorOrigin;
+ feedback.clear();render();
+ if(origin?.isConnected&&!origin.matches(':disabled')&&origin.getClientRects().length)origin.focus({preventScroll:true});
+ else shell.querySelector<HTMLButtonElement>('.chrome-more:not(:disabled)')?.focus({preventScroll:true});
+},false,'quiet panel-feedback-close');
+if(preview)root.append(element('p',t('preview'),'panel-preview-status'));
+taskStatus.setAttribute('role','status');
+feedbackMessage.setAttribute('role','status');
+feedbackRow.append(feedbackMessage,feedbackDismiss);
+
+const contextBar=element('div','','context-bar'),contextDetail=element('details'),toolbar=element('div','','panel-toolbar'),catalogHost=element('section','','card block-catalog'),gridHost=element('div','','panel-grid'),historyHost=element('section','','card history-card'),queueHost=element('p','','queue-summary');
 const refreshMacroRun=()=>scheduleStatePoll(0);
 const macroPreviewPanel=new MacroPreviewPanel(command=>tool('panel_macro_preview',{command}),showError,refreshMacroRun);
 const pilotMacroPanel=new MacroPreviewPanel(command=>{
@@ -153,16 +202,47 @@ const pilotMacroPanel=new MacroPreviewPanel(command=>{
  if(!pilot)throw new Error('Макросы недоступны в текущем checkout.');
  return tool('panel_macro_preview',{command,profileID:pilot.profileID,checkout:pilot.checkout,branch:pilot.branch});
 },showError,refreshMacroRun);
-root.append(banner,contextBar,contextDetail,toolbar,catalogHost,macroPreviewPanel.host,gridHost,queueHost,historyHost);
+root.append(contextBar,contextDetail,taskStatus,feedbackRow,toolbar,catalogHost,macroPreviewPanel.host,gridHost,queueHost,historyHost);
 let selectedTool:ToolID|null=null,toolGenerator:'ui'|'module'|'feature'='ui';
 let toolsPreferences:ToolsPreferences={revision:0,favorites:[...defaultFavorites]};
 let savedLayout:Layout=standard(),editLayout:Layout|null=null,expanded:Block|null=null,catalogOpen=false,historyOpen=false,settingsOpen=false,workspaceLoaded=false,saveTimer:ReturnType<typeof setTimeout>|undefined;
 let layoutOrigin:Layout|null=null;
+let layoutConflict=false;
+let placementTrigger:HTMLButtonElement|null=null;
+const placementCatalog=element('section','','placement-catalog');
+placementCatalog.popover='auto';
+placementCatalog.setAttribute('role','dialog');
+placementCatalog.setAttribute('aria-label',t('layout.catalog.title'));
+const placementSearch=element('input');
+placementSearch.type='search';
+placementSearch.placeholder=t('layout.catalog.search');
+placementSearch.setAttribute('aria-label',t('layout.catalog.search'));
+const placementResults=element('div','','placement-results retro-native-scroll');
+const placementStatus=element('p','','placement-status');
+placementStatus.setAttribute('role','status');
+const placementViewport=element('div','','placement-viewport');
+const placementRail=new RetroScrollbar(placementResults);
+placementViewport.append(placementResults,placementRail.rail);
+const placementHeading=element('div','','placement-heading');
+placementHeading.append(element('h2',t('layout.catalog.title')),button(t('chrome.close'),()=>closePlacementCatalog(),false,'quiet'));
+placementCatalog.append(placementHeading,placementSearch,placementViewport,placementStatus,element('p',t('layout.catalog.draft'),'placement-hint'));
+root.append(placementCatalog);
+placementSearch.addEventListener('input',()=>renderPlacementCatalog());
+placementCatalog.addEventListener('toggle',()=>{
+ placementTrigger?.setAttribute('aria-expanded',String(placementCatalog.matches(':popover-open')));
+});
+placementCatalog.addEventListener('keydown',event=>{
+ if(event.key!=='Escape'||event.isComposing)return;
+ event.preventDefault();event.stopPropagation();closePlacementCatalog();
+});
 const ciView=new PanelCIView(tool,t,link,analyzeCI,controlCIRepair);
 const ciRepairDelivery=new CIRepairDelivery(tool,()=>!preview&&canSend(),prompt=>transport.sendMessage(prompt));
 let ciLaunchKind:Block|null=null;
 let ciDraftCheckout:string|null=null;
 let ciLaunchRun:Run|null=null;
+const ciActionKinds=['uiTests','qualityGates','beta'] as const;
+const dismissedCIActionRuns=new Map<Block,string>();
+function isCIAction(block:Block){return ciActionKinds.some(kind=>kind===block);}
 const buildPanel=new BuildPanel(tool,t,refresh,id=>selectItem('build',id),()=>{
  if(!state?.simulator?.visible)return;
  if(expanded!=='simulators')openBlock('simulators',true);
@@ -197,9 +277,14 @@ let buildCatalogue:any=null;
 const contextLabel=button('',()=>void loadBranches(),false,'branch-current'),workStatus=button('',()=>{const active=[...state!.tasks.map(t=>({...t,type:'task' as const})),...(state!.builds??[]).map(t=>({...t,type:'build' as const}))].find(t=>['running','preparing'].includes(t.status));if(active)selectItem(active.type,active.id);historyOpen=true;render();},false,'quiet');const contextSettings=button('⚙',()=>{settingsOpen=!settingsOpen;render();},false,'quiet');contextSettings.setAttribute('aria-label',t('settings'));
 const branchSwitchPanel=new BranchSwitchPanel({tool,t,refresh,open:url=>transport.openLink(url),error:showError});
 contextBar.append(contextLabel,branchSwitchPanel.preference,contextSettings,workStatus);contextBar.after(branchSwitchPanel.status);
-const chrome=new PanelChrome({t,preference:branchSwitchPanel.preference,branches:()=>void loadBranches(),retryBranches:()=>void requestBranches(),switchBranch:branch=>void switchBranch(branch),cancelBranch:()=>branchSwitchPanel.cancelCurrent(),refresh:()=>void refresh(true),newAction:()=>{catalogOpen=!catalogOpen;render();},history:()=>{historyOpen=!historyOpen;render();},edit:beginEdit,setup:operation=>void setup(operation),bind:()=>void perform(requestBinding),select:activity=>selectItem(activity.type,activity.id)});
+const chrome=new PanelChrome({t,preference:branchSwitchPanel.preference,branches:()=>void loadBranches(),retryBranches:()=>void requestBranches(),switchBranch:branch=>void switchBranch(branch),cancelBranch:()=>branchSwitchPanel.cancelCurrent(),refresh:()=>void refresh(true),newAction:()=>{if(editLayout){togglePlacementCatalog();return;}catalogOpen=!catalogOpen;render();},history:()=>{historyOpen=!historyOpen;render();},edit:beginEdit,setup:operation=>void setup(operation),bind:()=>void perform(requestBinding),select:activity=>selectItem(activity.type,activity.id)});
 shell.prepend(chrome.host);
 function currentLayout(){return cardDrag.layout??editLayout??savedLayout;}
+const refreshUsage=async(providers:AIUsageSnapshot['providers'][number]['id'][],manual:boolean)=>{
+ await tool('panel_refresh_ai_usage',{providers,manual});
+ await refresh(false,true);
+};
+const compactUsage=new AIUsageCard(t,refreshUsage,link),extendedUsage=new AIUsageCard(t,refreshUsage,link);
 function blockTitle(block:Block){const kind=({generateUI:"ui",generateModule:"module",generateFeature:"feature"} as Record<string,string>)[block];if(kind&&state?.interface?.generatorTitles?.[kind])return state.interface.generatorTitles[kind];const family=toolForRole(block);if(family&&state?.interface?.toolTitles?.[family])return state.interface.toolTitles[family];return state?.serviceTools?.find(p=>p.block===block)?.title??state?.customPanels?.find(p=>p.block===block)?.title??t('block.'+block);}
 const customPanelViews=new Map<string,ProfilePanel>();
 const serviceViews=new Map<string,ServiceToolPanel>();
@@ -253,6 +338,7 @@ const appearancePicker=new AppearancePicker(t,async(value,expectedRevision)=>{
 installTooltips();
 installRetroInteractions();
 function installWorkspace(next:State){
+ syncCILaunchContext();
  const appearance=appearanceState.accept(next.codexAppearance,next.appearance);
  appearancePicker.update(appearanceState.snapshot);
  if(appearance!==panelAppearance){cardDrag.cancel();cancelRetroInteractions();panelAppearance=appearance;document.documentElement.dataset.appearance=appearance;document.documentElement.dataset.retro=String(isRetro(appearance));}
@@ -272,12 +358,42 @@ function openBlock(block:Block,fromCard=false){
  if(block==='ci'&&expanded!=='ci'&&ciSummaries()[0])ciView.select(ciSummaries()[0]);
  if(block==='simulators')compactSimulatorWatching=false;
  animateGrid(()=>{expanded=expanded===block?null:block;catalogOpen=false;renderGrid();});
+ const content=blockNodes.get(block)?.content;
+ if(content&&!content.hidden&&expanded===block)animateDisclosure(content);
  if(fromCard&&block==='simulators'&&expanded===block)void simulatorPanel.openViewer();
  scheduleWorkspace();
 }
-function beginEdit(){if(cardDrag.session||cardDrag.saving)return;for(const view of blockNodes.values())view.editor.dataset.layout='';layoutOrigin=structuredClone(savedLayout);editLayout=structuredClone(savedLayout);expanded=null;catalogOpen=false;render();}
-async function finishEdit(){if(!editLayout)return;await perform(async()=>{const layout=await tool('panel_save_layout',{layout:editLayout,expectedRevision:layoutOrigin!.revision});savedLayout=validate(layout);editLayout=null;layoutOrigin=null;scheduleWorkspace();});}
-function cancelEdit(){cardDrag.cancel();editLayout=null;layoutOrigin=null;render();}
+function beginEdit(focusToolbar=false){
+ if(cardDrag.session||cardDrag.saving)return;
+ for(const view of blockNodes.values())view.editor.dataset.layout='';
+ layoutOrigin=structuredClone(savedLayout);editLayout=structuredClone(savedLayout);expanded=null;catalogOpen=false;layoutConflict=false;render();
+ if(focusToolbar)toolbar.querySelector('button')?.focus({preventScroll:true});
+}
+async function finishEdit(){
+ if(!editLayout)return;
+ const draft=editLayout,origin=layoutOrigin;
+ await perform(async()=>{
+  try{
+   const layout=validate(await tool('panel_save_layout',{layout:draft,expectedRevision:origin!.revision}));
+   if(editLayout!==draft||layoutOrigin!==origin)return;
+   savedLayout=layout;if(state)state.layout=layout;
+   closePlacementCatalog(false);editLayout=null;layoutOrigin=null;layoutConflict=false;scheduleWorkspace();
+  }catch(error){
+   if(editLayout===draft&&error instanceof ToolFailure&&error.code==='layoutConflict'){layoutConflict=true;return;}
+   throw error;
+  }
+ });
+}
+function cancelEdit(){if(busy)return;cardDrag.cancel();closePlacementCatalog(false);editLayout=null;layoutOrigin=null;layoutConflict=false;render();}
+async function loadSavedLayout(){
+ await perform(async()=>{
+  const next=await tool('get_state') as State;
+  if(!next.layout)throw new Error(t('layout.invalid'));
+  savedLayout=validate(next.layout);
+  accept(next);beginEdit();
+ });
+ if(editLayout&&!layoutConflict)toolbar.querySelector<HTMLButtonElement>('.placement-trigger')?.focus({preventScroll:true});
+}
 function editMenu(block:Block){const host=element('details','','placement-menu'),summary=element('summary',t('layout.options'));host.append(summary);const list=element('div','','placement-actions');
  const size=currentLayout().rows.find(r=>r.slots.includes(block))!.slots.length;
  if(block!=='cleanup')list.append(button(t(size===1?'layout.mini':'layout.full'),()=>edit(l=>resize(l,block,size===1?'mini':'full'),block)));
@@ -297,6 +413,7 @@ function blockStatus(block:Block){
 function blockAccent(block:Block){return block==='bootstrap'?'#4F7CAC':block==='builds'?'#7166A5':['ci','uiTests','qualityGates','beta'].includes(block)?'#768D60':block==='simulators'?'#4F8D9E':'#438B82';}
 function blockIcon(block:Block){const path=block==='bootstrap'?'<path d="m3 6 9-4 9 4v12l-9 4-9-4Z M3 6l9 4 9-4 M12 10v12 M7 4l10 4"/>':block==='builds'?'<path d="m14 3 7 7-3 3-3-3L5 21l-3-3L13 7l-2-2Z"/>':block==='simulators'?'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 5h4 M11 19h2"/>':['ci','uiTests','qualityGates','beta'].includes(block)?'<path d="m12 2 3 3 4 1 1 4 2 2-2 3-1 4-4 1-3 2-3-2-4-1-1-4-2-3 2-2 1-4 4-1Z M7 12l3 3 6-6"/>':'<path d="M14 3a6 6 0 0 0-7 7L2 17l5 5 7-7a6 6 0 0 0 7-7l-4 4-4-4 4-4Z"/>';return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>';}
 function renderGrid(){
+ syncCILaunchContext();
  const visualExpanded=expanded==='cleanup'||expanded==='macros'||cardDrag.session?.gesture.phase==='dragging'||expanded==='simulators'&&state?.simulator?.visible!==true?null:expanded;
  const pilot=state?.macroPilot;
  const layout=currentLayout(),rows=structuredClone(layout.rows).map(row=>({...row,slots:row.slots.map(block=>block==='simulators'&&state?.simulator?.visible!==true||block==='macros'&&!pilot?null:block)})).filter(row=>row.slots.some(Boolean));gridHost.dataset.layoutRevision=String(layout.revision);if(visualExpanded&&!rows.some(r=>r.slots.includes(visualExpanded)))rows.unshift({id:'transient',slots:[visualExpanded]});
@@ -332,6 +449,12 @@ function renderGrid(){
    renderCleanup(view.summary,!peer&&!editLayout);
   }else if(block==='workItem'){
    view.title.hidden=!editLayout&&!isRetro(panelAppearance);view.summary.hidden=!!editLayout;view.content.hidden=true;view.content.inert=true;workPanel.update(view.summary,row.slots.length===1&&!narrow,state?.work,state?.context??null);
+  }else if(isCIAction(block)){
+   view.node.classList.add('ci-action-card');
+   if(!editLayout&&!peer){
+    if(isExpanded)renderCIActionCard(block,view.content,true);
+    else if(expanded!=='ci'||ciLaunchKind!==block)renderCIActionCard(block,view.summary,row.slots.length===1);
+   }
   }else if(block==='ci'){
    const summaries=ciSummaries();
    view.summary.classList.toggle('ci-loading',!summaries.length&&state?.ciLoading===true);
@@ -343,11 +466,15 @@ function renderGrid(){
    else{renderCompactRuns(view.summary,summaries.slice(0,row.slots.length===1&&!narrow?2:1),t,openCI,link,analyzeCI);renderRepairCompact(view.summary,state?.ciRepairs??[],t,controlCIRepair);}
    let account=view.title.querySelector<HTMLElement>('.ci-account');if(!account){account=element('span','','ci-account');view.title.append(account);}
    const username=summaries[0]?.accountUsername??state?.ciAccount;account.textContent=username?'@'+username:'';setTooltip(account, account.textContent);account.hidden=!username;
+  }else if(block==='ai'){
+   view.title.querySelector('.block-name')!.textContent=isExpanded?t('usage.title'):blockTitle(block);
+   const card=isExpanded?extendedUsage:compactUsage;
+   card.update(isExpanded?view.content:view.summary,state?.aiUsage??undefined,isExpanded?'extended':row.slots.length===1?'full':'mini');
   }else if(block==='utils'){view.title.hidden=!isExpanded&&!editLayout;renderToolsCompact(view.summary,row.slots.length===1&&!narrow);
   }else if(block==='simulators'){ensureBlockContent(block,view.content);if(!editLayout)simulatorPanel.prepareSelection();renderSimulatorCompact(view.summary);
   }else{view.summary.textContent=blockStatus(block);setTooltip(view.summary, view.summary.textContent);}
   if(editLayout&&view.editor.dataset.layout!==stableJSON(layout)){view.editor.dataset.layout=stableJSON(layout);const grip=button(t('layout.drag'),()=>{},false,'drag-handle');grip.setAttribute('aria-label',t('layout.drag')+' '+blockTitle(block));grip.onkeydown=event=>{if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();const index=editLayout!.rows.findIndex(r=>r.slots.includes(block));if(event.key==='ArrowUp'&&index>0)edit(l=>move(l,block,l.rows[index-1].id));if(event.key==='ArrowDown')edit(l=>move(l,block,l.rows[index+2]?.id),block);}};view.editor.replaceChildren(grip,editMenu(block));}
-  if(block==='bootstrap'){ensureBootstrapContent(view.content);updateBootstrap(isExpanded? 'expanded':row.slots.length===1?'full':'mini',!!editLayout||view.node.hidden);}else if(isExpanded||showFullBootstrap||showCompactSimulator)ensureBlockContent(block,view.content);
+  if(block==='bootstrap'){ensureBootstrapContent(view.content);updateBootstrap(isExpanded? 'expanded':row.slots.length===1?'full':'mini',!!editLayout||view.node.hidden);}else if(block!=='ai'&&!isCIAction(block)&&(isExpanded||showFullBootstrap||showCompactSimulator))ensureBlockContent(block,view.content);
  }
  const placeholders=hasTargets?stableJSON(layout)+narrow+!!editLayout:'';if(gridHost.dataset.placeholders!==placeholders){gridHost.dataset.placeholders=placeholders;gridHost.querySelectorAll('.empty-slot,.grid-end').forEach(n=>n.remove());
  if(hasTargets){for(const [index,row]of rows.entries())if(row.slots.length===2)for(const slot of [0,1])if(row.slots[slot]===null){const empty=element('div','','empty-slot');empty.dataset.row=row.id;empty.dataset.slot=String(slot);empty.style.gridRow=String(visualRow(index,slot));empty.style.gridColumn=narrow?'1 / -1':String(slot+1);empty.classList.toggle('drag-slot',!editLayout);const choose=element('select');choose.setAttribute('aria-label',t('layout.add'));choose.append(new Option(t('layout.add'),''));for(const kind of availableBlocks().filter(b=>!layout.rows.some(r=>r.slots.includes(b))))choose.append(new Option(blockTitle(kind),kind));choose.onchange=()=>edit(l=>{add(l,choose.value as Block,'mini');move(l,choose.value as Block,row.id,slot);});if(editLayout)empty.append(choose);gridHost.append(empty);}
@@ -358,6 +485,24 @@ function renderGrid(){
 }
 let keyboardMotion=false;
 window.addEventListener('keydown',()=>{keyboardMotion=true;gridHost.classList.add('keyboard-motion');for(const view of blockNodes.values())view.node.style.transform='';},true);window.addEventListener('pointerdown',()=>{keyboardMotion=false;gridHost.classList.remove('keyboard-motion');},true);
+/** Only the changed label fades. Polling does not animate a retained control or clock. */
+function animateStatus(label:HTMLElement){
+ const motion=designTokens.motion;
+ label.getAnimations().forEach(animation=>animation.cancel());
+ if(isRetro(panelAppearance)||keyboardMotion)return;
+ label.animate([{opacity:0},{opacity:1}],{duration:matchMedia('(prefers-reduced-motion: reduce)').matches?motion.reducedMS:motion.statusMS,
+  easing:`cubic-bezier(${motion.easeOut.join(',')})`});
+}
+
+/** The grid commits layout once; the reveal clips only the newly visible content. */
+function animateDisclosure(content:HTMLElement){
+ content.getAnimations().forEach(animation=>animation.cancel());
+ if(keyboardMotion||isRetro(panelAppearance))return;
+ const motion=designTokens.motion,reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const frames=reduced?[{opacity:0},{opacity:1}]
+  :[{opacity:0,clipPath:'inset(0 0 100% 0)'},{opacity:1,clipPath:'inset(0)'}];
+ content.animate(frames,{duration:reduced?motion.reducedMS:motion.disclosureMS,easing:`cubic-bezier(${motion.easeOut.join(',')})`});
+}
 /** Current visual positions retarget an unfinished transition; keyboard and Reduce Motion change instantly. */
 function animateGrid(mutation:()=>void){
  const before=new Map(Array.from(blockNodes,([kind,v])=>[kind,v.node.hidden?null:v.node.getBoundingClientRect()]));mutation();
@@ -384,7 +529,7 @@ const cardDrag=new CardDragController({
  }
 });
 compactMedia.addEventListener('change',()=>{cardDrag.cancel();renderGrid();});
-window.addEventListener('keydown',event=>{if(event.key==='Escape'){if(cardDrag.session){cardDrag.cancel();event.preventDefault();event.stopImmediatePropagation();}else if(editLayout)cancelEdit();else if(expanded){expanded=null;renderGrid();scheduleWorkspace();}}});
+window.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing){if(placementCatalog.matches(':popover-open')){event.preventDefault();closePlacementCatalog();}else if(cardDrag.session){cardDrag.cancel();event.preventDefault();event.stopImmediatePropagation();}else if(editLayout)cancelEdit();else if(expanded){expanded=null;renderGrid();scheduleWorkspace();}}});
 // MARK: - Bootstrap card
 let bootstrapView:{host:HTMLElement;controls:HTMLElement;buttons:HTMLButtonElement[];launchers:HTMLElement;platform:HTMLElement;notice:HTMLElement;stages:HTMLElement;result:HTMLElement;footer:HTMLElement;technical:HTMLDetailsElement;state:HTMLElement;time:HTMLElement;progress:HTMLProgressElement;actions:HTMLElement;error:HTMLElement;region:HTMLElement;overlay:HTMLButtonElement;diagnostic:HTMLElement}|null=null;
 let bootstrapTerminal:PrivateTerminal|null=null;
@@ -393,12 +538,14 @@ let bootstrapIdlePlaceholder:BootstrapTerminalPlaceholder|null=null;
 let bootstrapTerminalTask:string|null=null;
 let bootstrapMode='full',bootstrapHidden=false,bootstrapLaunching=false,bootstrapLaunchError='',bootstrapLaunchPlatform:'ios'|'tvos'='ios';
 let bootstrapFailedAttempt:LocalTask|null=null;
-let diagnosticNode:HTMLElement|null=null,diagnosticNodeID:string|null=null;
+let diagnosticNode:HTMLElement|null=null,diagnosticNodeSnapshot:Diagnostic|null=null;
 function diagnosticEditor(){
- if(diagnosticNode&&diagnosticNodeID===diagnostic?.task.id)return diagnosticNode;
+ if(diagnosticNode&&diagnosticNodeSnapshot===diagnostic){updateDiagnosticEditor();return diagnosticNode;}
  const box=element('section','','bootstrap-diagnostic'),area=element('textarea','','diagnostic-text'),note=element('textarea');
+ const fields=element('div','','diagnostic-fields'),feedback=element('p','','diagnostic-message');
+ feedback.setAttribute('role','status');feedback.tabIndex=-1;
  area.value=fragment;area.setAttribute('aria-label',t('diagnostic'));area.oninput=()=>fragment=area.value;
- note.value=comment;note.placeholder=t('comment');note.setAttribute('aria-label',t('comment'));note.oninput=()=>comment=note.value;
+ note.value=comment;note.rows=1;note.setAttribute('aria-label',t('comment'));note.oninput=()=>comment=note.value;
  const submit=button(t(openCode?'diagnostic.sendCurrent':'send'),()=>void send(),busy||!preview&&!canSend(),'primary');submit.dataset.action='diagnostic-send';
  const sendActions=element('div','','diagnostic-actions');
  sendActions.append(submit);
@@ -407,13 +554,42 @@ function diagnosticEditor(){
   newChat.dataset.action='diagnostic-send';sendActions.append(newChat);
  }
  const utility=element('div','','diagnostic-actions diagnostic-utility');
- const copy=button(t('task.output.copy'),()=>void navigator.clipboard.writeText(area.value));
- const close=button(t('close'),()=>{diagnostic=null;diagnosticNode=null;render();});
+ const copy=button(t('task.output.copy'),async()=>{
+  try{await navigator.clipboard.writeText(area.value);feedback.textContent=t('diagnostic.copied');feedback.hidden=false;}
+  catch{feedback.textContent=t('diagnostic.copyFailed');feedback.hidden=false;}
+ },false,'quiet');
+ const close=button(t('diagnostic.close'),()=>{
+  const parent=box.closest('.history-row,.panel-block'),trigger=parent?.querySelector<HTMLElement>('button[data-action=analyze], .bootstrap-diagnostic-analyze, .item, .block-title');
+  diagnostic=null;diagnosticNode=null;render();trigger?.focus({preventScroll:true});
+ },false,'quiet');
  utility.append(copy,close);
- box.append(element('p',t('review')));
- if(diagnostic?.outputUnavailable)box.append(element('p',t('diagnostic.noOutput'),'muted'));
- box.append(area,note,sendActions,utility);
- diagnosticNode=box;diagnosticNodeID=diagnostic?.task.id??null;return box;
+ fields.append(element('h3',t('diagnostic.title')),element('p',t('review')));
+ if(diagnostic?.outputUnavailable)fields.append(element('p',t('diagnostic.noOutput'),'diagnostic-incomplete'));
+ if(diagnostic?.truncated)fields.append(element('p',t('diagnostic.truncated'),'diagnostic-incomplete'));
+ fields.append(area,element('span',t('comment'),'diagnostic-note-label'),note,sendActions,utility);
+ box.append(fields,feedback);
+ diagnosticNode=box;diagnosticNodeSnapshot=diagnostic;updateDiagnosticEditor();return box;
+}
+
+function updateDiagnosticEditor(){
+ if(!diagnostic){diagnosticNode?.remove();diagnosticNode=null;diagnosticNodeSnapshot=null;return;}
+ if(!diagnosticNode||diagnosticNodeSnapshot!==diagnostic)return;
+ const delivery=diagnosticDelivery.get(diagnostic),pending=delivery?.stage==='pending',sent=delivery?.stage==='sent';
+ const fields=diagnosticNode.querySelector<HTMLElement>('.diagnostic-fields')!;
+ const feedback=diagnosticNode.querySelector<HTMLElement>('.diagnostic-message')!;
+ const moveFocus=sent&&!fields.hidden&&fields.contains(document.activeElement);
+ fields.hidden=sent;
+ fields.querySelectorAll<HTMLTextAreaElement>('textarea').forEach(input=>input.readOnly=pending);
+ fields.querySelectorAll<HTMLButtonElement>('[data-action=diagnostic-send]').forEach(button=>{
+  button.disabled=busy||diagnosticSending!==null||sent||delivery?.stage==='unknown'||(!preview&&!canSend());
+  button.hidden=delivery?.stage==='unknown';
+ });
+ if(delivery||(!preview&&!canSend())){
+  const message=delivery?.message??t('unsupported');
+  if(feedback.textContent!==message){feedback.textContent=message;animateStatus(feedback);}
+  feedback.dataset.stage=delivery?.stage??'error';feedback.hidden=false;
+ }
+ if(moveFocus)feedback.focus({preventScroll:true});
 }
 function ensureBootstrapContent(host:HTMLElement){
  if(bootstrapView){if(bootstrapView.host!==host){host.append(...Array.from(bootstrapView.host.children));bootstrapView.host=host;}return;}
@@ -491,9 +667,9 @@ function updateBootstrap(mode=bootstrapMode,hidden=bootstrapHidden){
   view.region.querySelector<HTMLElement>('.bootstrap-terminal-idle')!.hidden=false;
   bootstrapIdlePlaceholder?.update(failedAdmission?'unavailable':'idle',task?.bootstrap?.platform??bootstrapLaunchPlatform);
  }
- if(diagnostic&&diagnosticSource==='bootstrap'&&diagnostic.task.id===task?.id){const editor=diagnosticEditor();if(editor.parentElement!==view.diagnostic)view.diagnostic.append(editor);view.diagnostic.hidden=mode!=='expanded';}
+ if(diagnostic&&diagnosticSource==='bootstrap'&&diagnostic.task.id===task?.id){const editor=diagnosticEditor();if(editor.parentElement!==view.diagnostic)view.diagnostic.replaceChildren(editor);view.diagnostic.hidden=mode!=='expanded';}
  else{view.diagnostic.replaceChildren();view.diagnostic.hidden=true;}
- diagnosticNode?.querySelectorAll<HTMLButtonElement>('[data-action=diagnostic-send]').forEach(button=>button.disabled=busy||!preview&&!canSend());
+ updateDiagnosticEditor();
 }
 /** Persist the selected mode and CI identity before handing the request to this chat. */
 async function analyzeCI(summary:CICompactSummary,mode:'analyze'|'repairAndPush'='repairAndPush',selectedJobIDs?:number[]){
@@ -579,7 +755,12 @@ function renderToolsCompact(host:HTMLElement,full:boolean){
  const noContext=!state?.context,noTools=!noContext&&!available;
  list.hidden=noContext||noTools;empty.hidden=!noContext&&!noTools;
  const emptyKey=noContext?'tools.compact.noContext':'tools.unavailable';
- if(empty.dataset.message!==emptyKey){empty.dataset.message=emptyKey;empty.replaceChildren(element('p',t(emptyKey)),button(t(noContext?'binding.request':'tools.settings'),()=>{if(noContext){void perform(requestBinding);}else{settingsOpen=true;render();}},false,'quiet'));}
+ if(empty.dataset.message!==emptyKey){
+  empty.dataset.message=emptyKey;
+  const setupAction=button(t(noContext?'binding.request':'tools.settings'),
+   ()=>{if(noContext)void perform(requestBinding);else chrome.openSettings(setupAction);},false,'quiet');
+  empty.replaceChildren(element('p',t(emptyKey)),setupAction);
+ }
  const ids=new Set(toolsPreferences.favorites);for(const child of Array.from(list.children))if(!ids.has((child as HTMLElement).dataset.tool as ToolID))child.remove();
  for(const [index,id]of toolsPreferences.favorites.entries()){
   let cached=compactToolRows.get(id);
@@ -707,7 +888,10 @@ function ensureToolForm(id:ToolID,host:HTMLElement,back:boolean){
  }
  const formHost=host.querySelector<HTMLElement>('.tools-form-host')!,action=uiAction(role);
  if(action)ensureActionForm(action,role,formHost);
- else if(!formHost.querySelector('.tools-unavailable')){formHost.replaceChildren(element('p',t('tools.unavailable'),'tools-unavailable error'),button(t('tools.settings'),()=>{settingsOpen=true;render();},false,'quiet'));}
+ else if(!formHost.querySelector('.tools-unavailable')){
+  const setupAction=button(t('tools.settings'),()=>chrome.openSettings(setupAction),false,'quiet');
+  formHost.replaceChildren(element('p',t('tools.unavailable'),'tools-unavailable error'),setupAction);
+ }
 }
 const toolConfigurations=new Map<string,{missing:string[];command:string|null;effectsKey?:string}|null>();
 let toolConfigurationRevision=0;
@@ -731,17 +915,73 @@ function renderToolTask(host:HTMLElement,id:ToolID){
  host.querySelector('.tools-task-status')!.textContent=taskDescription(task);
 }
 
-function ensureBlockContent(block:Block,host:HTMLElement){if(block==='utils'){ensureToolsContent(host);return;}if(block==='bootstrap'){ensureBootstrapContent(host);return;}if(block==='simulators'){if(simulatorHost.parentElement!==host)host.append(simulatorHost);return;}if(block==='builds'){buildPanel.update(host,'extended',state?.context??null,(state?.builds??[]) as BuildRecord[],false,state?.buildCardActivityID);return;}
- if(block==='ci'){
-  renderCIConnections(ciView.connections,state?.ciConnections??{gitlab:{configured:state?.ciConfigured!==false},jenkins:{configured:state?.jenkinsConfigured===true}},t,async operation=>{await tool('panel_setup',{operation});await refresh();});
+function syncCILaunchContext(){
   const checkout=stableJSON([state?.context?.checkoutId,state?.context?.profileRevision,state?.ciScopeID??ciSummaries()[0]?.scopeID]);
   if(ciDraftCheckout!==checkout){
    ciDraftCheckout=checkout;ciLaunchKind=null;ciLaunchRun=null;
-   for(const kind of ['uiTests','qualityGates','beta']){
+   dismissedCIActionRuns.clear();
+   for(const kind of ciActionKinds){
     const action=uiAction(kind);if(action){actionValues.delete(action.id);formNodes.get(action.id)?.node.remove();formNodes.delete(action.id);remoteFields.delete(action.id);}
    }
    ciView.setQueue(null);
   }
+}
+
+/** Mini and Full keep the same form, branch validation and request ID as the expanded launcher. */
+function renderCIActionCard(block:Block,host:HTMLElement,full:boolean){
+ const action=uiAction(block),fromPoll=state?.runs.find(run=>run.actionID===action?.id);
+ const run=ciLaunchRun?.actionID===action?.id&&ciLaunchRun
+  ?(state?.runs.find(run=>run.id===ciLaunchRun?.id)??ciLaunchRun):fromPoll;
+ host.dataset.ciFull=String(full);
+ if(run&&run.id!==dismissedCIActionRuns.get(block)){
+  const unknown=run.status==='unknown';
+  const active=['queued','running','pending','created','preparing','submitting','triggering'].includes(run.status);
+  const jobs=run.jobs??[],done=jobs.filter(job=>['success','failed','canceled','skipped'].includes(job.status)).length;
+  const failed=jobs.filter(job=>job.status==='failed'&&!job.allowFailure).length;
+  const label=unknown?t('ci.card.unknown'):active&&jobs.length
+   ?t('ci.card.progress').replace('%d',String(done)).replace('%d',String(jobs.length))
+   :failed?t('ci.card.failedChecks').replace('%d',String(failed)).replace('%d',String(jobs.length))
+   :t('ci.status.'+run.status);
+  let body=host.querySelector<HTMLElement>('.ci-action-run');
+  if(body?.dataset.run!==run.id){
+   body=element('div','','ci-action-run');body.dataset.run=run.id;
+   const status=element('p','','ci-action-status'),branch=element('p','','ci-action-branch'),track=element('div','','ci-action-track'),fill=element('span');
+   track.append(fill);track.setAttribute('role','progressbar');track.setAttribute('aria-label',t('ci.checks.progress'));
+   body.append(status,branch,track,element('p',date(run.createdAt),'ci-action-time'),element('div','','ci-action-footer links'));
+   host.replaceChildren(body);
+  }
+  const status=body.querySelector<HTMLElement>('.ci-action-status')!;
+  if(status.textContent!==label){status.textContent=label;animateStatus(status);}
+  status.dataset.tone=unknown?'warning':failed||run.status==='failed'?'error':run.status==='success'?'success':'active';
+  const branch=body.querySelector<HTMLElement>('.ci-action-branch')!;
+  branch.textContent=[run.branch,state?.context?.checkoutId.split('/').at(-1)].filter(Boolean).join(' · ');setTooltip(branch,run.branch);
+  const track=body.querySelector<HTMLElement>('.ci-action-track')!;track.hidden=!active||['queued','submitting'].includes(run.status);
+  if(jobs.length){track.setAttribute('aria-valuenow',String(Math.round(done/jobs.length*100)));}else track.removeAttribute('aria-valuenow');
+  track.style.setProperty('--ci-action-fraction',String(jobs.length?done/jobs.length:0));
+  const footer=body.querySelector<HTMLElement>('.ci-action-footer')!,signature=stableJSON([run.status,run.jenkinsURL,run.gitlabURL,run.jenkinsQueueURL]);
+  if(footer.dataset.links!==signature){
+   footer.dataset.links=signature;
+   const jenkins=link(unknown?t('ci.card.checkQueue'):'Jenkins',run.jenkinsURL??(unknown?run.jenkinsQueueURL:undefined));
+   const gitlab=link('GitLab',run.gitlabURL);
+   footer.replaceChildren(...[jenkins,gitlab].filter(a=>a!==null));
+   if(!active&&!unknown)footer.append(button(t('ci.card.new'),()=>{dismissedCIActionRuns.set(block,run.id);renderGrid();host.querySelector<HTMLElement>('.ci-branch-trigger')?.focus();},false,'quiet'));
+  }
+  return;
+ }
+ if(!action||state?.jenkinsConfigured!==true||state?.ciConfigured===false||jenkinsCredentialBlocked()){
+  if(!host.querySelector('.ci-action-unavailable')){
+   const box=element('div','','ci-action-unavailable');
+   box.append(element('p',t('ci.launch.configure'),'muted'),button(t('settings'),()=>void setup('credentials'),false,'quiet'));
+   host.replaceChildren(box);
+  }
+  return;
+ }
+ ensureActionForm(action,block,host,true);
+}
+
+function ensureBlockContent(block:Block,host:HTMLElement){if(block==='utils'){ensureToolsContent(host);return;}if(block==='bootstrap'){ensureBootstrapContent(host);return;}if(block==='simulators'){if(simulatorHost.parentElement!==host)host.append(simulatorHost);return;}if(block==='builds'){buildPanel.update(host,'extended',state?.context??null,(state?.builds??[]) as BuildRecord[],false,state?.buildCardActivityID);return;}
+ if(block==='ci'){
+  renderCIConnections(ciView.connections,state?.ciConnections??{gitlab:{configured:state?.ciConfigured!==false},jenkins:{configured:state?.jenkinsConfigured===true}},t,async operation=>{await tool('panel_setup',{operation});await refresh();});
   if(ciView.host.parentElement!==host)host.append(ciView.host);
   if(!ciView.launchHost.querySelector('.ci-launch-sections')){
    const sections=element('div','','ci-launch-sections');
@@ -776,8 +1016,9 @@ function ensureBlockContent(block:Block,host:HTMLElement){if(block==='utils'){en
  const family=toolForRole(block);if(family){ensureToolForm(family,host,false);return;}
  const action=uiAction(block);if(!action){host.replaceChildren(element('p',t('noActions')));return;}ensureActionForm(action,block,host);
 }
-function ensureActionForm(action:Action,block:Block,host:HTMLElement){
- const signature=stableJSON([action,uiBinding(block),state?.interface?.toolDescriptions,state?.interface?.toolEffects,state?.interface?.generatorDescriptions,state?.context?.checkoutId,state?.context?.profileRevision]);let form=formNodes.get(action.id);if(form?.signature===signature){if(form.node.parentElement!==host)host.replaceChildren(form.node);return;}
+function ensureActionForm(action:Action,block:Block,host:HTMLElement,compact=false){
+ const signature=stableJSON([action,uiBinding(block),state?.interface?.toolDescriptions,state?.interface?.toolEffects,state?.interface?.generatorDescriptions,state?.context?.checkoutId,state?.context?.profileRevision,action.remote?state?.context:undefined,compact]);let form=formNodes.get(action.id);if(form?.signature===signature){if(form.node.parentElement!==host)host.replaceChildren(form.node);return;}
+ form?.node.remove();
  const ciForm=action.remote&&['uiTests','qualityGates','beta'].includes(block);
  const savedCIDraft=ciForm?actionValues.get(action.id):undefined;
  let ciFeedback='',ciReviewError='',ciBranchError='',ciReviewing=false,ciRetryBranch:(()=>void)|undefined;
@@ -825,7 +1066,30 @@ function ensureActionForm(action:Action,block:Block,host:HTMLElement){
   if(ciReviewError)void reviewCI();else ciRetryBranch?.();
  },false,'ci-secondary-action');
  const ciUnavailable=element('div','','ci-launch-unavailable');
- if(ciForm){box.classList.add('ci-form');box.append(element('h3',t('ci.launch.'+block)));ciMessage.setAttribute('role','status');ciUnavailable.append(element('h3',t('ci.launch.unavailable')),ciMessage,ciRetry);}
+ const fields=element('div','','ci-action-fields'),parameterPopup=element('div','','ci-branch-popover ci-action-parameters');
+ const parameterTrigger=button('',()=>afterRetroPointerRelease(()=>{
+  if(!parameterTrigger.isConnected||parameterTrigger.disabled)return;
+  if(parameterPopup.matches(':popover-open')){parameterPopup.hidePopover();return;}
+  const bounds=parameterTrigger.getBoundingClientRect();
+  parameterPopup.style.left=Math.max(12,Math.min(bounds.left,innerWidth-332))+'px';
+  parameterPopup.style.top=Math.max(12,Math.min(bounds.bottom+6,innerHeight-300))+'px';
+  parameterPopup.showPopover();
+  parameterPopup.querySelector<HTMLElement>('select, input:not([hidden]), button')?.focus();
+ }),false,'ci-action-parameter');
+ if(compact){
+  box.classList.add('ci-action-form');parameterPopup.popover='auto';
+  parameterPopup.setAttribute('role','dialog');
+  parameterPopup.setAttribute('aria-label',t(block==='beta'?'ci.card.beta':block==='uiTests'?'ci.launch.plan':'ci.card.checks'));
+  parameterPopup.addEventListener('toggle',()=>parameterTrigger.setAttribute('aria-expanded',String(parameterPopup.matches(':popover-open'))));
+  parameterPopup.onkeydown=event=>{
+   if(event.key==='Escape'&&!event.isComposing){
+    event.preventDefault();event.stopPropagation();parameterPopup.hidePopover();parameterTrigger.focus({preventScroll:true});
+   }
+  };
+  fields.append(parameterTrigger,parameterPopup);
+  box.append(element('p',(state?.context?.checkoutId.split('/').at(-1)??'')+' · Jenkins','ci-action-project'),fields);
+ }
+ if(ciForm){box.classList.add('ci-form');if(!compact)box.append(element('h3',t('ci.launch.'+block)));ciMessage.setAttribute('role','status');ciUnavailable.append(element('h3',t('ci.launch.unavailable')),ciMessage,ciRetry);}
  const family=toolForRole(block);if(family){box.append(element('p',toolDescription(family),'muted'),element('p',(state?.context?.checkoutId.split('/').filter(Boolean).at(-1)??'')+' · '+(state?.context?.branch??''),'tools-context'));if(family!=='generation')box.append(element('p',state?.interface?.toolEffects?.[family]??t('tools.effects.'+family),'tools-effects'));else box.append(element('p',generatorDescription(({generateUI:'ui',generateModule:'module',generateFeature:'feature'} as Record<string,string>)[block]),'muted'));}
  for(const parameter of action.parameters){const choices=parameter.kind==='platform'?['ios','tvos']:parameter.choices??[];let input:HTMLInputElement|HTMLSelectElement=choices.length?element('select'):element('input');if(input instanceof HTMLSelectElement)for(const choice of choices)input.append(new Option(choice,choice));else{input.type=parameter.kind==='boolean'?'checkbox':'text';if(input.type==='checkbox')input.checked=values[parameter.id]==='true';}input.value=values[parameter.id];input.id='field-'+action.id+'-'+parameter.id;const label=element('label',parameter.title);label.htmlFor=input.id;const wrapper=element('div','','field');if(parameter.kind==='boolean'){wrapper.classList.add('toggle');wrapper.append(input,label);}else wrapper.append(label,input);
   input.oninput=()=>{values[parameter.id]=parameter.kind==='boolean'?String((input as HTMLInputElement).checked):input.value;previews.delete(action.id);update();scheduleWorkspace();};
@@ -836,8 +1100,12 @@ function ensureActionForm(action:Action,block:Block,host:HTMLElement){
    ciRetryBranch=()=>trigger.click();
   }
   if(family==='generation'&&uiBinding(block)?.fields.name===parameter.id){input.setAttribute('placeholder',t('generator.name.placeholder'));wrapper.append(element('p',t('generator.name.hint'),'muted'));input.setAttribute('aria-describedby',input.id+'-hint');wrapper.lastElementChild!.id=input.id+'-hint';}
-  controls.set(parameter.id,{wrapper,input,choices});box.append(wrapper);
+  controls.set(parameter.id,{wrapper,input,choices});
+  if(!compact)box.append(wrapper);
+  else if(parameter.kind==='branch')fields.prepend(wrapper);
+  else parameterPopup.append(wrapper);
  }
+ if(compact)parameterPopup.append(button(t('close'),()=>{parameterPopup.hidePopover();parameterTrigger.focus({preventScroll:true});},false,'quiet'));
  const configuration=button(t('remoteReview'),()=>void configureAction(action,update),false,'quiet');if(action.remote&&!['uiTests','qualityGates','beta'].includes(block))box.append(configuration);
  const localTool=toolForRole(block),previewBox=element('div','','preview-files'),launch=button(t('run'),()=>void runAction(action,!!localTool),false,'primary');const previewButton=button(t('generator.preview'),()=>void previewGenerator(action),false,'quiet');
  if(action.presentation==='generator'){launch.textContent=t('generator.generate');launch.onclick=()=>void generateAction(action);box.append(previewButton,previewBox);}
@@ -846,9 +1114,9 @@ function ensureActionForm(action:Action,block:Block,host:HTMLElement){
  const delegateButton=button(t('delegate'),()=>void delegate(action));const row=element('div','','form-bottom');
  if(ciForm){
   launch.textContent=t('ci.launch.submit');launch.onclick=()=>void submitCI();launch.dataset.action='ci-submit';
-  row.append(launch,button(t('ci.launch.close'),closeCI,false,'ci-secondary-action'));
+  row.append(launch);if(!compact)row.append(button(t('ci.launch.close'),closeCI,false,'ci-secondary-action'));
   box.append(ciUnavailable);
-  box.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&!busy){event.preventDefault();event.stopPropagation();closeCI();}});
+  if(!compact)box.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&!busy){event.preventDefault();event.stopPropagation();closeCI();}});
  }else row.append(launch,delegateButton);
  box.append(row);
  async function reviewCI(){
@@ -887,8 +1155,24 @@ function ensureActionForm(action:Action,block:Block,host:HTMLElement){
     if(control.input instanceof HTMLInputElement&&control.input.type==='checkbox')control.input.checked=values[p.id]==='true';
     else if(p.kind!=='branch'&&control.input.value!==values[p.id])control.input.value=values[p.id];
    }
-   launch.textContent=t(busy&&ciLaunchKind===block?'ci.launch.submitting':'ci.launch.submit');
-   if(block==='beta')for(const parameter of action.parameters){
+   launch.textContent=t(busy&&(ciLaunchKind===block||compact)?'ci.launch.submitting':'ci.launch.submit');
+   if(compact){
+    const plan=uiBinding(block)?.fields.plan,checks=action.parameters.filter(p=>p.kind==='boolean');
+    const parameterTitle=block==='beta'?t('ci.card.beta'):block==='uiTests'
+     ?t('ci.card.plan')+' · '+(plan?values[plan]??'—':'—')
+     :t('ci.card.gates').replace('%d',String(checks.filter(p=>values[p.id]==='true').length)).replace('%d',String(checks.length));
+    parameterTrigger.textContent=parameterTitle+' ⌄';
+    parameterTrigger.disabled=busy||ciReviewing||!remoteFields.has(action.id);
+    fields.querySelectorAll<HTMLButtonElement>('.ci-branch-trigger').forEach(trigger=>trigger.disabled=busy);
+    const upload=controls.get(uiBinding(block)?.fields.upload??'')?.input;
+    if(block==='beta'&&upload instanceof HTMLSelectElement)for(const option of Array.from(upload.options)){
+     if(['TRUE','FALSE'].includes(option.value.toUpperCase())){
+      const title=t(option.value.toUpperCase()==='TRUE'?'ci.launch.enabled':'ci.launch.disabled');
+      if(option.text!==title)option.text=title;
+     }
+    }
+   }
+   if(block==='beta'&&!compact)for(const parameter of action.parameters){
     if(parameter.kind==='branch')continue;
     const control=controls.get(parameter.id)!;
     let value=control.wrapper.querySelector<HTMLElement>('.ci-beta-value');
@@ -910,19 +1194,73 @@ async function previewGenerator(action:Action){await perform(async()=>{const par
 async function generateAction(action:Action){const family=toolForAction(action),current=family?currentToolTask(family):undefined;if(family&&toolBusy(family))return;await perform(async()=>{const reviewed=previews.get(action.id);if(!reviewed?.plan||reviewed.fingerprint!==stableJSON([actionValues.get(action.id),state?.context]))throw new Error(t('generator.review'));const parameters={...actionValues.get(action.id),expectedDigest:reviewed.plan.digest},key=stableJSON([action.id,parameters,state?.context]);try{const result=await tool('panel_generate',{actionID:action.id,parameters,context:state?.context,requestID:requestID(key)});pendingIDs.delete(key);if(!toolForAction(action))selection={type:'task',id:result.id};previews.delete(action.id);await refresh();}catch(e){releaseRejectedRequest(key,e);throw e;}});}
 let checkingPreviews=false;
 async function updatePreviews(){if(checkingPreviews)return;checkingPreviews=true;try{for(const [id,reviewed]of previews){if(reviewed.plan)continue;const task=state?.tasks.find(t=>t.id===reviewed.taskID);if(task?.status==='succeeded'){const result=await tool('panel_get_preview',{taskID:reviewed.taskID});if(previews.get(id)===reviewed&&result.plan){reviewed.plan=result.plan;formNodes.get(id)?.update();}}else if(task&&['failed','cancelled','interrupted'].includes(task.status)){previews.delete(id);formNodes.get(id)?.update();}}}finally{checkingPreviews=false;}}
-async function setup(operation:string){if(operation==='appearance'){chrome.showAppearance(appearancePicker.host);appearancePicker.update(appearanceState.snapshot);return;}await perform(async()=>{await tool('panel_setup',{operation});await refresh(true);});}
-function render(){root.setAttribute('aria-busy',String(busy));const error=feedback.message(stale),updating=!stale&&state?.lifecycle?.updateReserved?t('mcp.error.updating'):'';banner.replaceChildren(document.createTextNode([preview?t('preview'):'',updating||error,stale?t('stale'):'',notice].filter(Boolean).join(' · ')));if(error&&!updating)banner.append(button(t('close'),()=>{feedback.clear();render();},false,'quiet banner-dismiss'));banner.className=error||stale?'error':'banner';if(!state){contextLabel.textContent=t('loading');workStatus.textContent='';return;}installWorkspace(state);
+// Settings commands route through Mimic's native dialogs; only their presentation is local.
+let setupPending=false,setupError='';
+async function setup(operation:string){
+ if(operation==='appearance'){
+  appearancePicker.update(appearanceState.snapshot);
+  chrome.showAppearance(appearancePicker.host);
+  return;
+ }
+ if(setupPending||busy||stale||state?.profileImport?.importing)return;
+ const checkout=state?.context?.checkoutId;
+ setupPending=true;setupError='';render();
+ try{
+  const result=await tool('panel_setup',{operation});
+  if(operation==='notifications'&&result?.done===false)setupError=t('setup.notificationsDenied');
+  await refresh(true);
+ }catch(error){
+  if(operation==='profile'||operation==='notifications'||checkout===state?.context?.checkoutId)
+   setupError=error instanceof Error?error.message:t('error');
+ }finally{
+  setupPending=false;render();
+ }
+}
+/** Keep live regions and their close button mounted across poll and theme updates. */
+function renderNotices(){
+ const error=feedback.message(stale),updating=!!state?.lifecycle?.updateReserved;
+ const message=updating?t('panel.feedback.updating'):[error,stale?t('stale'):'',notice].filter(Boolean).join(' · ');
+ const task=taskFeedback.message();
+ if(taskStatus.textContent!==task)taskStatus.textContent=task;
+ if(feedbackMessage.textContent!==message)feedbackMessage.textContent=message;
+ feedbackRow.dataset.tone=updating?'neutral':error||stale?'error':'neutral';
+ feedbackDismiss.hidden=!error||updating;
+ taskStatus.hidden=!task;feedbackRow.hidden=!message;
+}
+function render(){
+ if(!diagnostic)updateDiagnosticEditor();
+ root.setAttribute('aria-busy',String(busy));renderNotices();
+ if(!state){contextLabel.textContent=t('loading');workStatus.textContent='';return;}
+ installWorkspace(state);
  const active=[...state.tasks.map(t=>({...t,type:'task' as const})),...(state.builds??[]).map(item=>({...item,title:t((item as BuildRecord).actionKey??'operation.'+item.parameters.operation),type:'build' as const}))].find(t=>['running','preparing'].includes(t.status));
  const project=state.context?.checkoutId.split('/').pop()??t('noCheckout'),xcode=state.context?.xcode.split('/').find(p=>p.endsWith('.app'))??t('build.chooseXcode');const contextText=[project,state.context?.branch,xcode].filter(Boolean).join(' · ');
  middleText(contextLabel,contextText);setTooltip(contextLabel, contextText);contextLabel.disabled=busy||!!state.checkoutLocked;branchSwitchPanel.update(state,busy);workStatus.textContent=active?t(active.needsInput?'notification.input':active.status):state.progress??t('ready');
  const records=[...state.tasks.map(item=>({...item,type:'task' as const})),...(state.builds??[]).map(item=>({...item,type:'build' as const})),...state.runs.map(item=>({...item,type:'run' as const,title:item.branch}))].sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
  const activity=records.find(item=>'needsInput'in item&&item.needsInput)??records.find(item=>['running','preparing','queued','triggering','pending'].includes(item.status))??(records[0]&&['failed','interrupted','unknown','submissionFailed'].includes(records[0].status)?records[0]:null);
- chrome.update({delivery:state.delivery,retro:isRetro(panelAppearance),context:state.context,busy,locked:!!state.checkoutLocked,stale,editing:!!editLayout,rebase:!!state.branchRebase,branchOperation:state.branchSwitch,catalogOpen,historyOpen,activity,progress:state.progress,needsBinding:state.needsBinding});
+ chrome.update({profileImport:state.profileImport,setupPending,setupError,delivery:state.delivery,retro:isRetro(panelAppearance),context:state.context,busy,locked:!!state.checkoutLocked,stale,editing:!!editLayout,rebase:!!state.branchRebase,branchOperation:state.branchSwitch,catalogOpen,historyOpen,activity,progress:state.progress,needsBinding:state.needsBinding});
  toolbar.classList.toggle('layout-editing',!!editLayout);
  panelAbout.update(state.delivery);
  const contextSignature=stableJSON([state.context,state.delivery,settingsOpen]);
  if(contextDetail.dataset.text!==contextSignature){contextDetail.dataset.text=contextSignature;contextDetail.replaceChildren(element('summary',t('context.details')),element('p',[state.context?.checkoutId,state.context?.sha,state.context?.xcode,state.context?.profileRevision].filter(Boolean).join('\n'),'mono'));if(state.needsBinding)contextDetail.append(button(t('binding.request'),()=>void perform(requestBinding)));if(settingsOpen||!state.context||!state.actions.length){const row=element('div','','row');for(const operation of ['profile','xcode','target','credentials','notifications','appearance'])row.append(button(t('setup.'+operation),()=>void setup(operation),operation!=='appearance'&&(busy||!['profile','notifications'].includes(operation)&&!state.context)));row.append(button(t('branch.local'),()=>void loadBranches(),busy||!state.context));contextDetail.append(row);if(settingsOpen)contextDetail.append(panelAbout.host);contextDetail.open=true;}}
- const toolbarSignature=String(!!editLayout)+busy;if(toolbar.dataset.signature!==toolbarSignature){toolbar.dataset.signature=toolbarSignature;toolbar.replaceChildren(...(editLayout?[button(t('layout.add'),()=>{catalogOpen=!catalogOpen;renderCatalog();}),button(t('layout.reset'),()=>{editLayout=standard();renderGrid();}),button(t('layout.cancel'),cancelEdit),button(t('layout.done'),()=>void finishEdit(),busy,'primary')]:[button(t('newAction'),()=>{catalogOpen=!catalogOpen;renderCatalog();}),button(t('history'),()=>{historyOpen=!historyOpen;renderHistory();}),button(t('settings'),()=>{settingsOpen=!settingsOpen;render();}),button(t('layout.edit'),beginEdit)]));}
+ const toolbarSignature=stableJSON([!!editLayout,busy,layoutConflict]);
+ if(toolbar.dataset.signature!==toolbarSignature){
+  toolbar.dataset.signature=toolbarSignature;
+  if(editLayout){
+   const addButton=button(t('layout.add'),togglePlacementCatalog,busy,'placement-trigger');
+   addButton.setAttribute('aria-haspopup','dialog');
+   addButton.setAttribute('aria-expanded','false');
+   toolbar.replaceChildren(addButton,button(t('layout.reset'),()=>{editLayout=standard();renderGrid();},busy),
+    button(t('layout.cancel'),cancelEdit,busy),button(t('layout.done'),()=>void finishEdit(),busy||layoutConflict,'primary'));
+   if(layoutConflict){
+    const recovery=element('div','','placement-conflict');
+    const status=element('p',t('layout.catalog.conflict'));status.setAttribute('role','alert');
+    recovery.append(status,button(t('layout.catalog.reload'),()=>void loadSavedLayout(),busy));
+    toolbar.append(recovery);
+   }
+  }else toolbar.replaceChildren(button(t('newAction'),()=>{catalogOpen=!catalogOpen;renderCatalog();}),
+   button(t('history'),()=>{historyOpen=!historyOpen;renderHistory();}),button(t('settings'),()=>{settingsOpen=!settingsOpen;render();}),
+   button(t('layout.edit'),beginEdit));
+ }
  macroPreviewPanel.update(state.macroPreview);
  renderCatalog();renderGrid();renderHistory();contextDetail.querySelectorAll<HTMLButtonElement>('[data-action=branch-switch]').forEach(button=>button.disabled=busy||!!state?.checkoutLocked||!button.parentElement?.querySelector('select')?.value);const waiting=state.queue?.filter(t=>t.context?.checkoutId!==state?.context?.checkoutId)??[];queueHost.textContent=waiting.length?t('queue.other')+' '+waiting.length:'';renderSimulatorRecovery();void updatePreviews();
 }
@@ -967,22 +1305,84 @@ async function requestBranches(){
   if(isCurrent())chrome.setBranches(revision,local.concat(cached.filter(branch=>branch.isRemote&&!names.has(branch.name))),t('branch.picker.originUnavailable'));
  }
 }
+// MARK: - Tile placement and action catalog
+function closePlacementCatalog(restoreFocus=true){
+ if(!placementCatalog.matches(':popover-open'))return;
+ placementCatalog.hidePopover();
+ if(restoreFocus)placementTrigger?.focus({preventScroll:true});
+}
+function togglePlacementCatalog(){
+ if(placementCatalog.matches(':popover-open')){closePlacementCatalog();return;}
+ placementTrigger=toolbar.querySelector<HTMLButtonElement>('.placement-trigger');
+ afterRetroPointerRelease(()=>{
+  if(!editLayout||busy||placementCatalog.matches(':popover-open'))return;
+  placementSearch.value='';
+  placementCatalog.showPopover();
+  renderPlacementCatalog();
+  placementSearch.focus({preventScroll:true});
+ });
+}
+function renderPlacementCatalog(){
+ if(!placementCatalog.matches(':popover-open'))return;
+ if(!editLayout){closePlacementCatalog(false);return;}
+ const used=new Set(editLayout.rows.flatMap(row=>row.slots));
+ const available=availableBlocks().filter(block=>!used.has(block));
+ const query=placementSearch.value.trim().toLocaleLowerCase();
+ const results=available.map(block=>({block,title:blockTitle(block)}));
+ const signature=stableJSON([results,query,busy]);
+ if(placementResults.dataset.signature!==signature){
+  placementResults.dataset.signature=signature;
+  const matches=results.filter(item=>item.title.toLocaleLowerCase().includes(query));
+  placementResults.replaceChildren(...matches.map(({block,title})=>{
+   const row=element('div','','placement-option');
+   const action=button(t('layout.catalog.add'),()=>{
+    if(!editLayout||busy)return;
+    edit(next=>add(next,block),block);
+    renderPlacementCatalog();
+    if(placementSearch.hidden)placementHeading.querySelector('button')?.focus();
+    else placementSearch.focus({preventScroll:true});
+   },busy);
+   action.setAttribute('aria-label',t('layout.catalog.add')+' '+title);
+   row.append(element('span',title),action);
+   return row;
+  }));
+  placementViewport.hidden=matches.length===0;
+  placementSearch.hidden=available.length===0;
+  placementStatus.hidden=matches.length!==0;
+  placementStatus.textContent=t(available.length?'layout.catalog.noResults':'layout.catalog.allAdded');
+  if(placementSearch.hidden&&placementCatalog.contains(document.activeElement))placementHeading.querySelector('button')?.focus();
+ }
+ placementRail.update();
+}
 function renderCatalog(){
+ renderPlacementCatalog();
  catalogHost.hidden=!catalogOpen;if(!catalogOpen)return;
  const signature=stableJSON([!!editLayout,currentLayout().rows,state?.actions.map(a=>a.id),state?.simulator?.visible,state?.macroPilot?.profileID]);
  if(catalogHost.dataset.signature===signature)return;catalogHost.dataset.signature=signature;
  catalogHost.replaceChildren(element('h2',t('catalog')));
  for(const block of availableBlocks()){
-  if((editLayout||block==='cleanup'||block==='macros')&&currentLayout().rows.some(r=>r.slots.includes(block)))continue;
+  if((editLayout||block==='cleanup'||block==='macros'||block==='ai')&&currentLayout().rows.some(r=>r.slots.includes(block)))continue;
   catalogHost.append(button(blockTitle(block),()=>{
-   if((block==='cleanup'||block==='macros')&&!editLayout)beginEdit();
+   if((block==='cleanup'||block==='macros'||block==='ai')&&!editLayout)beginEdit();
    if(editLayout)edit(l=>add(l,block));else openBlock(block);
   },false,'tool-choice'));
  }
 }
 // MARK: - Inline history
-type HistoryRow={host:HTMLElement;button:HTMLButtonElement;title:HTMLElement;context:HTMLElement;status:HTMLElement;duration:HTMLElement;time:HTMLTimeElement;chevron:HTMLElement};
+type HistoryRow={host:HTMLElement;button:HTMLButtonElement;title:HTMLElement;context:HTMLElement;mark:HTMLElement;status:HTMLElement;duration:HTMLElement;time:HTMLTimeElement;chevron:HTMLElement};
 type HistoryDetails={key:string;host:HTMLElement;update:(item:HistoryItem)=>void;terminal?:PrivateTerminal};
+const historyViewport=element('div','','history-viewport retro-native-scroll');
+const historyList=element('div','','history-list');
+const historyEmpty=element('div','','history-empty');
+const historyHeading=element('h2',t('history'));
+const historyRail=new RetroScrollbar(historyViewport);
+historyHeading.id='mimic-history-heading';
+historyViewport.setAttribute('role','region');historyViewport.setAttribute('aria-labelledby',historyHeading.id);
+historyViewport.tabIndex=0;
+historyEmpty.append(element('strong',t('emptyTasks')),element('p',t('history.empty.detail')));
+historyViewport.append(historyHeading,historyList,historyEmpty);
+historyHost.classList.add('retro-scroll-container');
+historyHost.append(historyViewport,historyRail.rail);
 const historyRows=new Map<string,HistoryRow>();
 let pinnedHistoryKey:string|null=null;
 let historyDetails:HistoryDetails|null=null;
@@ -1022,10 +1422,25 @@ function createHistoryRow(item:HistoryItem):HistoryRow{
   }else selectItem(type,id,false);
  },false,'item');
  const title=element('span','','item-title'),context=element('span','','item-sub');
+ const mark=element('span','','item-mark');mark.setAttribute('aria-hidden','true');
  const meta=element('span','','item-meta'),label=status(item.status),duration=element('span','','item-duration'),time=element('time','','item-timing');
  const chevron=element('span','','item-chevron');chevron.setAttribute('aria-hidden','true');
- meta.append(label,duration,time);toggle.append(title,context,meta,chevron);host.append(toggle);
- return {host,button:toggle,title,context,status:label,duration,time,chevron};
+ const timing=element('span','','item-clock');timing.append(duration,time);
+ meta.append(label,timing);toggle.append(mark,title,context,meta,chevron);host.append(toggle);
+ return {host,button:toggle,title,context,mark,status:label,duration,time,chevron};
+}
+
+function historyTone(value:string){
+ if(['succeeded','success'].includes(value))return 'success';
+ if(['failed','failure','interrupted','unknown','submissionFailed'].includes(value))return 'error';
+ if(['queued','running','preparing','triggering','pending','submitting'].includes(value))return 'active';
+ return 'muted';
+}
+
+function buildHistoryContext(item: Build){
+ return (item.parameters.configuration||item.destinationName)
+  ?[item.parameters.configuration,item.destinationName].filter(Boolean).join(' · ')
+  :item.parameters.workspaceTab;
 }
 
 function renderHistory(){
@@ -1042,10 +1457,7 @@ function renderHistory(){
  if(selected&&!visible.includes(selected))pinnedHistoryKey=historyKey(selected);
  const pinned=records.find(item=>historyKey(item)===pinnedHistoryKey);
  if(pinned&&!visible.includes(pinned))visible.splice(99,1,pinned);
- if(!historyHost.querySelector('h2'))historyHost.prepend(element('h2',t('history')));
- const empty=historyHost.querySelector('.empty');
- if(visible.length)empty?.remove();
- else if(!empty)historyHost.append(element('p',t('emptyTasks'),'empty'));
+ historyEmpty.hidden=visible.length>0;
  const ids=new Set(visible.map(historyKey));
  for(const [key,row]of historyRows)if(!ids.has(key)){row.host.remove();historyRows.delete(key);}
  for(const [index,item]of visible.entries()){
@@ -1056,16 +1468,25 @@ function renderHistory(){
   row.button.setAttribute('aria-expanded',String(expanded));
   row.button.setAttribute('aria-controls',historyDetailID(item));
   row.title.textContent=item.type==='run'?item.branch:item.type==='build'
-   ?t(item.actionKey??'operation.'+item.parameters.operation):item.title;
-  row.status.textContent=t(item.status);row.status.className='status '+item.status;
-  row.context.textContent=item.type==='run'?item.plan:[item.context.checkoutId.split('/').filter(Boolean).at(-1),item.context.branch].filter(Boolean).join(' · ');
+   ?[t(item.actionKey??'operation.'+item.parameters.operation),item.parameters.scheme].filter(Boolean).join(' · '):item.title;
+  const tone=historyTone(item.status);
+  row.host.dataset.tone=tone;
+  row.mark.textContent=tone==='success'?'✓':tone==='error'?'!':'○';
+  row.status.textContent=t(item.status);
+  row.context.textContent=item.type==='run'?[item.plan,item.pipelineID?('#'+item.pipelineID):''].filter(Boolean).join(' · ')
+   :(item.type==='build'?buildHistoryContext(item):'')||[item.context.checkoutId.split('/').filter(Boolean).at(-1),item.context.branch].filter(Boolean).join(' · ');
   row.context.hidden=!row.context.textContent;
   if(item.type!=='run')setTooltip(row.context, item.context.checkoutId+' · '+item.context.branch);
-  row.duration.textContent=historyElapsed(item);row.time.textContent=date(item.createdAt);row.time.dateTime=item.createdAt;
+  row.duration.textContent=historyElapsed(item);
+  if(row.time.dateTime!==item.createdAt){
+   row.time.textContent=new Date(item.createdAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+   row.time.dateTime=item.createdAt;setTooltip(row.time,date(item.createdAt));
+  }
   row.chevron.textContent=expanded?'⌄':'›';
-  if(historyHost.children[index+1]!==row.host)historyHost.insertBefore(row.host,historyHost.children[index+1]??null);
+  if(historyList.children[index]!==row.host)historyList.insertBefore(row.host,historyList.children[index]??null);
  }
  renderHistoryDetails(selected);
+ historyRail.update();
 }
 
 function renderBootstrapHistory(task:LocalTask){
@@ -1124,7 +1545,7 @@ function renderBootstrapHistory(task:LocalTask){
  detail.querySelector('.bootstrap-technical p')!.textContent=[task.context.checkoutId,task.context.branch,task.context.sha,task.context.xcode].join('\n');
  terminal.setTaskStatus(task.status);terminal.setBootstrapPlaceholder(bootstrapPlaceholderLabels,task.bootstrap!.platform);terminal.setBootstrapPresentation(12,bootstrapDarkTheme(),matchMedia('(prefers-contrast: more)').matches,panelAppearance);if(terminal.host.inert)terminal.setVisibility(true);
  const editorHost=detail.querySelector<HTMLElement>('.bootstrap-history-diagnostic')!;
- if(diagnostic&&diagnosticSource==='history'&&diagnostic.task.id===task.id){const editor=diagnosticEditor();if(editor.parentElement!==editorHost)editorHost.append(editor);}else editorHost.replaceChildren();
+ if(diagnostic&&diagnosticSource==='history'&&diagnostic.task.id===task.id){const editor=diagnosticEditor();if(editor.parentElement!==editorHost)editorHost.replaceChildren(editor);}else editorHost.replaceChildren();
 }
 
 function hideHistoryDetails(){
@@ -1187,7 +1608,9 @@ function createRunHistoryDetails(run:Run&{type:'run'}):HistoryDetails{
   const signature=stableJSON(item.jobs);
   if(jobs.dataset.signature!==signature){
    jobs.dataset.signature=signature;
-   jobs.replaceChildren(...item.jobs.map(job=>element('p',job.name+' · '+t(job.status))));
+   jobs.replaceChildren(...item.jobs.map(job=>{
+    const row=element('p',job.name+' · '+t(job.status));row.dataset.tone=historyTone(job.status);return row;
+   }));
   }
   jobs.hidden=!item.jobs.length;
  }};
@@ -1206,6 +1629,7 @@ async function analyzeHistoryBuild(id:string){
 
 function createActivityHistoryDetails(item:HistoryItem&{type:'task'|'build'}):HistoryDetails{
  const {id,type}=item,host=historyDetailHost(item);
+ const resultTitle=element('h3','','history-result-title');
  const progress=element('p','','history-progress'),error=element('p','','error');
  const output=element('div','','history-output'),footer=element('div','','bootstrap-details-footer');
  const actions=element('div','','bootstrap-history-actions'),technical=element('details','','bootstrap-technical');
@@ -1215,7 +1639,7 @@ function createActivityHistoryDetails(item:HistoryItem&{type:'task'|'build'}):Hi
   else await tool('cancel_local_task',{taskID:id});
   await refresh();
  }));
- const analyzeButton=button(t('analyze'),()=>type==='task'?void analyze(id):void analyzeHistoryBuild(id));
+ const analyzeButton=button(t('analyze'),()=>type==='task'?void analyze(id):void analyzeHistoryBuild(id),false,'primary');
  const open=button(t('terminal.open'),()=>{
   if(!detail.terminal){
    detail.terminal=new PrivateTerminal(tool,showError,{waiting:t('bootstrap.terminal.waiting'),unavailable:t('noOutput')});
@@ -1229,7 +1653,7 @@ function createActivityHistoryDetails(item:HistoryItem&{type:'task'|'build'}):Hi
  const retryCleanup=button(t('bootstrap.retry'),()=>void perform(async()=>{await tool('panel_cleanup_control',{taskID:id,operation:'retry'});await refresh();}));
  actions.append(cancel,retryCleanup,analyzeButton,open,secret);
  technical.append(element('summary',t('task.technical')),metadata);
- footer.append(actions,technical);host.append(progress,error,output,footer,editorHost);
+ footer.append(actions,technical);host.append(resultTitle,progress,error,output,footer,editorHost);
  const detail:HistoryDetails={key:historyKey(item),host,update(current){
   if(current.type==='run')return;
   const activityProgress=current.type==='task'&&current.cleanupPhase==='blocked'?t('cleanup.phase.blocked'):current.type==='build'&&['preparing','running'].includes(current.status)?t(current.phase):current.progress;
@@ -1237,6 +1661,9 @@ function createActivityHistoryDetails(item:HistoryItem&{type:'task'|'build'}):Hi
   progress.textContent=activityProgress??'';progress.hidden=!progress.textContent;
   error.textContent=current.type==='build'&&current.errorCode?t('build.error.'+current.errorCode):current.error??'';
   error.hidden=!error.textContent;
+  resultTitle.textContent=historyTone(current.status)==='error'?t('history.failure.title')
+   :current.type==='build'&&current.status==='succeeded'?t('history.build.success'):'';
+  resultTitle.hidden=!resultTitle.textContent;
   cancel.hidden=!current.canCancel;analyzeButton.hidden=!current.diagnosticAvailable;
   open.hidden=current.type==='task'&&current.terminalAvailable===false;
   secret.hidden=current.status!=='running';
@@ -1251,7 +1678,7 @@ function createActivityHistoryDetails(item:HistoryItem&{type:'task'|'build'}):Hi
    if(detail.terminal.host.inert)detail.terminal.setVisibility(true);
   }
   if(diagnostic&&diagnosticSource==='history'&&diagnostic.task.id===id){
-   const editor=diagnosticEditor();if(editor.parentElement!==editorHost)editorHost.append(editor);
+   const editor=diagnosticEditor();if(editor.parentElement!==editorHost)editorHost.replaceChildren(editor);
   }else if(editorHost.childElementCount)editorHost.replaceChildren();
  }};
  return detail;
@@ -1440,9 +1867,6 @@ if(preview)(window as any).mimicBuildFixture={
 };
 if(preview)(window as any).mimicChromeFixture={update:(patch:Partial<State>)=>{Object.assign(fixtureState,patch);accept(fixtureState);render();}};
 // MARK: - Quiet status notifications
-const notificationNode=element('p','','banner');notificationNode.setAttribute('role','status');notificationNode.setAttribute('aria-live','polite');root.prepend(notificationNode);
-const observedStatuses=new Map<string,string>();
-function notifyChanges(next:State){if(next.notices){for(const item of next.notices)notificationNode.textContent=item.title+' · '+item.body;return;}for(const item of [...next.tasks,...(next.builds??[]),...next.runs]){const previous=observedStatuses.get(item.id);observedStatuses.set(item.id,item.status);if(previous&&previous!==item.status&&['succeeded','success','failed','interrupted','unknown'].includes(item.status)){notificationNode.textContent=('title'in item?item.title:item.branch)+' · '+t(['succeeded','success'].includes(item.status)?'notification.completed':'notification.failed');}}}
 // MARK: - Disposable preview contracts; never connected to a real executor
 let fixtureLayout=standard();
 if(preview&&new URL(location.href).searchParams.get('layout')==='empty')fixtureLayout.rows=[];
@@ -1518,7 +1942,7 @@ openCode?.onVisibility(setPanelHostVisible);
 // Disposable acceptance fixtures only; live panels never expose their drag transaction.
 if(preview)(window as any).mimicDragFixture={
  set:(layout:Layout)=>{cardDrag.cancel();savedLayout=validate(structuredClone(layout));fixtureLayout=savedLayout;fixtureState.layout=savedLayout;state=fixtureState;editLayout=null;expanded=null;render();},
- snapshot:()=>({saved:structuredClone(savedLayout),shown:structuredClone(cardDrag.layout??savedLayout),valid:cardDrag.session?.preview.valid??false,dragValid:cardDrag.session?.valid,point:cardDrag.session?{x:cardDrag.session.x,y:cardDrag.session.y}:null,placeholder:cardDrag.session?.placeholder,target:cardDrag.session?.target})
+ snapshot:()=>({saved:structuredClone(savedLayout),shown:structuredClone(cardDrag.layout??savedLayout),valid:cardDrag.session?.preview.valid??false,point:cardDrag.session?{x:cardDrag.session.x,y:cardDrag.session.y}:null,target:cardDrag.session?.preview.target})
 };
 
 if(preview)(window as any).mimicCleanupFixture={

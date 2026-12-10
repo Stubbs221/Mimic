@@ -157,8 +157,16 @@ struct BuildTests {
         let store = BuildHistoryStore(directory: root)
         var cli = BuildActivity(project: .init(path: "/fixture"), parameters: .init(scheme: "App", destinationID: destination), source: "test"); cli.status = .running; cli.startedAt = Date()
         var mcp = BuildActivity(project: cli.project, parameters: .init(backend: .xcodeMCP, configuration: "", workspaceTab: "tab1"), source: "test"); mcp.status = .running; mcp.startedAt = Date()
-        try store.save([cli, mcp]); let restored = try store.load()
-        #expect(restored.map(\.status) == [.interrupted, .unknown]); #expect(restored.allSatisfy { $0.tracking == .lost })
+        var preparing = BuildActivity(project: cli.project, parameters: mcp.parameters, source: "test")
+        preparing.status = .preparing
+        preparing.startedAt = Date()
+        preparing.xcodeDispatchRecorded = true
+        var beforeDispatch = BuildActivity(project: cli.project, parameters: mcp.parameters, source: "test")
+        beforeDispatch.status = .running
+        beforeDispatch.startedAt = Date()
+        beforeDispatch.xcodeDispatchRecorded = false
+        try store.save([cli, mcp, preparing, beforeDispatch]); let restored = try store.load()
+        #expect(restored.map(\.status) == [.interrupted, .unknown, .unknown, .interrupted]); #expect(restored.allSatisfy { $0.tracking == .lost })
         #expect(try String(contentsOf: legacy, encoding: .utf8) == "legacy untouched")
     }
     @Test func capturedXcode265SchemasAreSupportedAndChangedSchemasRejected() throws {
@@ -217,6 +225,23 @@ struct BuildTests {
         #expect(XcodeBuildProfile.status(operation: .test, result: .object(["counts": .object(["total": .number(0), "failed": .number(0), "notRun": .number(0)])]), isError: false) == .unknown)
         #expect(!XcodeBuildProfile.accepts(name: "GetBuildLog", input: .null, output: .null)); #expect(!BuildBridge.tools.contains("get_build_log"))
         #expect(XcodeBuildProfile.windows("* tabIdentifier: tab1, workspacePath: /private/tmp/App with spaces.xcworkspace\n")["tab1"] == "/private/tmp/App with spaces.xcworkspace")
-        #expect(throws: BuildError.arguments) { try BuildBridge.parameters(.object(["backend": .string("cli"), "executable": .string("/bin/sh")]), operation: .build) }
+        do {
+            _ = try BuildBridge.parameters(.object(["backend": .string("cli"), "executable": .string("/bin/sh")]), operation: .build)
+            Issue.record("Build accepted an executable in its parameters")
+        } catch let error as WorkflowFieldError {
+            #expect(error.code == "unknownField" && error.field == "parameters.executable")
+        }
+    }
+
+    @Test func ambiguousXcodeTabsAreExcludedWithoutLosingOtherWindows() {
+        let windows = XcodeBuildProfile.windows("""
+        * tabIdentifier: reused, workspacePath: /tmp/Previous.xcworkspace
+        * tabIdentifier: missing, workspacePath:
+        * tabIdentifier: current, workspacePath: /tmp/Current.xcworkspace
+        * tabIdentifier: reused, workspacePath: /tmp/Replacement.xcworkspace
+        * tabIdentifier: reused, workspacePath: /tmp/Previous.xcworkspace
+        * tabIdentifier: current, workspacePath: /tmp/Current.xcworkspace
+        """)
+        #expect(windows == ["current": "/tmp/Current.xcworkspace"])
     }
 }

@@ -12,15 +12,20 @@ import {transform} from 'esbuild';
 const code=(await transform(await readFile(new URL('./simulator.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs',target:'es2022'})).code;
 const helperModule={exports:{}};vm.runInNewContext((await transform(await readFile(new URL('./simulator-connection.ts',import.meta.url),'utf8'),{loader:'ts',format:'cjs'})).code,{module:helperModule});
 const document={hidden:false};
-const context=vm.createContext({module:{exports:{}},require:name=>name==='./simulator-connection'?helperModule.exports:name==='./panel-visibility'?{panelIsHidden:()=>document.hidden}:{},document,setTimeout,clearTimeout,TextEncoder,Error,performance});
+const modules={
+ './simulator-connection':helperModule.exports,
+ './panel-visibility':{panelIsHidden:()=>document.hidden},
+ './ui-kit':{setTooltip:(node,text)=>{node.dataset.mimicTooltip=text;}}
+};
+const context=vm.createContext({module:{exports:{}},require:name=>modules[name]??{},document,setTimeout,clearTimeout,TextEncoder,Error,performance});
 vm.runInContext(code,context);
 const {SimulatorPanel}=context.module.exports;
 const flush=async()=>{for(let n=0;n<20;n++)await Promise.resolve();};
 function fixture(videoAccess={mode:'video'}){
  const heartbeats=[],captures=[],transports=[];let nativeVisible=true,attaches=0;
- const panel=Object.create(SimulatorPanel.prototype),node=()=>({textContent:'',hidden:false,disabled:false});
- Object.assign(panel,{choices:{querySelectorAll:()=>[]},config:null,selectedDeviceID:null,phase:'idle',workspace:node(),connectButton:node(),workspaceButton:node(),cancelWorkspaceButton:node(),helperNotice:node(),helperDetails:node()});
- Object.assign(panel,{viewerID:'viewer',touch:{geometry:null,ready:false,active:false},keyboardInput:{reset(){}},visible:true,attached:true,disposed:false,delivering:false,deliveryEpoch:0,generation:0,geometry:0,capturing:false,session:{id:'session',revision:1},heartbeatChain:Promise.resolve(),keyboard:{value:''},host:{dataset:{}},message:{},get:()=>({simulator:{visible:true}}),update(){},fit(){},syncSourceControls(){},prepareTouch:async()=>{},setExpanded(){},stopDelivery(){this.deliveryEpoch++;this.delivering=false;},capture:async()=>{assert.equal(nativeVisible,true,'Capture must wait until native visibility is acknowledged');captures.push('fresh');},player:{attach:async(_access,transport,poll)=>{attaches++;transports.push(transport);assert.equal(typeof poll,'function','Default MCP delivery must have a private packet reader');}},tool:async(_name,args)=>{
+ const panel=Object.create(SimulatorPanel.prototype),node=()=>({textContent:'',hidden:false,disabled:false,parentElement:{hidden:false},classList:{toggle(){}},querySelector:()=>null,append(child){child.parentElement=this;}});
+ Object.assign(panel,{choices:{querySelectorAll:()=>[]},config:null,selectedDeviceID:null,phase:'idle',workspace:node(),connectButton:node(),workspaceButton:node(),cancelWorkspaceButton:node(),helperNotice:node(),helperDetails:node(),connectionActions:node(),actions:node(),header:node(),menu:node()});
+ Object.assign(panel,{viewerID:'viewer',touch:{geometry:null,ready:false,active:false},keyboardInput:{reset(){}},visible:true,attached:true,disposed:false,delivering:false,deliveryEpoch:0,generation:0,geometry:0,capturing:false,session:{id:'session',revision:1},heartbeatChain:Promise.resolve(),keyboard:{value:''},host:{dataset:{}},message:{dataset:{}},get:()=>({simulator:{visible:true}}),update(){},fit(){},syncSourceControls(){},prepareTouch:async()=>{},setExpanded(){},stopDelivery(){this.deliveryEpoch++;this.delivering=false;},capture:async()=>{assert.equal(nativeVisible,true,'Capture must wait until native visibility is acknowledged');captures.push('fresh');},player:{attach:async(_access,transport,poll)=>{attaches++;transports.push(transport);assert.equal(typeof poll,'function','Default MCP delivery must have a private packet reader');}},tool:async(_name,args)=>{
   if(args.operation==='simulator_ui_viewer_heartbeat')return new Promise(resolve=>heartbeats.push({visible:args.visible,release(){nativeVisible=args.visible;resolve({session:{id:'session',revision:1}});}}));
   assert.equal(args.operation,'simulator_ui_video');return videoAccess;
  }});
@@ -61,7 +66,7 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
  assert.deepEqual(connections,[]);assert.equal(f.panel.phase,'error');
  await SimulatorPanel.prototype.capture.call(f.panel);
  assert.equal(connections.length,0,'A permanently unavailable device must await explicit reconnection');
- assert.equal(f.panel.message.title,reason);
+ assert.equal(f.panel.message.dataset.mimicTooltip,reason);
 }
 {
  const f=fixture();let rejectRead,reconnects=0;
@@ -106,11 +111,11 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
 {
  const f=fixture(),stages=[];let polls=0;
  context.setTimeout=callback=>{queueMicrotask(callback);return 0;};
- Object.assign(f.panel,{config:{devices:[{id:'selected-device',state:'Booted'}]},update(){stages.push(this.connectionStatus);},tool:async()=>{polls++;return {activity:{id:'attach',deviceID:'selected-device',status:polls<=200?'queued':polls===201?'preparing':polls===202?'running':'succeeded'},state:{activities:polls===1?[{id:'old-command',status:'unknown',queueReleased:false}]:[]}};}});
+ Object.assign(f.panel,{config:{devices:[{id:'selected-device',state:'Booted'}]},update(){stages.push([this.phase,this.queueBlocked]);},tool:async()=>{polls++;return {activity:{id:'attach',deviceID:'selected-device',status:polls<=200?'queued':polls===201?'preparing':polls===202?'running':'succeeded',connectionStep:polls===201?'authorize':polls===202?'startSession':null},state:{activities:polls===1?[{id:'old-command',status:'unknown',queueReleased:false}]:[]}};}});
  await f.panel.wait('attach',0,true);
  assert.equal(polls,203,'Queue waiting must not time out and return to the picker');
- assert.equal(stages[0],'sim.v3.queueBlocked');assert.equal(stages[1],'sim.v3.queued');
- assert.deepEqual(stages.slice(-2),['sim.v2.connecting','sim.v2.connectingDevice']);
+ assert.deepEqual(stages[0],['queued',true]);assert.deepEqual(stages[1],['queued',false]);
+ assert.deepEqual(stages.slice(-2),[['authorize',false],['startSession',false]]);
  f.panel.tool=async()=>{f.panel.generation++;return {activity:{status:'succeeded'}};};
  await assert.rejects(f.panel.wait('attach',0,true),/sim.v2.changed/);
  f.panel.generation=0;f.panel.tool=async()=>({activity:{status:'unknown'}});
@@ -119,15 +124,15 @@ for(const reason of ['connectionLost','noSession','invalidResponse']){
 }
 // Render the real status logic: a disconnected panel has no stream metrics or unrelated busy label.
 {
- const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{}});
- Object.assign(f.panel,{loading:true,phase:'queued',connectionStatus:'Ожидание в очереди…',acting:false,frame:null,session:null,mode:'connecting',home:node(),rotate:node(),expand:node(),disconnectButton:node(),notice:{...node(),dataset:{}},title:node(),detail:node(),surface:node(),keyboard:node(),status:node(),viewport:node(),picker:node(),selector:node(),metrics:node(),get:()=>({simulator:{busy:true}}),syncCardTitle(){},blocked:()=>true,showMetrics(){},renderMenu(){},fit(){}});
+ const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{},dataset:{}});
+ Object.assign(f.panel,{loading:true,phase:'queued',acting:false,frame:null,session:null,mode:'connecting',home:node(),rotate:node(),expand:node(),disconnectButton:node(),notice:{...node(),dataset:{}},title:node(),detail:node(),surface:node(),keyboard:node(),status:node(),viewport:node(),picker:node(),selector:node(),metrics:node(),get:()=>({simulator:{busy:true}}),syncCardTitle(){},blocked:()=>true,showMetrics(){},renderMenu(){},fit(){}});
  SimulatorPanel.prototype.update.call(f.panel);
  assert.equal(f.panel.status.textContent,'sim.connection.queued');assert.equal(f.panel.metrics.hidden,true);
  f.panel.loading=false;f.panel.phase='idle';SimulatorPanel.prototype.update.call(f.panel);
  assert.equal(f.panel.status.textContent,'sim.connection.idle');
 }
 {
- const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{}});let reads=0,busy=true;
+ const f=fixture(),node=()=>({setAttribute(){},hidden:false,textContent:'',style:{},dataset:{}});let reads=0,busy=true;
  Object.assign(f.panel,{loading:false,acting:false,frame:null,session:{id:'session',deviceID:'selected-device',revision:2,ready:true},mode:'video',delivering:true,home:node(),rotate:node(),expand:node(),disconnectButton:node(),notice:{...node(),dataset:{}},title:node(),detail:node(),surface:node(),keyboard:node(),status:node(),viewport:node(),picker:node(),selector:node(),metrics:node(),get:()=>({simulator:{busy}}),syncCardTitle(){},blocked:()=>false,showMetrics(){},renderMenu(){},fit(){},videoLabel:()=> 'video',capture:async()=>{reads++;}});
  SimulatorPanel.prototype.update.call(f.panel);assert.equal(reads,0);
  busy=false;SimulatorPanel.prototype.update.call(f.panel);assert.equal(reads,1,'A video viewer must recover its post-command observation after native becomes idle');

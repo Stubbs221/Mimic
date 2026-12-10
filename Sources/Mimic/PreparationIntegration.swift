@@ -6,6 +6,23 @@
 import Foundation
 import MimicCore
 
+struct PreparationCheckScope: Hashable {
+    let path: String
+    let branch: String
+    let commit: String
+    let developerDirectory: String?
+    let profileID: String
+    let profileRevision: String
+    let platform: BootstrapPlatform
+}
+
+struct PreparationCheckEvidence: Sendable {
+    let developer: String
+    let toolchain: String?
+    let digest: String?
+    let receiptBeforeDigest: PreparationReceipt?
+}
+
 extension TaskCoordinator {
     /// Read-only receipt status. Ordinary source changes are deliberately outside its input identity.
     func preparationState(project: ProjectContext, platform: BootstrapPlatform) async -> BridgeValue {
@@ -13,19 +30,57 @@ extension TaskCoordinator {
             return .object(["status": .string("missing"), "required": .bool(false), "blocking": .bool(false)])
         }
         let key = project.path + "|" + platform.rawValue
-        let receipt = preparationReceipts[key]
-        let digest = try? await Task.detached { try requirement.inputDigest(path: project.path) }.value
-        let developer: String
-        if let pinned = project.developerDirectory { developer = pinned }
-        else { developer = await Task.detached { EnvironmentInspector.boundedCapture("/usr/bin/xcode-select", ["-p"], timeout: 10, maximumBytes: 4096).1.trimmingCharacters(in: .whitespacesAndNewlines) }.value }
-        let toolchain = await identifyPreparationToolchain(developer)
-        guard activeProfile?.revision == profile.revision else { return .object(["status": .string("unknown"), "required": .bool(requirement.required), "blocking": .bool(requirement.required)]) }
-        let status: String
-        if digest == nil || developer.isEmpty || toolchain == nil || receipt != nil && (receipt?.toolchainIdentity == nil || receipt?.completedStages == nil) { status = "unknown" }
-        else if let receipt {
-            status = receipt.profileID == profile.id && receipt.profileRevision == profile.revision && receipt.inputDigest == digest && receipt.developer == developer && receipt.toolchainIdentity == toolchain && Set(requirement.stages ?? []).isSubset(of: Set(receipt.completedStages ?? [])) ? "current" : "stale"
-        } else { status = "missing" }
-        return .object(["status": .string(status), "required": .bool(requirement.required), "blocking": .bool(requirement.required && status != "current"), "receipt": (try? .encode(receipt)) ?? .null, "nextStep": status == "current" ? .null : .object(["code": .string("runPreparation"), "actionID": .string(requirement.actionID), "platform": .string(platform.rawValue)])])
+        let scope = PreparationCheckScope(path: project.path, branch: project.branch, commit: project.commit,
+                                          developerDirectory: project.developerDirectory, profileID: profile.id, profileRevision: profile.revision, platform: platform)
+        let unknown = BridgeValue.object(["status": .string("unknown"), "required": .bool(requirement.required), "blocking": .bool(requirement.required)])
+        for _ in 0..<2 {
+            guard !Task.isCancelled, activeProfile?.id == profile.id, activeProfile?.revision == profile.revision else { return unknown }
+            let evidence = await preparationCheck(scope, requirement: requirement, receiptKey: key)
+            guard !Task.isCancelled, activeProfile?.id == profile.id, activeProfile?.revision == profile.revision, let evidence else { return unknown }
+            let receipt = preparationReceipts[key]
+            // A completed preparation can publish new inputs while an older digest is being calculated.
+            if let receipt, receipt != evidence.receiptBeforeDigest, receipt.inputDigest != evidence.digest { continue }
+            let status: String
+            if evidence.digest == nil || evidence.developer.isEmpty || evidence.toolchain == nil || receipt != nil && (receipt?.toolchainIdentity == nil || receipt?.completedStages == nil) { status = "unknown" }
+            else if let receipt {
+                status = receipt.profileID == profile.id && receipt.profileRevision == profile.revision && receipt.inputDigest == evidence.digest && receipt.developer == evidence.developer && receipt.toolchainIdentity == evidence.toolchain && Set(requirement.stages ?? []).isSubset(of: Set(receipt.completedStages ?? [])) ? "current" : "stale"
+            } else { status = "missing" }
+            return .object(["status": .string(status), "required": .bool(requirement.required), "blocking": .bool(requirement.required && status != "current"), "receipt": (try? .encode(receipt)) ?? .null, "nextStep": status == "current" ? .null : .object(["code": .string("runPreparation"), "actionID": .string(requirement.actionID), "platform": .string(platform.rawValue)])])
+        }
+        return unknown
+    }
+
+    /// Share pending observations only. Each waiter compares them with the live receipt after suspension.
+    private func preparationCheck(_ scope: PreparationCheckScope, requirement: PreparationRequirement, receiptKey: String) async -> PreparationCheckEvidence? {
+        if let pending = preparationChecks[scope] { return await pending.value }
+        let task = Task { () -> PreparationCheckEvidence? in
+            defer { preparationChecks[scope] = nil }
+            let developer: String
+            if let pinned = scope.developerDirectory {
+                developer = pinned
+            } else {
+                developer = await Task.detached { EnvironmentInspector.boundedCapture("/usr/bin/xcode-select", ["-p"], timeout: 10, maximumBytes: 4096).1.trimmingCharacters(in: .whitespacesAndNewlines) }.value
+            }
+            let toolchain = await preparationStatusToolchain(developer)
+            guard activeProfile?.id == scope.profileID, activeProfile?.revision == scope.profileRevision else { return nil }
+            let before = preparationReceipts[receiptKey]
+            let digest = try? await Task.detached { try requirement.inputDigest(path: scope.path) }.value
+            return PreparationCheckEvidence(developer: developer, toolchain: toolchain, digest: digest, receiptBeforeDigest: before)
+        }
+        preparationChecks[scope] = task
+        return await task.value
+    }
+
+    /// The probe depends only on the resolved developer directory. Share pending work across checkouts.
+    private func preparationStatusToolchain(_ developer: String) async -> String? {
+        guard !developer.isEmpty else { return nil }
+        if let pending = preparationToolchainChecks[developer] { return await pending.value }
+        let task = Task {
+            defer { preparationToolchainChecks[developer] = nil }
+            return await identifyPreparationToolchain(developer)
+        }
+        preparationToolchainChecks[developer] = task
+        return await task.value
     }
 
     /// Runs under LaunchPreparation's queue ownership, before any process starts.
@@ -45,7 +100,10 @@ extension TaskCoordinator {
     /// Successful process completion is required; failed/interrupted/external operations cannot mint a receipt.
     func finishAgentMetadata(_ record: TaskRecord) async {
         await finishBuildResourceRecovery(record)
-        if let execution = record.profileExecution, execution.snapshot.profile.panel(forAction: execution.actionID) != nil { return }
+        if let execution = record.profileExecution, execution.snapshot.profile.panel(forAction: execution.actionID) != nil {
+            if record.resourceRecovery != nil { saveAgentMetadata() }
+            return
+        }
         let after = try? await Task.detached { try GitActivitySnapshot.capture(path: record.project.path) }.value
         let changes = agentChangeSnapshots.removeValue(forKey: record.id).flatMap { before in after.map { before.changes(after: $0) } }
         if let index = records.firstIndex(where: { $0.id == record.id }) { records[index].changes = changes ?? { var value = ActivityChanges(); value.unavailable = true; return value }() }

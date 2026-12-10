@@ -32,9 +32,8 @@ struct XcodeRunAutomationTests {
             }
             _ = try await automation.select(target)
             try await automation.requireIdle(target)
-            _ = try await automation.debugWithoutBuilding(target)
+            _ = try await automation.debugWithoutBuilding(target, authorize: {})
             _ = try await automation.debugStatus(target, actionID: "owned-action")
-            try await automation.stopOwnedDebug(target, actionID: "owned-action")
         }
     }
     private var target: XcodeRunAutomation.Target {
@@ -120,12 +119,21 @@ struct XcodeRunAutomationTests {
             }
             return .empty
         }
-        #expect(try await automation.debugWithoutBuilding(target) == "owned-action")
+        #expect(try await automation.debugWithoutBuilding(target, authorize: {}) == "owned-action")
         let status = XcodeRunAutomation { script in
             #expect(script.contains("if id of actionResult is not \"owned-action\""))
             return .text("running")
         }
         #expect(try await status.debugStatus(target, actionID: "owned-action") == "running")
+    }
+    @Test func cancellationAtTheLaunchBoundaryDoesNotSendTheDebugEvent() async throws {
+        let automation = XcodeRunAutomation { script in
+            #expect(!script.contains("set actionResult to debug"))
+            return .empty
+        }
+        await #expect(throws: XcodeRunCancelledBeforeLaunch.self) {
+            try await automation.debugWithoutBuilding(target) { throw XcodeRunCancelledBeforeLaunch() }
+        }
     }
     @Test func busyWorkspaceAndControlCharacterInjectionFailBeforeLaunch() async throws {
         let busy = XcodeRunAutomation { _ in .flag(false) }

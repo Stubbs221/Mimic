@@ -26,6 +26,7 @@ import MimicCore
         let verb = args.removeFirst()
         if verb == "workflow" {
             guard args.count == 3, args[1] == "--arguments", args[2].hasPrefix("/"),
+                  args[0] != WorkflowContract.restoreBuildResources,
                   (WorkflowContract.tools + ["get_agent_state", "start_test_catalogue", "get_test_catalogue", "validate_selected_tests", "run_verified_tests"]).contains(args[0]) else { throw CLIError.arguments }
             let path = URL(fileURLWithPath: args[2])
             guard let size = try path.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1024 * 1024 else { throw CLIError.arguments }

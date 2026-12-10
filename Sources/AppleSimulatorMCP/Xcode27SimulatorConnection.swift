@@ -19,6 +19,7 @@ import XcodeMCPTransport
     private var client: Client?
     private var process: Process?
     private var pipes: [Pipe] = []
+    private var serverLookup: UUID?
     private var sequence = 0
     private var workspaceAccessSupported = false
     private var workspaceIdentifiers: [URL: String] = [:]
@@ -31,7 +32,7 @@ import XcodeMCPTransport
 
     /// Never enables mcp-server, changes xcode-select, or grants agent permissions automatically.
     public func connect(developerDirectory: String) async throws {
-        guard self.client == nil else { throw AppleSimulatorError.occupied }
+        guard self.client == nil, serverLookup == nil else { throw AppleSimulatorError.occupied }
         let developer = URL(fileURLWithPath: developerDirectory).resolvingSymlinksInPath()
         let app = developer.deletingLastPathComponent().deletingLastPathComponent()
         guard let bundle = Bundle(url: app), let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { throw AppleSimulatorError.unsupported }
@@ -41,31 +42,53 @@ import XcodeMCPTransport
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         child.arguments = ["mcpbridge"]
-        var environment = ProcessInfo.processInfo.environment
-        environment["DEVELOPER_DIR"] = developer.path
-        environment.removeValue(forKey: "MCP_XCODE_PID")
-        environment["LANG"] = "en_US.UTF-8"; environment["LC_ALL"] = "en_US.UTF-8"; environment["LC_CTYPE"] = "en_US.UTF-8"
-        let selectedEnvironment = environment
+        let selectedEnvironment = Self.bridgeEnvironment(developerDirectory: developer.path, base: ProcessInfo.processInfo.environment)
+        let lookupID = UUID()
+        serverLookup = lookupID
+        defer { if serverLookup == lookupID { serverLookup = nil } }
         let lookup = await Task.detached { EnvironmentInspector.capture("/usr/bin/xcrun", ["--find", "mcp-server"], environment: selectedEnvironment) }.value
+        guard serverLookup == lookupID, !Task.isCancelled else { throw AppleSimulatorError.connectionLost }
         guard lookup.0 == 0, FileManager.default.isExecutableFile(atPath: lookup.1) else { throw AppleSimulatorError.unsupported }
-        child.environment = environment
+        child.environment = selectedEnvironment
+        try await connect(bridge: child)
+    }
+
+    static func bridgeEnvironment(developerDirectory: String, base: [String: String]) -> [String: String] {
+        var environment = base
+        environment["DEVELOPER_DIR"] = developerDirectory
+        environment.removeValue(forKey: "MCP_XCODE_PID")
+        environment.removeValue(forKey: "MCP_XCODE_SESSION_ID")
+        environment["LANG"] = "en_US.UTF-8"; environment["LC_ALL"] = "en_US.UTF-8"; environment["LC_CTYPE"] = "en_US.UTF-8"
+        return environment
+    }
+
+    func connect(bridge child: Process, client configuredClient: Client? = nil) async throws {
+        guard self.client == nil else { throw AppleSimulatorError.occupied }
         let input = Pipe(), output = Pipe()
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else { throw AppleSimulatorError.connectionLost }
         child.standardInput = input; child.standardOutput = output; child.standardError = FileHandle.nullDevice
         self.pipes = [input, output]
-        let client = Client(name: self.clientName, version: "0.1.0")
+        let client = configuredClient ?? Client(name: self.clientName, version: "0.1.0")
         self.client = client; self.process = child
         let deadline = Task { try? await Task.sleep(for: .seconds(120)); if !Task.isCancelled { await client.disconnect(); if child.isRunning { child.terminate() } } }
         defer { deadline.cancel() }
         do {
             try child.run()
-            let initialized = try await client.connect(transport: XcodeRPCTransport(base: StdioTransport(input: .init(rawValue: output.fileHandleForReading.fileDescriptor), output: .init(rawValue: input.fileHandleForWriting.fileDescriptor))))
+            let bridge = XcodeRPCTransport(base: StdioTransport(input: .init(rawValue: output.fileHandleForReading.fileDescriptor),
+                                                               output: .init(rawValue: input.fileHandleForWriting.fileDescriptor)),
+                                           onConnectionLoss: { [weak client] in
+                // Wake SDK waiters as soon as the bridge stops producing replies.
+                Task { await client?.disconnect() }
+            })
+            let initialized = try await client.connect(transport: bridge)
+            guard self.client === client else { throw AppleSimulatorError.connectionLost }
             self.version = initialized.serverInfo.version
             var cursor: String?, cursors = Set<String>(), pages = 0
             repeat {
                 pages += 1
                 guard pages <= 8 else { throw AppleSimulatorError.unsupported }
                 let page = try await client.listTools(cursor: cursor)
+                guard self.client === client else { throw AppleSimulatorError.connectionLost }
                 for tool in page.tools {
                     if tool.name == "XcodeOpenWorkspace" {
                         self.workspaceAccessSupported = AppleSimulatorProfile.acceptsWorkspaceAccess(input: try BridgeValue.encode(tool.inputSchema), output: try tool.outputSchema.map(BridgeValue.encode) ?? .null)
@@ -78,7 +101,7 @@ import XcodeMCPTransport
             } while cursor != nil
             guard self.supportedTools == Set(AppleSimulatorProfile.tools) else { throw AppleSimulatorError.unsupported }
         } catch {
-            await self.disconnect()
+            if self.client === client { await self.disconnect() }
             throw error
         }
     }
@@ -105,13 +128,13 @@ import XcodeMCPTransport
 
     /// The caller must explicitly close its Apple session first. Disconnect only terminates our bridge child.
     public func disconnect() async {
-        let client = self.client
+        let client = self.client, process = self.process, pipes = self.pipes
         self.client = nil; self.supportedTools = []; self.workspaceAccessSupported = false; self.workspaceIdentifiers = [:]
+        serverLookup = nil
+        self.process = nil; self.pipes = []
         await client?.disconnect()
-        if let process = self.process, process.isRunning { process.terminate() }
-        self.process = nil
-        for pipe in self.pipes { try? pipe.fileHandleForWriting.close(); try? pipe.fileHandleForReading.close() }
-        self.pipes = []
+        if let process, process.isRunning { process.terminate() }
+        for pipe in pipes { try? pipe.fileHandleForWriting.close(); try? pipe.fileHandleForReading.close() }
     }
 
     private func call(_ name: String, _ arguments: [String: BridgeValue]) async throws -> BridgeValue {

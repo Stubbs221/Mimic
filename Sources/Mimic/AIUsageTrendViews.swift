@@ -41,6 +41,10 @@ struct AIUsageTrendView: View, Equatable {
                     }.frame(minWidth: 90, maxWidth: 150).frame(height: 18, alignment: .bottom)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .onKeyPress(.return, phases: .down) { _ in
+                        self.hover.toggleExplicit()
+                        return .handled
+                    }
                     .background {
                         RoundedRectangle(cornerRadius: 6).fill(.quaternary)
                             .padding(.horizontal, -7).padding(.vertical, -4)
@@ -83,9 +87,9 @@ struct AIUsageTrendDetail: View {
                 Text(self.state.points.first.map { AIUsageTrendFormat.date($0.date) } ?? "")
                 Spacer()
                 Text(self.state.points.last.map { AIUsageTrendFormat.date($0.date) } ?? "")
-            }.mimicRetrofittedFont(.system(size: 10), role: .caption).foregroundStyle(.secondary).monospacedDigit()
-            Text(AIUsageTrendFormat.source(self.provider)).mimicRetrofittedFont(.system(size: 10), role: .caption)
-                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }.mimicFont(.caption).mimicForeground(.muted).monospacedDigit()
+            Text(AIUsageTrendFormat.source(self.provider)).mimicFont(.caption)
+                .mimicForeground(.muted).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
         }.padding(12).background(appearance.isRetro ? Color(nsColor: NativeRetro.color("surface", appearance: appearance)) : appearance == .tileGrid ? Color(nsColor: MimicTheme.adaptive("surface")) : Color(nsColor: .windowBackgroundColor)).frame(width: 340).fixedSize(horizontal: false, vertical: true).mimicImmediate()
             .environment(\.mimicPanelAppearance, appearance).modifier(MimicTextSizingRoot())
@@ -96,20 +100,23 @@ struct AIUsageTrendDetail: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("usage.trend.detail." + self.provider.rawValue)
     }
-    private var title: some View { Text(text("usage.trend")).mimicRetrofittedFont(.system(size: 13, weight: .semibold), role: .heading) }
+    private var title: some View { Text(text("usage.trend")).mimicFont(.heading, weight: .semibold) }
     private var readout: some View {
         Text(self.state.selectedPoint.map { AIUsageTrendFormat.readout($0) } ?? text("usage.trend.empty"))
-            .mimicRetrofittedFont(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+            .mimicFont(.caption).mimicForeground(.muted).monospacedDigit()
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(self.state.selectedPoint.map { AIUsageTrendFormat.exact($0) } ?? text("usage.trend.empty"))
     }
     private var chart: some View {
         let points = self.state.points, peak = points.map(\.tokens).max() ?? 0
+        let role: PanelColorRole = appearance.isRetro ? .accent : provider == .codex ? .usagePurple : .usageRose
+        let color = appearance.isRetro ? Color(nsColor: MimicTheme.resolved(role, appearance: appearance, dark: false))
+            : Color(nsColor: MimicTheme.adaptive(role.rawValue))
         return HStack(alignment: .bottom, spacing: 0) {
             ForEach(points.indices, id: \.self) { index in
                 Color.clear.frame(maxWidth: .infinity).frame(height: 76)
                     .overlay(alignment: .bottom) {
-                        RoundedRectangle(cornerRadius: appearance.isRetro ? 0 : 1.5).fill(appearance == .tileGrid ? Color(nsColor: MimicTheme.adaptive(provider == .codex ? "usagePurple" : "usageRose")) : .blue)
+                        RoundedRectangle(cornerRadius: appearance.isRetro ? 0 : 1.5).fill(color)
                             .frame(height: AIUsageTrendFormat.barHeight(points[index].tokens, peak: peak, height: 76, floor: 0.06))
                             .padding(.horizontal, 1)
                             .opacity(self.state.activeIndex == nil || self.state.activeIndex == index ? 1 : 0.35)

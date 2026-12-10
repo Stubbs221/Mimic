@@ -77,6 +77,40 @@ struct MimicAppearanceRoot: ViewModifier {
     }
 }
 
+/// Match the control's silhouette and keep the focus stroke inside its bounds.
+private struct MimicFocusOutline: ViewModifier {
+    let focused: Bool
+    let cornerRadius: CGFloat
+    let inverted: Bool
+    private var theme = MimicTheme()
+    private var accessibility = MimicAccessibility()
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if focused { outline.allowsHitTesting(false).accessibilityHidden(true) }
+        }
+    }
+
+    @ViewBuilder private var outline: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : cornerRadius)
+        if theme.retro {
+            shape.inset(by: 3).strokeBorder(theme.color(inverted ? .onAccent : .ink),
+                                           style: StrokeStyle(lineWidth: 1, dash: [1, 2]))
+        } else {
+            shape.inset(by: inverted ? 2 : 0).strokeBorder(
+                theme.color(inverted ? .paper : accessibility.increasedContrast ? .ink : .muted),
+                lineWidth: accessibility.increasedContrast ? MimicTheme.metric(.focusWidth) : 1
+            )
+        }
+    }
+}
+
+extension View {
+    func mimicFocusOutline(_ focused: Bool, cornerRadius: CGFloat = MimicTheme.metric(.controlRadius), inverted: Bool = false) -> some View {
+        modifier(MimicFocusOutline(focused: focused, cornerRadius: cornerRadius, inverted: inverted))
+    }
+}
+
 struct TileGridButtonStyle: PrimitiveButtonStyle {
     var primary = false
     var selected = false
@@ -85,7 +119,7 @@ struct TileGridButtonStyle: PrimitiveButtonStyle {
     private var theme = MimicTheme()
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if theme.retro { Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: min(height, 28), selected: selected)) }
-        else { Button(configuration).buttonStyle(TileGridArtworkStyle(primary: primary, selected: selected, height: height, horizontalPadding: horizontalPadding)) }
+        else { Button(configuration).buttonStyle(TileGridArtworkStyle(primary: primary, selected: selected, height: height, horizontalPadding: horizontalPadding)).focusEffectDisabled() }
     }
 }
 
@@ -105,7 +139,8 @@ private struct TileGridArtworkStyle: ButtonStyle {
             .padding(.horizontal, horizontalPadding).frame(minHeight: height)
             .foregroundStyle(theme.color(primary || selected ? .paper : .ink))
             .background(theme.color(primary || selected ? .ink : hovered ? .accentSoft : .paper), in: RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)))
-            .overlay(RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)).strokeBorder(theme.color(.ink).opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)).strokeBorder(theme.color(.ink).opacity(accessibility.increasedContrast && !focused ? 0.5 : 0)))
+            .mimicFocusOutline(enabled && focused, inverted: primary || selected)
             .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.75 : 1)
             .contentShape(RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius))).onHover { hovered = $0 }
     }

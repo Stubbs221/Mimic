@@ -22,7 +22,70 @@ struct CIWorkflowToolTests {
         #expect(catalogue.inputSchema.objectValue?["properties"]?.objectValue?["parameters"]?.objectValue?["properties"]?.objectValue?["backend"]?.objectValue?["enum"] == .array([.string("cli")]))
         let run = try #require(tools.first { $0.name == "run_verified_tests" })
         #expect(run.inputSchema.objectValue?["required"]?.arrayValue?.contains(.string("enqueue")) == false)
-        #expect(AgentWorkflow.schemaRevision == 6)
+        #expect(AgentWorkflow.schemaRevision == 7)
+    }
+
+    @Test func catalogueChangesUpdateTheStableMacroTools() async throws {
+        let watch = MacroCatalogueWatch()
+        let tools = MimicMCPMain.tools()
+        #expect(!(await watch.record("first")))
+        #expect(!(await watch.record("first")))
+        #expect(!(await watch.record(nil)))
+        #expect(await watch.record("second"))
+        let updated = await watch.tools(tools)
+        #expect(updated.map(\.name) == tools.map(\.name))
+        let launch = try #require(updated.first { $0.name == WorkflowContract.startMacro })
+        #expect(launch._meta?["mimic/catalogueRevision"] == .string("second"))
+        #expect(launch.annotations.readOnlyHint == false && launch.annotations.openWorldHint == true)
+        #expect(updated.first { $0.name == "get_state" }?._meta?["mimic/catalogueRevision"] == nil)
+        #expect(!(await watch.record("second")))
+    }
+
+    @Test @MainActor func connectedMCPGetsToolListChangedWithoutReconnect() async throws {
+        @MainActor final class Catalogue {
+            var marker = "first"
+        }
+        let directory = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("mimic-mcp-" + UUID().uuidString)
+        let path = directory.appendingPathComponent("mcp.sock").path
+        let listener = MimicBridgeListener(path: path)
+        let catalogue = Catalogue()
+        try listener.start { request in .init(id: request.id, result: .object(["marker": .string(catalogue.marker)])) }
+        defer { listener.stop(); try? FileManager.default.removeItem(at: directory) }
+        let (clientTransport, serverTransport) = await InMemoryTransport.createConnectedPair()
+        let server = Server(name: "Mimic fixture", version: "1", capabilities: .init(tools: .init(listChanged: true)))
+        let client = Client(name: "Codex fixture", version: "1")
+        let watcher = MacroCatalogueWatch()
+        _ = await watcher.record(catalogue.marker)
+        await server.withMethodHandler(ListTools.self) { _ in await .init(tools: watcher.tools(MimicMCPMain.tools())) }
+        let (events, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+        await client.onNotification(ToolListChangedNotification.self) { _ in continuation.yield(()) }
+        try await server.start(transport: serverTransport)
+        _ = try await client.connect(transport: clientTransport)
+        let task = Task { await watcher.run(server: server, socketPath: path) }
+        defer { task.cancel() }
+
+        let initial = try await client.listTools()
+        #expect(initial.tools.first { $0.name == WorkflowContract.listMacros }?._meta?["mimic/catalogueRevision"] == .string("first"))
+        catalogue.marker = "second"
+        let delivered = try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                var iterator = events.makeAsyncIterator()
+                return await iterator.next() != nil
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(6))
+                return false
+            }
+            let first = try await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        #expect(delivered)
+        let listing = try await client.listTools()
+        #expect(listing.tools.first { $0.name == WorkflowContract.startMacro }?._meta?["mimic/catalogueRevision"] == .string("second"))
+        await client.disconnect()
+        await server.stop()
     }
     @Test func diagnosticRequiresExplicitConsentAndBuildForTestingIsCLIMutation() throws {
         let tools = MimicMCPMain.tools()

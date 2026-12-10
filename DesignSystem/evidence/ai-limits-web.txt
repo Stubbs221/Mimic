@@ -1,0 +1,12 @@
+# Created by Василий Маслов on 17.11.2026.
+# Chromium 100%. Mini and Full do not render the refresh action; Extended disables it while refreshing.
+# Reproduce: from Web, run node check-settings-panel.mjs --usage-only.
+PASS codex-b-light AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS codex-b-dark AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS codex-win95 AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS codex-xp AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS opencode-b-light AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS opencode-b-dark AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS opencode-win95 AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS opencode-xp AI limits at 100% Mini/Full/Extended ready focus hover pressed loading empty error; Extended disabled; compact refresh absent
+PASS: AI limits, trend and pace via both hosts in four themes at 100%

@@ -87,15 +87,15 @@ extension AIProcessTests {
 }
 
 extension AIProcessTests {
-    @Test(arguments: AIProvider.allCases)
+    @Test(arguments: AIProvider.cliProviders)
     @MainActor
     func bothAdaptersUseExactRestrictedArgvAndStdin(_ provider: AIProvider) async throws {
-        let disabled = ["shell_tool", "unified_exec", "shell_snapshot", "hooks", "apps", "plugins", "remote_plugin", "multi_agent", "memories", "skill_search", "skill_mcp_dependency_install", "browser_use", "computer_use", "image_generation", "view_image", "workspace_dependencies", "code_mode_host", "tool_suggest", "daemon_auto_start"]
+        let disabled = ["shell_tool", "shell_snapshot", "hooks", "apps", "plugins", "remote_plugin", "multi_agent", "memories", "skill_search", "skill_mcp_dependency_install", "browser_use", "computer_use", "image_generation", "view_image", "workspace_dependencies", "code_mode", "code_mode_only", "code_mode_host", "tool_suggest", "daemon_auto_start"]
         var codex = ["exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--enable", "skip_host_skill_discovery"]
         for feature in disabled {
             codex += ["--disable", feature]
         }
-        for config in ["approval_policy=\"never\"", "web_search=\"disabled\"", "tools.view_image=false", "mcp_servers={}", "project_doc_max_bytes=0", "suppress_unstable_features_warning=true", "feedback.enabled=false", "analytics.enabled=false"] { codex += ["--config", config] }
+        for config in ["approval_policy=\"never\"", "web_search=\"disabled\"", "mcp_servers={}", "project_doc_max_bytes=0", "suppress_unstable_features_warning=true", "feedback.enabled=false", "analytics.enabled=false"] { codex += ["--config", config] }
         codex += ["--model", "fixture-model", "-"]
         let claude = ["-p", "--bare", "--restricted", "--tools", "", "--disallowedTools", "*", "--no-session-persistence", "--output-format", "json", "--permission-mode", "dontAsk", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--model", "fixture-model"]
         let expected = try JSONSerialization.data(withJSONObject: provider == .codex ? codex : claude).base64EncodedString()

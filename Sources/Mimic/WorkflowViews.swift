@@ -78,7 +78,7 @@ struct GeneratorForm: View {
                     }.pickerStyle(.segmented).mimicSegments(selection: $model.generatorKind, options: GeneratorKind.allCases.map { .init(model.generatorTitle($0), $0) })
                     Text(model.generatorDescription(model.generatorKind)).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Text(text("generator.name")).mimicFont(.caption, weight: .medium)
-                    TextField(text("generator.name.placeholder"), text: self.$model.generatorName).textFieldStyle(.roundedBorder).mimicInput().accessibilityLabel(text("generator.name"))
+                    TextField(text("generator.name.placeholder"), text: self.$model.generatorName).mimicRoundedInput().accessibilityLabel(text("generator.name"))
                     Text(text("generator.name.hint")).mimicFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !self.model.generatorName.isEmpty, !GenerationRequest.validName(self.model.generatorName) { Text(text("generator.name.invalid")).mimicFont(.caption).mimicForeground(.warning) }
                 }.disabled(self.model.switchingBranch)

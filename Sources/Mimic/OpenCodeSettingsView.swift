@@ -11,21 +11,46 @@ import MimicCore
 struct OpenCodeSettingsView: View {
     @ObservedObject var settings: AISettingsModel
     var analysisActive: Bool
-    @State private var status = ""
+    var setupStatus: Binding<String>? = nil
+    @State private var localStatus = ""
+    private var status: String { setupStatus?.wrappedValue ?? localStatus }
 
-    var body: some View {
-        SettingsRow(title: "OpenCode Desktop", detail: self.status.isEmpty ? text("opencode.settings.detail") : self.status) {
-            MimicActionLayout {
-                Button(text("opencode.settings.copy")) { self.copyRegistration() }
-                Button(text("ai.cli.check")) { self.check() }
+    @ViewBuilder var body: some View {
+        if setupStatus != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("OpenCode Desktop").mimicFont(.heading)
+                Text(text("opencode.settings.detail")).mimicFont(.caption).mimicForeground(.muted)
+                modelField
+                actions
+                if !status.isEmpty { Text(text(status)).mimicFont(.caption).textSelection(.enabled) }
             }
+        } else {
+            SettingsRow(title: "OpenCode Desktop", detail: status.isEmpty ? text("opencode.settings.detail") : text(status)) {
+                actions
+            }
+            modelField
         }
-        SettingsField(title: text("settings.ai.model")) {
+    }
+
+    private var actions: some View {
+        MimicActionLayout {
+            Button(text("opencode.settings.copy")) { self.copyRegistration() }
+            Button(text(setupStatus == nil ? "ai.cli.check" : "setup.openCode.check")) { self.check() }
+        }
+    }
+
+    private var modelField: some View {
+        SettingsField(title: text("settings.ai.model"), connectionControl: setupStatus != nil) {
             TextField(OpenCodeAI.defaultModel, text: Binding(
                 get: { self.settings.settings.openCodeModel ?? "" },
                 set: { self.settings.settings.openCodeModel = $0.isEmpty ? nil : $0 }
             )).mimicInput().disabled(self.analysisActive)
         }
+    }
+
+    private func record(_ status: String) {
+        if let setupStatus { setupStatus.wrappedValue = status }
+        else { localStatus = status }
     }
 
     private func copyRegistration() {
@@ -34,16 +59,16 @@ struct OpenCodeSettingsView: View {
         guard FileManager.default.fileExists(atPath: package.appendingPathComponent("package.json").path),
               let data = try? JSONSerialization.data(withJSONObject: ["package": package.path, "options": ["appPath": app.path]],
                                                      options: [.sortedKeys, .withoutEscapingSlashes]),
-              let entry = String(data: data, encoding: .utf8) else { self.status = text("opencode.settings.missingPackage"); return }
+              let entry = String(data: data, encoding: .utf8) else { record("opencode.settings.missingPackage"); return }
         NSPasteboard.general.clearContents()
-        self.status = NSPasteboard.general.setString(entry, forType: .string) ? text("opencode.settings.copied") : text("opencode.settings.missingPackage")
+        record(NSPasteboard.general.setString(entry, forType: .string) ? "opencode.settings.copied" : "opencode.settings.missingPackage")
     }
 
     private func check() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.opencode.desktop"),
               let version = Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
-            self.status = text("opencode.settings.missingApp"); return
+            record("opencode.settings.missingApp"); return
         }
-        self.status = version == OpenCodeAI.version ? "OpenCode Desktop " + version : version + " · " + text("opencode.settings.version")
+        record(version == OpenCodeAI.version ? "OpenCode Desktop " + version : version + " · " + text("opencode.settings.version"))
     }
 }

@@ -6,6 +6,7 @@ import MimicCore
 /// One persistent window hosts independent Bootstrap and CI sections with operation-scoped dismissal.
 @MainActor
 final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
+    static let retroFrameInset: CGFloat = 3
     let window = PersistentBootstrapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let model: TaskCoordinator
     private let defaults: UserDefaults
@@ -32,6 +33,10 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
         self.window.delegate = self
         self.motion = MimicWindowMotion(window: self.window, settings: self.model.motionSettings, appearance: self.model.appearance)
         self.window.beginDrag = { [weak self] in self?.motion.beginDrag() }
+        self.window.dismissRetro = { [weak self] in
+            guard let self, self.model.appearance.selection.isRetro else { return }
+            self.dismiss()
+        }
         self.observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screenChanged() } }
     }
 
@@ -41,6 +46,9 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
     }
     private var contentStamp: String {
         (self.showsBootstrap ? self.taskID?.uuidString ?? "" : "") + ":" + (self.model.ciMonitor.overlay?.identity ?? "")
+    }
+    private var windowWidth: CGFloat {
+        MimicMetrics.cardWidth + (self.model.appearance.selection.isRetro ? 2 * Self.retroFrameInset : 0)
     }
 
     func update(force: Bool = false, show: Bool = true, immediateGeometry: Bool = false) {
@@ -55,7 +63,8 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
         defer { self.updating = false }
         let content = MimicWindowRoot(presentation: self.motion.presentation, settings: self.model.motionSettings, appearance: self.model.appearance) {
             ActivityViewport(model: self.model, monitor: self.model.ciMonitor, showsBootstrap: self.showsBootstrap, stamp: self.contentStamp,
-                open: { [weak self] in self?.open() }, measured: { [weak self] height, stamp in
+                open: { [weak self] in self?.open() }, dismiss: { [weak self] in self?.dismiss() },
+                measured: { [weak self] height, stamp in
                     DispatchQueue.main.async { self?.naturalHeightChanged(height, stamp: stamp) }
                 })
         }
@@ -66,14 +75,15 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
             self.window.contentView = self.scrollHost
         }
         let natural = self.naturalHeight ?? 180
+        let width = self.windowWidth
         let anchorRect = self.anchor() ?? NSScreen.main?.visibleFrame ?? .zero
         let saved = self.defaults.string(forKey: "bootstrap.card.origin").map(NSPointFromString)
-        let point = self.window.isVisible ? self.window.frame.origin : saved ?? NSPoint(x: anchorRect.midX - 160, y: anchorRect.minY - natural)
+        let point = self.window.isVisible ? self.window.frame.origin : saved ?? NSPoint(x: anchorRect.midX - width / 2, y: anchorRect.minY - natural)
         let screen = NSScreen.screens.first { $0.visibleFrame.contains(point) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchorRect
         let height = min(natural, max(60, visible.height - 16))
         let y = self.window.isVisible ? self.window.frame.maxY - height : point.y
-        self.motion.setFrame(Self.clamped(NSRect(x: point.x, y: y, width: MimicMetrics.cardWidth, height: height), to: visible), immediate: immediateGeometry || !show || !self.window.isVisible)
+        self.motion.setFrame(Self.clamped(NSRect(x: point.x, y: y, width: width, height: height), to: visible), immediate: immediateGeometry || !show || !self.window.isVisible)
         if show { self.motion.setVisible(true) }
         if self.deadlineID == nil, let activity, let record, activity.error == nil, record.status == .succeeded || record.status == .cancelled {
             self.deadlineID = record.id
@@ -92,6 +102,15 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
         guard self.naturalHeight.map({ abs($0 - height) > 0.5 }) ?? true else { return }
         self.naturalHeight = height
         self.update(show: self.motion.desiredVisible)
+    }
+
+    /// The window caption dismisses presentation while preserving both underlying operations.
+    private func dismiss() {
+        self.hiddenID = self.taskID
+        self.timer?.cancel()
+        self.timer = nil
+        self.model.ciMonitor.hideCI()
+        self.update()
     }
 
     func windowDidMove(_: Notification) {
@@ -128,21 +147,58 @@ final class BootstrapActivityPanel: NSObject, NSWindowDelegate {
 
 final class PersistentBootstrapPanel: NSPanel {
     var beginDrag: (() -> Void)?
+    var dismissRetro: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    override func cancelOperation(_: Any?) { }
+    override func cancelOperation(_: Any?) { dismissRetro?() }
 }
 
 /// Section updates retain the same hosting view and window drag surface.
 private struct ActivityViewport: View {
     private var theme = MimicTheme()
+    @Environment(\.mimicTextScale) private var textScale
     @ObservedObject var model: TaskCoordinator
     @ObservedObject var monitor: CIActivityMonitor
     let showsBootstrap: Bool
     let stamp: String
     let open: () -> Void
+    let dismiss: () -> Void
     let measured: (CGFloat, String) -> Void
+
+    private var xp: Bool { theme.appearance == .windowsXP }
+    private var inset: CGFloat { theme.retro ? BootstrapActivityPanel.retroFrameInset : 0 }
+    private var topInset: CGFloat { xp ? 0 : inset }
+    private var titleHeight: CGFloat { theme.retro ? NativeRetro.titleHeight(theme.appearance) * textScale : 0 }
+
     var body: some View {
+        VStack(spacing: 0) {
+            if theme.retro {
+                HStack(spacing: 6) {
+                    Text(text("ci.activity.title")).mimicFont(.heading, weight: .bold).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(action: self.dismiss) { Image(systemName: "xmark") }
+                        .buttonStyle(MimicCaptionButtonStyle(caption: "close"))
+                        .accessibilityLabel(text("panel.chrome.close"))
+                        .accessibilityIdentifier("activity.window.close")
+                }
+                .padding(.leading, xp ? 8 : 5).padding(.trailing, xp ? 6 : 3)
+                .mimicRetroHeading()
+                .background(CardMouseSurface(open: nil))
+            }
+            self.sections.padding(.horizontal, xp ? inset : 0)
+        }
+        .padding(.horizontal, xp ? 0 : inset)
+        .padding(.top, topInset)
+        .padding(.bottom, inset)
+        .background {
+            if theme.retro {
+                NativeRetroArtwork(appearance: theme.appearance, kind: .windowFrame)
+            }
+        }
+        .onPreferenceChange(BootstrapHeightKey.self) { value in self.measured(value.height, value.stamp) }
+    }
+
+    private var sections: some View {
         ScrollView {
             VStack(spacing: 0) {
                 if self.showsBootstrap { QuickBootstrapView(model: self.model, showMimic: self.open, framed: false) }
@@ -151,13 +207,17 @@ private struct ActivityViewport: View {
                     CIActivitySection(summary: summary, open: { self.model.showCI(summary) }, hide: { self.model.ciMonitor.hideCI() })
                 }
             }.fixedSize(horizontal: false, vertical: true)
-                .background(GeometryReader { proxy in Color.clear.preference(key: BootstrapHeightKey.self, value: BootstrapHeightMeasurement(height: proxy.size.height, stamp: self.stamp)) })
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: BootstrapHeightKey.self, value: BootstrapHeightMeasurement(height: proxy.size.height + self.titleHeight + self.topInset + self.inset, stamp: self.stamp))
+                })
         }.scrollIndicators(.hidden).frame(width: MimicMetrics.cardWidth).frame(maxHeight: .infinity, alignment: .top)
             // The viewport keeps all four corners when content exceeds screen height.
-            .modifier(MimicCardBackground())
+            .background {
+                if theme.retro { theme.color(.surface) }
+                else { Color.clear.modifier(MimicCardBackground()) }
+            }
             .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
-            .modifier(NativeRetroSurface()).mimicRetroScrollbars()
-            .onPreferenceChange(BootstrapHeightKey.self) { value in self.measured(value.height, value.stamp) }
+            .mimicRetroScrollbars()
     }
 }
 

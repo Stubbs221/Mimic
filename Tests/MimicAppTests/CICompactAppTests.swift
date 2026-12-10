@@ -1,5 +1,6 @@
 // Created by Василий Маслов on 06.10.2026.
 import AppKit
+import ApplicationServices
 import SwiftUI
 import Testing
 @testable import MimicCore
@@ -11,7 +12,7 @@ import Testing
     func remove(_: UUID) throws { }
 }
 
-private actor CompactAppClient: GitLabService {
+private actor CompactAppClient: GitLabService, CIEvidenceService {
     let twoRuns: Bool
     let failedJob: Bool
     init(twoRuns: Bool = false, failedJob: Bool = false) { self.twoRuns = twoRuns; self.failedJob = failedJob }
@@ -34,6 +35,14 @@ private actor CompactAppClient: GitLabService {
             CIJob(id: 2, name: "complete", stage: "test", status: self.failedJob ? "failed" : "success", webURL: connection.baseURL, allowFailure: false)], bridges: [])
     }
     func commit(connection _: GitLabConnection, sha: String, token _: String) async throws -> CICommit { CICommit(id: sha, title: "Fixture") }
+
+    func evidence(snapshot: CIAnalysisSnapshot, connection: GitLabConnection, token _: String) async throws -> CIEvidence {
+        try JSONDecoder().decode(CIEvidence.self, from: Data("""
+            {"snapshotID":"\(snapshot.taskID)","checkedAt":0,"selectedRef":"fixture","originalJobIDs":[2],"originalCheckIDs":[2],
+             "items":[{"id":"2","kind":"job","projectID":\(connection.projectID),"pipelineID":\(snapshot.summary.pipelineID ?? 0),"source":"fixture",
+                       "facts":{"jobID":2,"confirmedSuccessfulRetryID":3}}],"sources":[]}
+            """.utf8))
+    }
 }
 
 @MainActor private final class CompactAppFixture {
@@ -103,6 +112,48 @@ private actor CompactAppClient: GitLabService {
         #expect(!unavailable.opened && unavailable.copied)
         #expect(pasteboard.string(forType: .string) == prompt)
         model.clearDiagnosticsForExit()
+    }
+
+    @Test(arguments: [CIRequestMode.repairAndPush, .analyze])
+    func nativeDraftBindsThePinnedCIRequestOnlyOnce(_ mode: CIRequestMode) async throws {
+        let fixture = try CompactAppFixture(failedJob: true); defer { fixture.stop() }
+        let model = fixture.model, integration = MimicIntegration(model: model, defaults: fixture.defaults)
+        try await self.wait { model.ci.compactSummaries.first?.failedChecks?.map(\.id) == [2] }
+        let summary = try #require(model.ci.compactSummaries.first)
+        #expect(model.ciRepair.availablePanels(checkout: summary.checkout).isEmpty)
+
+        let draft = try integration.prepareCIRequest(summary, mode: mode, thread: nil, selectedIDs: [2])
+        let token = try #require(draft.draftToken)
+        let url = try #require(draft.codexDraftURL)
+        let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.first { $0.name == "path" }?.value == fixture.a.path)
+        #expect(query.first { $0.name == "prompt" }?.value?.contains("draftToken=" + token.uuidString) == true)
+        #expect(CIRepairCoordinator(root: model.builds.artifactRoot).latest(for: summary)?.awaitingDraft == true)
+        let reopened = try integration.prepareCIRequest(summary, mode: mode, thread: nil, selectedIDs: [2])
+        #expect(reopened.id == draft.id && reopened.draftToken == token)
+
+        for thread in ["chosen", "another"] {
+            try integration.workspaceStore.save(PanelWorkspace(checkout: fixture.a.path), for: thread)
+            #expect(try model.ciRepair.reserveDelivery(thread: thread, checkout: fixture.a.path) == nil)
+        }
+        try integration.workspaceStore.save(PanelWorkspace(checkout: fixture.b.path), for: "wrong-checkout")
+        let parameters: [String: BridgeValue] = ["sessionID": .string(draft.id.uuidString), "draftToken": .string(token.uuidString)]
+        await #expect(throws: BuildError.notFound) {
+            _ = try await integration.ciRepairRequest(.init(method: "claim_ci_repair", parameters: parameters, threadID: "wrong-checkout"))
+        }
+        await #expect(throws: BuildError.notFound) {
+            _ = try await integration.ciRepairRequest(.init(method: "claim_ci_repair", parameters: ["sessionID": .string(draft.id.uuidString)], threadID: "chosen"))
+        }
+        let claimed = try await integration.ciRepairRequest(.init(method: "claim_ci_repair", parameters: parameters, threadID: "chosen"))
+        #expect(claimed["stage"] == .string("reproduction"))
+        #expect(claimed["mode"] == .string(mode.rawValue))
+        #expect(claimed["skippedJobs"].array == [.number(2)])
+        #expect(claimed["draftToken"].string == nil)
+        let saved = try model.ciRepair.store.load(draft.id)
+        #expect(saved.owner == "chosen" && saved.delivery == "sent" && saved.draftToken == nil)
+        await #expect(throws: BuildError.notFound) {
+            _ = try await integration.ciRepairRequest(.init(method: "claim_ci_repair", parameters: parameters, threadID: "another"))
+        }
     }
 
     @Test func twoSummaryBridgeAndPrivateDetailsKeepChatAndNativeSelectionIndependent() async throws {
@@ -279,10 +330,17 @@ private actor CompactAppClient: GitLabService {
         #expect(section.fittingSize.width == 320 && section.fittingSize.height < 260)
     }
 
-    @Test func compactR5RendersMiniAndFullInEveryTheme() async throws {
+    @Test(arguments: [false, true])
+    func compactR5RendersMiniAndFullInEveryTheme(resumable: Bool) async throws {
         let fixture = try CompactAppFixture(twoRuns: true, failedJob: true); defer { fixture.stop() }
         let model = fixture.model
         try await self.wait { model.ci.compactSummaries.count == 2 && model.ci.compactSummaries.allSatisfy { $0.canAnalyze } }
+        if resumable {
+            let summary = try #require(model.ci.compactSummaries.first)
+            let integration = MimicIntegration(model: model, defaults: fixture.defaults)
+            let draft = try integration.prepareCIRequest(summary, mode: .repairAndPush, thread: nil)
+            #expect(draft.canResume)
+        }
         let output = ProcessInfo.processInfo.environment["MIMIC_CI_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
         let themes: [(String, PanelAppearance, ColorScheme)] = [
@@ -344,9 +402,79 @@ private actor CompactAppClient: GitLabService {
             if let output {
                 let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
-                try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("native-\(name)-\(full ? "full" : "mini").png"))
+                let suffix = resumable ? "-resume" : ""
+                try bitmap.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("native-\(name)-\(full ? "full" : "mini")\(suffix).png"))
             }
         } }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_COMPACT_AX_FIXTURE"] == "1"))
+    func compactR5KeyboardAndObservedProgressInEveryTheme() async throws {
+        let fixture = try CompactAppFixture()
+        defer { fixture.stop() }
+        let client = CompactAppClient()
+        let context = CIContext(project: fixture.a, connection: fixture.first)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        func summary(id: Int, status: String = "running", completed: Int?, failure: Bool = false) throws -> CICompactSummary {
+            let json: [String: Any] = ["id": id, "project_id": fixture.first.projectID, "status": status,
+                "sha": "fixture", "ref": "feature/" + String(repeating: "long-branch-", count: 12),
+                "web_url": "https://ci.example.invalid/pipelines/\(id)", "created_at": Date().ISO8601Format()]
+            let pipeline = try decoder.decode(CIPipeline.self, from: JSONSerialization.data(withJSONObject: json))
+            let jobs = (0..<6).map { index in
+                CIJob(id: index, name: index == 0 && failure ? "required-ui-tests" : "fixture-\(index)", stage: "test",
+                      status: index == 0 && failure ? "failed" : (index < (completed ?? 0) ? "success" : "running"),
+                      webURL: fixture.first.baseURL, allowFailure: false)
+            }
+            return CICompactSummary(entry: CIFeedEntry(pipeline: pipeline), context: context, accountID: 1,
+                checks: CIProgressSummary(jobs: jobs, complete: completed != nil), updatedAt: .now, stale: false)
+        }
+        let first = try summary(id: 101, completed: 4)
+        let second = try summary(id: 102, status: "success", completed: 6)
+        let update = try summary(id: 101, completed: 5)
+        let pending = try summary(id: 101, completed: nil)
+        let failure = try summary(id: 101, status: "failed", completed: 6, failure: true)
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("bLight", .tileGrid, .light), ("bDark", .tileGrid, .dark),
+            ("windows95", .windows95, .light), ("windowsXP", .windowsXP, .light)
+        ]
+        for (theme, appearance, scheme) in themes {
+            for full in [false, true] {
+                let size = full ? "Full" : "Mini"
+                let state = CIState(client: client) { _ in "fixture" }
+                let settings = fixture.model.ciSettings
+                var opened: [URL] = []
+                var inspected = false
+                state.select(context)
+                try await Task.sleep(for: .milliseconds(30))
+                state.compactPresentation.summaries = [first, second]
+                let panel = CompactPanelAcceptanceWindow(
+                    CICompactSummaryView(state: state, settings: settings, full: full, openSettings: {}, open: { _ in inspected = true })
+                        .frame(height: 120).padding(12)
+                        .environment(\.openURL, OpenURLAction { opened.append($0); return .handled }),
+                    width: full ? 528 : 258, appearance: appearance, scheme: scheme)
+                defer { panel.close() }
+                try await panel.wait("\(theme) \(size) running") { panel.strings().contains("4/6") && panel.element("ci.gitlab") != nil }
+                let links = panel.elements { panel.attribute(kAXIdentifierAttribute, of: $0) as? String == "ci.gitlab" }
+                #expect(links.count == (full ? 2 : 1))
+                let directLink = try #require(links.first)
+                try await panel.focus(directLink)
+                state.compactPresentation.summaries = [update, second]
+                try await panel.wait("\(theme) \(size) updated progress") { panel.strings().contains("5/6") }
+                #expect(panel.isFocused(directLink))
+                try panel.pressSpace()
+                try await panel.wait("\(theme) \(size) direct GitLab link") { opened == [first.gitlabURL].compactMap { $0 } }
+                #expect(!inspected)
+                state.compactPresentation.summaries = [pending, second]
+                try await panel.wait("\(theme) \(size) unknown progress") { panel.strings().contains(text("ci.compact.progress.unknown")) }
+                #expect(!panel.strings().contains("5/6"))
+                state.compactPresentation.summaries = [failure, second]
+                try await panel.wait("\(theme) \(size) failed check") { panel.strings().contains("required-ui-tests") }
+                state.compactPresentation.summaries = []
+                try await panel.wait("\(theme) \(size) empty") { panel.strings().contains(text("ci.compact.empty")) && panel.element("ci.gitlab") == nil }
+                print("PASS CI R5 macOS \(theme) \(size) at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty")
+            }
+        }
     }
 
     @Test func expandedRowUsesContentHeightWithoutHiddenPeersOrEmptySlots() {

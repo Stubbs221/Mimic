@@ -107,10 +107,12 @@ actor BranchSwitchGit {
         try self.verifySource(op)
         if try !self.git(op.source.path, ["status", "--porcelain=v1", "-z"]).isEmpty {
             try self.verifyIdentity(op.source.path)
-            op.stashName = "Mimic switch " + op.id.uuidString + " " + op.source.branch + " → " + op.target
+            let name = "Mimic switch " + op.id.uuidString + " " + op.source.branch + " → " + op.target
+            op.stashName = name
             try await update(op)
-            try self.git(op.source.path, ["stash", "push", "--include-untracked", "--message", op.stashName!], timeout: 60)
-            op.stashSHA = try self.git(op.source.path, ["rev-parse", "refs/stash"]); try await update(op)
+            try self.git(op.source.path, ["stash", "push", "--include-untracked", "--message", name], timeout: 60)
+            guard let stash = try self.stash(named: name, in: op.source.path) else { throw BranchSwitchError.review }
+            op.stashSHA = stash; try await update(op)
         }
         guard try self.git(op.source.path, ["status", "--porcelain=v1", "-z"]).isEmpty else { throw BranchSwitchError.review }
         try self.verifySource(op); try self.verifyUnoccupied(op)
@@ -204,8 +206,10 @@ actor BranchSwitchGit {
             guard branch == op.source.branch, try self.git(op.source.path, ["rev-parse", "HEAD"], cancellable: false) == op.source.commit,
                   try !self.hasOperation(op.source.path), try self.conflicts(op.source.path).isEmpty else { throw BranchSwitchError.review }
             if op.stashSHA == nil, let name = op.stashName {
-                let entries = try self.git(op.source.path, ["stash", "list", "--format=%H%x00%gs"], cancellable: false)
-                op.stashSHA = entries.split(separator: "\n").first(where: { $0.contains(name) })?.split(separator: "\0").first.map(String.init)
+                op.stashSHA = try self.stash(named: name, in: op.source.path)
+                if op.stashSHA == nil, try self.git(op.source.path, ["status", "--porcelain=v1", "-z"], cancellable: false).isEmpty {
+                    throw BranchSwitchError.review
+                }
             }
             if let stash = op.stashSHA {
                 guard try self.git(op.source.path, ["status", "--porcelain=v1", "-z"], cancellable: false).isEmpty else { throw BranchSwitchError.review }
@@ -217,7 +221,7 @@ actor BranchSwitchGit {
                 try self.verifyUnoccupied(op)
                 try self.git(op.source.path, ["update-ref", "refs/heads/" + op.target, old, new], cancellable: false)
             }
-            try self.removeWorktree(op)
+            try self.removeRecoveryWorktree(&op)
             op.phase = cancelled ? .cancelled : .failed
         } catch { op.phase = .needsReview }
         try? await update(op); return op
@@ -241,12 +245,24 @@ actor BranchSwitchGit {
         }
         if op.phase == .needsReview {
             // Restart recovery requires explicit acknowledgment of actual Git state; no replay or rollback.
-            try self.removeWorktree(op); op.phase = .cancelled; try await update(op); return op
+            try self.removeRecoveryWorktree(&op); op.phase = .cancelled; try await update(op); return op
         }
         return await self.recover(op, cancelled: true, update: update)
     }
 
     // MARK: - Git identities and bounded diagnostics
+
+    /// The stash reflog is shared by all worktrees. Resolve the operation's exact message.
+    private func stash(named name: String, in path: String) throws -> String? {
+        let entries = try self.git(path, ["stash", "list", "--fixed-strings", "--grep-reflog=" + name, "--format=%H%x00%gs"], cancellable: false)
+        let matching = entries.split(separator: "\n").compactMap { entry -> String? in
+            let fields = entry.split(separator: "\0", maxSplits: 1)
+            guard fields.count == 2, let separator = fields[1].range(of: ": "), fields[1][separator.upperBound...] == name else { return nil }
+            return String(fields[0])
+        }
+        guard matching.count <= 1 else { throw BranchSwitchError.review }
+        return matching.first
+    }
 
     private func verifyIdentity(_ path: String) throws {
         for variable in ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"] {
@@ -290,6 +306,26 @@ actor BranchSwitchGit {
     private func removeWorktree(_ op: BranchSwitchOperation) throws {
         guard let path = op.worktree, FileManager.default.fileExists(atPath: path) else { return }
         try self.git(op.source.path, ["worktree", "remove", path], timeout: 30, cancellable: false)
+    }
+
+    /// A completed rebase can leave its result reachable only from the detached worktree.
+    private func removeRecoveryWorktree(_ op: inout BranchSwitchOperation) throws {
+        guard let path = op.worktree else { return }
+        let backup = "refs/mimic/rebase-recovery/" + op.id.uuidString
+        if try self.optionalGit(op.source.path, ["rev-parse", "--verify", "--quiet", backup]) != nil {
+            op.rebaseBackupRef = backup
+        }
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        guard let common = GitRepositoryIdentity.commonDirectory(for: op.source.path),
+              GitRepositoryIdentity.commonDirectory(for: path) == common else { throw BranchSwitchError.review }
+        let head = try self.git(path, ["rev-parse", "--verify", "HEAD"], cancellable: false)
+        let containingRef = try self.git(op.source.path, ["for-each-ref", "--count=1", "--format=%(refname)", "--contains", head], cancellable: false)
+        if containingRef.isEmpty {
+            try self.git(op.source.path, ["update-ref", backup, head, ""], cancellable: false)
+            op.rebaseBackupRef = backup
+        }
+        guard try self.git(path, ["rev-parse", "--verify", "HEAD"], cancellable: false) == head else { throw BranchSwitchError.review }
+        try self.removeWorktree(op)
     }
     private func diagnostic(_ value: String) -> String { DiagnosticText.bounded(DiagnosticText.clean(value), limit: 16 * 1024).text }
     private func capture(_ path: String, _ arguments: [String], timeout: TimeInterval = 15, cancellable: Bool = true) -> (Int32, String) {

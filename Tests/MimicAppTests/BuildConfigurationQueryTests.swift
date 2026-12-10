@@ -14,6 +14,17 @@ private actor CatalogueGate {
     func finish() { var catalogue = BuildCatalogue(); catalogue.schemes = ["Fixture"]; continuation?.resume(returning: catalogue); continuation = nil }
 }
 
+private actor SystemXcodeProbe {
+    private var directory = "/fixture/First/Developer"
+    private(set) var checks = 0
+    func pin(_ project: ProjectContext) -> ProjectContext {
+        checks += 1
+        var pinned = project; pinned.developerDirectory = directory
+        return pinned
+    }
+    func changeSelection() { directory = "/fixture/Second/Developer" }
+}
+
 @Suite(.serialized) @MainActor struct BuildConfigurationQueryTests {
     @Test func pollingIsImmediateAndLateResultRejectsChangedContext() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicCatalogueQuery-" + UUID().uuidString)
@@ -50,5 +61,38 @@ private actor CatalogueGate {
         await #expect(throws: BuildError.notFound) {
             try await integration.buildRequest(.init(method: "get_build_configuration_state", parameters: ["queryID": .string(query)], threadID: "another-chat"))
         }
+    }
+
+    @Test func pendingPollsSkipSystemXcodeAndCompletedResultRechecksIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicCatalogueSystem-" + UUID().uuidString)
+        let suite = UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        defer { model.stopAndExit() }
+        let gate = CatalogueGate(), xcode = SystemXcodeProbe()
+        let discovery = BuildDiscovery(inspect: { _, _, _ in try await gate.fetch() })
+        let integration = MimicIntegration(model: model, defaults: defaults, discovery: discovery, pinBuildProject: { await xcode.pin($0) })
+        let project = ProjectContext(path: root.path, branch: "main", commit: "one", appleTarget: .init(path: "Fixture.xcodeproj"))
+        model.projects = [project]; model.selectedProjectPath = project.path
+        let start = try await integration.buildRequest(.init(method: "start_build_configuration", parameters: ["context": MimicIntegration.context(project), "scheme": .string("Fixture"), "includeTestPlans": .bool(false)]))
+        let query = try #require(start["queryID"].string)
+        let poll = MimicBridgeRequest(method: "get_build_configuration_state", parameters: ["queryID": .string(query)])
+        for _ in 0..<100 { if await gate.started { break }; try await Task.sleep(for: .milliseconds(2)) }
+        try #require(await gate.started)
+        await xcode.changeSelection()
+        for _ in 0..<20 { #expect(try await integration.buildRequest(poll)["status"] == .string("pending")) }
+        #expect(await xcode.checks == 1)
+        await gate.finish()
+        var rejected = false
+        for _ in 0..<100 {
+            do {
+                let phase = try await integration.buildRequest(poll)
+                #expect(phase["status"] == .string("pending"))
+            }
+            catch BuildError.context { rejected = true; break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(rejected)
+        #expect(await xcode.checks == 2)
     }
 }

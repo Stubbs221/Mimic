@@ -5,6 +5,7 @@
 //  Created by Василий Маслов on 02.10.2026.
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import MimicCore
 @testable import Mimic
@@ -17,6 +18,43 @@ private final class HoldingAIRunner: AIProcessRunning {
 }
 
 struct AIMimicIntegrationTests {
+    @Test @MainActor
+    func diagnosticEditorFitsEveryTheme() throws {
+        let output = ProcessInfo.processInfo.environment["MIMIC_AI_ANALYSIS_RENDER_DIR"].map { URL(fileURLWithPath: $0) }
+        let suite = "AI-analysis-layout-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        defer { model.stopAndExit(); try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let task = self.record()
+        model.captureBootstrapDiagnostic(id: task.id, output: Data("xcodebuild: workspace does not contain the requested scheme.".utf8))
+        model.prepareAnalysis(task)
+        model.analysis.edit(id: task.id, comment: "Схема доступна в Xcode. Проверьте, что для сборки используется тот же workspace.")
+        if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
+        for (appearance, scheme): (PanelAppearance, ColorScheme) in [(.tileGrid, .light), (.tileGrid, .dark), (.windows95, .light), (.windowsXP, .light)] {
+            for width: CGFloat in [320, 520] {
+                let view = AnalysisView(model: model, id: task.id).padding(12)
+                    .frame(width: width)
+                    .foregroundStyle(Color(nsColor: MimicTheme.resolved(.ink, appearance: appearance, dark: scheme == .dark)))
+                    .background(Color(nsColor: MimicTheme.resolved(.paper, appearance: appearance, dark: scheme == .dark)))
+                    .environment(\.mimicPanelAppearance, appearance).environment(\.mimicTextScale, 1).environment(\.colorScheme, scheme)
+                let host = NSHostingView(rootView: view), size = host.fittingSize
+                #expect(abs(size.width - width) < 1 && size.height > 300 && size.height < 750)
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.contentView = host; host.layoutSubtreeIfNeeded()
+                defer { window.contentView = nil; window.close() }
+                if let output {
+                    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+                    try png.write(to: output.appendingPathComponent("\(appearance.rawValue)-\(scheme)-\(Int(width)).png"))
+                }
+            }
+        }
+    }
+
     private func record(_ status: TaskStatus = .failed) -> TaskRecord {
         var record = TaskRecord(action: .bootstrap, project: ProjectContext(path: "/fixture/original", branch: "original", commit: "original-sha"))
         record.status = status; record.error = "preparation error"; record.finishedAt = Date()

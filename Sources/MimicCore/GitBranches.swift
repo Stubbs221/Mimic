@@ -25,7 +25,7 @@ public struct LocalBranch: Identifiable, Equatable, Sendable {
     }
     public let name: String
     public let isRemote: Bool
-    private let isAdvertised: Bool
+    package let isAdvertised: Bool
     public var displayName: String { self.isRemote ? "origin/" + self.name : self.name }
     public init(name: String, isRemote: Bool = false) {
         self.name = name; self.isRemote = isRemote; self.isAdvertised = false

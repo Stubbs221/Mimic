@@ -17,7 +17,7 @@ struct CIRepairOptions: View {
 
     var body: some View {
         let session = coordinator.latest(for: summary)
-        if let session {
+        if let session, session.stage != "cancelled" {
             CIRepairProgress(model: model, coordinator: coordinator, session: session)
         } else {
             VStack(alignment: .leading, spacing: MimicMetrics.medium) {
@@ -35,8 +35,8 @@ struct CIRepairOptions: View {
                 Text(text("ci.repair.permission")).mimicFont(.caption).mimicForeground(.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: MimicMetrics.small) {
-                    CIAnalysisButton(model: model, summary: summary, mode: .repairAndPush, compact: false, selectedIDs: selected)
-                    CIAnalysisButton(model: model, summary: summary, mode: .analyze, compact: false, selectedIDs: selected)
+                    CIAnalysisButton(model: model, coordinator: coordinator, summary: summary, mode: .repairAndPush, compact: false, selectedIDs: selected)
+                    CIAnalysisButton(model: model, coordinator: coordinator, summary: summary, mode: .analyze, compact: false, selectedIDs: selected)
                 }.disabled(selected.isEmpty)
             }
         }
@@ -61,7 +61,7 @@ struct CIRepairProgress: View {
                   (session.source?.headSHA ?? summary.sha).map { String($0.prefix(8)) }].compactMap { $0 }.joined(separator: " · "))
                 .mimicFont(.caption).mimicForeground(.muted)
             if !failedDelivery {
-                Text(text(session.sending ? "ci.analysis.sending" : "ci.repair.stage." + stage)).mimicFont(.body, weight: .semibold)
+                Text(text(session.awaitingDraft ? "ci.repair.draftReady" : session.sending ? "ci.analysis.sending" : "ci.repair.stage." + stage)).mimicFont(.body, weight: .semibold)
                     .mimicForeground(session.stage == "cancelled" ? .muted : session.finished ? .success : session.canResume ? .warning : .accent)
             }
             if !session.sending && !failedDelivery {
@@ -79,7 +79,7 @@ struct CIRepairProgress: View {
             }
             if session.stage == "pushed" { Text(text("ci.repair.ciPending")).mimicFont(.caption).mimicForeground(.muted) }
             if session.canResume {
-                CIAnalysisButton(model: model, summary: summary, mode: session.mode, compact: false,
+                CIAnalysisButton(model: model, coordinator: coordinator, summary: summary, mode: session.mode, compact: false,
                                  selectedIDs: session.selectedJobs.map(\.id), retry: true)
             }
             if session.canStop && !session.sending {

@@ -142,7 +142,7 @@ private struct ToolsCompactActionStyle: PrimitiveButtonStyle {
     private var theme = MimicTheme()
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if theme.retro { Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: MimicTheme.metric(.compactControlHeight))) }
-        else { Button(configuration).buttonStyle(ToolsCompactActionArtwork(primary: primary, radius: radius)) }
+        else { Button(configuration).buttonStyle(ToolsCompactActionArtwork(primary: primary, radius: radius)).focusEffectDisabled() }
     }
 }
 
@@ -156,7 +156,7 @@ private struct ToolsCompactActionArtwork: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.foregroundStyle(theme.color(primary ? .paper : .ink))
             .background(theme.color(primary ? .ink : hover ? .accentSoft : .paper).opacity(primary || hover ? 1 : 0), in: RoundedRectangle(cornerRadius: radius, style: .circular))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .circular).strokeBorder(theme.color(.accent), lineWidth: focused ? MimicTheme.metric(.focusWidth) : 0))
+            .mimicFocusOutline(enabled && focused, cornerRadius: radius, inverted: primary)
             .opacity(!enabled ? PanelDesignTokens.shared.states["disabledOpacity"] ?? 0.45 : configuration.isPressed ? 0.8 : 1)
             .onHover { hover = $0 }
     }

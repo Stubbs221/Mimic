@@ -28,23 +28,36 @@ struct PanelAppearanceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(text("appearance.title")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
-            // Large text stacks the same controls instead of squeezing their labels.
+            Text(text(showsPreviews ? "appearance.title" : "settings.appearance.panel"))
+                .mimicFont(.heading, weight: .semibold).accessibilityAddTraits(.isHeader)
             if showsPreviews {
                 previewChoices
             } else {
                 VStack(spacing: 8) {
                     ForEach(PanelAppearance.allCases, id: \.self) { value in choice(value, preview: false) }
                 }.accessibilityIdentifier("appearance.selection")
-                DisclosureGroup(text("settings.appearance.previews"), isExpanded: $previewsExpanded) {
-                    previewChoices.padding(.top, 8)
-                }.mimicFont(.caption)
+                Button {
+                    previewsExpanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(text("settings.appearance.previews"))
+                        Image(systemName: previewsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8)).accessibilityHidden(true)
+                    }.frame(maxWidth: .infinity)
+                }.buttonStyle(PreviewDisclosureStyle())
+                    .accessibilityValue(disclosureValue(previewsExpanded))
+                    .accessibilityIdentifier("appearance.previews.toggle")
+                if previewsExpanded {
+                    LazyVGrid(columns: [.init(.flexible(), spacing: 8), .init(.flexible())], spacing: 8) {
+                        ForEach(PanelAppearance.allCases, id: \.self) { value in PanelAppearanceMiniature(appearance: value) }
+                    }.accessibilityIdentifier("appearance.previews")
+                }
             }
             if !selectionError.isEmpty { Text(selectionError).mimicFont(.caption).mimicForeground(.error).accessibilityIdentifier("appearance.error") }
             if model.appearance.saveFailed || model.appearance.persistenceFailed {
                 Text(text("appearance.persistence.error")).mimicFont(.caption).mimicForeground(.error).accessibilityIdentifier("appearance.persistence.error")
             }
-            Text(text("appearance.shared")).mimicFont(.caption).foregroundStyle(.secondary)
+            Text(text("appearance.shared")).mimicFont(.caption).mimicForeground(.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }.id("appearance.settings").accessibilityIdentifier("appearance.settings")
     }
@@ -61,23 +74,25 @@ struct PanelAppearanceSettings: View {
             VStack(alignment: .leading, spacing: 8) {
                 if preview { PanelAppearanceMiniature(appearance: value) }
                 HStack(alignment: .center, spacing: 8) {
-                    Text(text("appearance." + value.rawValue)).mimicFont(.heading)
+                    Text(text("appearance." + value.rawValue)).mimicFont(.heading, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? accent : Color.secondary)
+                    Image(systemName: selected ? "checkmark" : "circle")
+                        .font(.system(size: 9))
+                        .foregroundStyle(selected ? accent : theme.color(.muted))
                         .accessibilityHidden(true)
                 }.frame(minHeight: 20 * textScale)
             }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(selected ? (theme.color(.accentSoft)) : Color.clear, in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
                 .overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10)
-                    .strokeBorder(selected ? accent : Color.secondary.opacity(accessibility.increasedContrast ? 0.65 : 0.35), lineWidth: selected ? 2 : 1))
-                .overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 13)
-                    .strokeBorder(focused == value ? accent : Color.clear, lineWidth: 2).padding(-3))
+                    .strokeBorder(selected ? accent : theme.color(accessibility.increasedContrast ? .ink : .line), lineWidth: selected ? 2 : 1))
+                .mimicFocusOutline(focused == value)
                 .contentShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
-        }.buttonStyle(.plain).focusable().focused($focused, equals: value)
-            .onKeyPress(.leftArrow) { move(from: value); return .handled }
-            .onKeyPress(.rightArrow) { move(from: value); return .handled }
+        }.buttonStyle(.plain).focusable().focused($focused, equals: value).focusEffectDisabled()
+            .onKeyPress(.leftArrow) { move(from: value, by: -1); return .handled }
+            .onKeyPress(.rightArrow) { move(from: value, by: 1); return .handled }
+            .onKeyPress(.upArrow) { if !showsPreviews { move(from: value, by: -1); return .handled }; return .ignored }
+            .onKeyPress(.downArrow) { if !showsPreviews { move(from: value, by: 1); return .handled }; return .ignored }
             .onKeyPress(.space) { select(value); return .handled }
             .accessibilityLabel(text("appearance." + value.rawValue))
             .accessibilityValue(text(selected ? "app.icon.selected" : "app.icon.unselected"))
@@ -94,80 +109,51 @@ struct PanelAppearanceSettings: View {
         model.appearance.select(value)
     }
 
-    private func move(from value: PanelAppearance) {
+    private func move(from value: PanelAppearance, by offset: Int) {
         let choices = PanelAppearance.allCases
         guard let index = choices.firstIndex(of: value) else { return }
-        select(choices[(index + 1) % choices.count])
+        select(choices[(index + offset + choices.count) % choices.count])
+    }
+}
+
+private struct PreviewDisclosureStyle: PrimitiveButtonStyle {
+    private var theme = MimicTheme()
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if theme.retro {
+            Button(configuration).buttonStyle(NativeRetroPrimitiveButtonStyle(height: 32))
+        } else {
+            Button(configuration).buttonStyle(RowButtonStyle()).mimicFont(.body, weight: .semibold)
+        }
     }
 }
 
 // MARK: - Inert interface miniature
 
-/// Fixed demo data scales as a whole so miniature typography never follows accessibility text sizing.
+/// The sample uses its own palette and fonts while the surrounding controls use the active theme.
 private struct PanelAppearanceMiniature: View {
     let appearance: PanelAppearance
     @Environment(\.colorScheme) private var scheme
-    private let canvas = CGSize(width: 206, height: 188)
     private var tiled: Bool { appearance == .tileGrid }
 
     var body: some View {
-        GeometryReader { proxy in
-            content.frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
-                .scaleEffect(proxy.size.width / canvas.width, anchor: .topLeading)
-        }.aspectRatio(canvas.width / canvas.height, contentMode: .fit)
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Mimic · DemoApp").font(tiled ? .system(size: 11) : Font(NativeRetro.font(appearance, role: .caption)))
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            tile(height: 18)
+            HStack(spacing: 6) { tile(height: 24); tile(height: 24) }
+        }.padding(6).foregroundStyle(color("ink"))
+            .background(color("paper"), in: RoundedRectangle(cornerRadius: tiled ? 7 : 0))
+            .overlay(RoundedRectangle(cornerRadius: tiled ? 7 : 0).strokeBorder(color("line")))
             .accessibilityHidden(true).allowsHitTesting(false)
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Mimic · DemoApp").font(.system(size: 13, weight: .semibold))
-            Text("⑂ feature/new-idea").font(.system(size: 9)).foregroundStyle(color("muted"))
-            tile("Подготовка проекта", detail: "DemoApp · iOS / tvOS", block: .bootstrap)
-            HStack(spacing: 5) {
-                tile("Инструменты", detail: "SwiftFormat", block: .utils)
-                tile("Сборки и тесты", detail: "Debug · iPhone 18 Pro", block: .builds)
-            }
-            HStack(spacing: 5) {
-                tile("CI · DemoApp", detail: "#2841 · В работе", block: .ci)
-                tile("Симулятор", detail: "iPhone 18 Pro", block: .simulators)
-            }
-        }.padding(8).foregroundStyle(color("ink"))
-            .background(color("paper"), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color("line"), lineWidth: 0.75))
-    }
-
-    private func tile(_ title: String, detail: String, block: PanelBlockKind) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(appearance.isRetro ? Font(NativeRetro.font(appearance, role: .heading, bold: true, scale: 0.7)) : .system(size: 9, weight: .semibold)).lineLimit(1)
-                .foregroundStyle(appearance.isRetro ? .white : color("ink"))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background { if appearance.isRetro { NativeRetroArtwork(appearance: appearance, kind: .title) } }
-            Text(detail).font(.system(size: 7)).foregroundStyle(color("muted")).lineLimit(1)
-        }.frame(maxWidth: .infinity, minHeight: 25, alignment: .leading).padding(6)
-            .background(tileColor(block), in: RoundedRectangle(cornerRadius: tiled ? 9 : 6))
-            .overlay(RoundedRectangle(cornerRadius: tiled ? 9 : 6).strokeBorder(tiled ? Color.clear : color("line"), lineWidth: 0.75))
-    }
-
-    private func tileColor(_ block: PanelBlockKind) -> Color {
-        if appearance.isRetro { return color("surface") }
-        if tiled { return color("surface") }
-        var fill = NSColor.controlBackgroundColor
-        NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            fill = NSColor.controlBackgroundColor.blended(withFraction: scheme == .dark ? 0.10 : 0.06,
-                                                         of: PanelCardPalette.native(block)) ?? .controlBackgroundColor
-        }
-        return Color(nsColor: fill)
+    private func tile(height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: tiled ? 4 : 0)
+        return shape.fill(color("surface")).overlay(shape.strokeBorder(color("line"))).frame(height: height)
     }
 
     private func color(_ key: String) -> Color {
         if appearance.isRetro { return Color(nsColor: NativeRetro.color(key, appearance: appearance)) }
-        if tiled { return Color(nsColor: MimicTheme.native(key, dark: scheme == .dark)) }
-        switch key {
-        case "paper": return Color(nsColor: .windowBackgroundColor)
-        case "surface": return Color(nsColor: .controlBackgroundColor)
-        case "ink": return Color(nsColor: .labelColor)
-        case "muted": return Color(nsColor: .secondaryLabelColor)
-        default: return Color(nsColor: .separatorColor)
-        }
+        return Color(nsColor: MimicTheme.native(key, dark: scheme == .dark))
     }
 }

@@ -175,7 +175,9 @@ private func serviceFieldTitle(_ field: ServiceTool.Field) -> String {
 struct ServiceToolView: View {
     @Environment(\.mimicTextScale) private var scale
     @StateObject private var form: ServiceToolForm
+    @State private var showingRecent = false
     @State private var extras = false
+    @State private var copyMessage = ""
     @State private var showingResult = false
     @State private var reveal = false
     private let live: Bool
@@ -205,7 +207,20 @@ struct ServiceToolView: View {
     private var theme = MimicTheme()
     private var compactFields: [ServiceTool.Field] { form.hasAction ? form.tool.compactFields(for: form.variant) : [] }
     private var extraFields: [ServiceTool.Field] { form.variant.fields.filter { field in !compactFields.contains(where: { $0.id == field.id }) } }
-    private var status: String { text("service." + (form.result["phase"].string ?? "unavailable")) }
+    private var phase: String { form.result["phase"].string ?? "unavailable" }
+    private var status: String { text("service." + phase) }
+    private var statusTone: PanelColorRole {
+        switch phase {
+        case "success": .success
+        case "unknown", "stale", "persistence": .warning
+        default: .error
+        }
+    }
+    private var controlHeight: CGFloat { (theme.retro ? 23 : MimicTheme.metric(.compactControlHeight)) * scale }
+    private var popupContext: String {
+        [form.action.title, form.normalizedUID.isEmpty ? "" : "UID " + form.normalizedUID]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     private var detailsLabel: String { text(form.resultIsCurrent ? "service.details" : "service.pastResult") }
     private var contextLabel: String {
         let action = form.tool.actions.first { $0.id == form.result["actionID"].string }?.title ?? ""
@@ -221,7 +236,7 @@ struct ServiceToolView: View {
             selectorLayout {
                 if !form.hasAction || form.action.usesUID { uidField }
                 actionMenu
-            }.frame(minHeight: 25 * scale)
+            }.frame(minHeight: controlHeight)
             if form.context.namespace.isEmpty { environmentRecovery }
             else if form.hasAction {
                 VStack(alignment: .leading, spacing: 3 * scale) {
@@ -231,10 +246,12 @@ struct ServiceToolView: View {
                     }
                 }.disabled(form.pending)
             }
-            footer
+            footer.padding(.top, 2)
         }.controlSize(.small).mimicFont(.caption).background(PanelControlRegion())
             .onChange(of: form.actionID) { _, _ in extras = false }
-            .onChange(of: form.context) { _, _ in extras = false; showingResult = false; reveal = false }
+            .onChange(of: form.context) { _, _ in
+                extras = false; showingRecent = false; showingResult = false; reveal = false; copyMessage = ""
+            }
             .onReceive(form.model.serviceSettingsChanges) { _ in if live { form.refresh() } }
     }
 
@@ -244,7 +261,7 @@ struct ServiceToolView: View {
         HStack(spacing: 4 * scale) {
             if titleVisible {
                 Button { toggle?() } label: {
-                    Label(form.tool.title, systemImage: "slider.horizontal.3").lineLimit(1).mimicFont(.heading)
+                    Text(form.tool.title).lineLimit(1).mimicFont(.heading)
                 }.buttonStyle(.plain).background(PanelDragHeaderRegion()).layoutPriority(1)
             }
             Spacer(minLength: 0)
@@ -252,14 +269,13 @@ struct ServiceToolView: View {
                 Text(form.context.namespace).lineLimit(1).foregroundStyle(.secondary)
                     .mimicHelp(form.context.namespace).accessibilityLabel(text("service.environment") + ": " + form.context.namespace)
             }
-            Menu {
-                ForEach(Array(form.recent.enumerated()), id: \.offset) { _, item in
-                    Button(ServiceToolCoordinator.string(item["uid"]) + " · " + ServiceToolCoordinator.string(item["contact"])) { form.chooseRecent(item) }
-                }
-                Button(text("service.clearRecent")) { form.save(clearRecent: true) }.disabled(form.recent.isEmpty)
-            } label: { Image(systemName: "clock") }
-                .menuIndicator(.hidden).fixedSize().accessibilityLabel(text("service.recent")).mimicIconHelp(text("service.recent"))
-                .disabled(form.pending || form.context.namespace.isEmpty)
+            Button { showingRecent = true } label: {
+                Image(systemName: "clock").frame(width: 20 * scale, height: 20 * scale)
+            }
+            .buttonStyle(MimicAuxiliaryButtonStyle(height: 20, horizontalPadding: 0))
+            .accessibilityLabel(text("service.recent")).mimicIconHelp(text("service.recent"))
+            .disabled(form.pending || form.context.namespace.isEmpty)
+            .mimicPopover(isPresented: $showingRecent, width: 288, keepsPresentationOnThemeChange: true) { recentUsers }
         }.frame(minHeight: 19 * scale)
     }
 
@@ -268,9 +284,10 @@ struct ServiceToolView: View {
             Text("UID").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("", text: Binding(get: { form.uid }, set: form.updateUID))
                 .textFieldStyle(.plain).accessibilityLabel("UID").mimicHelp(form.uid)
-        }.padding(.horizontal, 5 * scale).frame(width: (full ? 152 : 88) * scale, height: 24 * scale)
-            .background(theme.color(.raised), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.color(.line)))
+        }.padding(.horizontal, theme.retro ? 0 : 6 * scale)
+            .frame(width: (full ? 152 : 88) * scale, height: controlHeight)
+            .serviceFieldSurface(theme: theme)
+            .mimicInput(cornerRadius: MimicTheme.metric(.controlRadius))
             .disabled(form.pending)
     }
 
@@ -282,10 +299,26 @@ struct ServiceToolView: View {
             }
             ForEach(form.tool.actions.filter { $0.group == nil }) { actionRow($0) }
         } label: {
-            Text(form.hasAction ? form.action.title : text("service.chooseAction"))
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        }.accessibilityLabel(text("service.action"))
-            .disabled(form.pending)
+            HStack(spacing: 4) {
+                Text(form.hasAction ? form.action.title : text("service.chooseAction"))
+                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .mimicMenu(form.hasAction ? form.action.title : text("service.chooseAction"),
+                   items: form.tool.actions.map { action in
+            .init(action.title, id: action.id, checked: form.actionID == action.id) { form.select(action.id) }
+        })
+        .padding(.horizontal, theme.retro ? 0 : 6)
+        .frame(height: controlHeight)
+        .serviceFieldSurface(theme: theme)
+        .accessibilityLabel(text("service.action"))
+        .disabled(form.pending)
     }
 
     private func actionRow(_ action: ServiceTool.Action) -> some View {
@@ -301,6 +334,8 @@ struct ServiceToolView: View {
             Picker(text("service.mode"), selection: $form.variantID) {
                 ForEach(form.action.variants) { Text($0.title).tag($0.id) }
             }.labelsHidden()
+                .mimicSelection(text("service.mode"), selection: $form.variantID,
+                                options: form.action.variants.map { .init($0.title, $0.id) }, labelsHidden: true)
         }
     }
 
@@ -316,49 +351,97 @@ struct ServiceToolView: View {
         VStack(alignment: .leading, spacing: 2 * scale) {
             HStack(spacing: 4 * scale) {
                 if form.resultIsCurrent && !form.pending {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(status).lineLimit(1).mimicHelp(status)
-                        if !contextLabel.isEmpty { Text(contextLabel).lineLimit(1).foregroundStyle(.secondary).mimicHelp(contextLabel) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(text(phase == "unknown" ? "service.unknown.short" : "service." + phase))
+                            .lineLimit(1).mimicForeground(statusTone).mimicHelp(status)
+                        let detail = phase == "unknown" ? text("service.unknown.secondary") : contextLabel
+                        if !detail.isEmpty { Text(detail).lineLimit(1).mimicForeground(.muted).mimicHelp(detail) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Button { Task { await form.run() } } label: {
-                        Text(form.hasAction ? form.action.title : text("service.run"))
+                        Text(form.pending ? text("service.pending") : form.hasAction ? form.action.title : text("service.run"))
                             .lineLimit(scale > 1.3 ? 2 : 1)
                             .fixedSize(horizontal: false, vertical: true)
-                    }.buttonStyle(TileGridButtonStyle(primary: true, height: 24, horizontalPadding: 8))
+                    }.buttonStyle(TileGridButtonStyle(primary: true, height: theme.retro ? 23 : 28, horizontalPadding: 8))
                         .disabled(!form.valid || form.pending || form.model.admissionsClosed)
                     Spacer(minLength: 0)
                     if form.hasAction && (!extraFields.isEmpty || form.context.namespace.isEmpty) {
                         Button { extras = true } label: {
-                            if full || (scale <= 1.3 && form.result == .null && form.action.title.count < 21) { Text(text("service.extra")).lineLimit(1) }
-                            else { Image(systemName: "slider.horizontal.3") }
-                        }.buttonStyle(.link).accessibilityLabel(text("service.extra"))
-                            .disabled(form.pending)
-                            .popover(isPresented: $extras) { additionalFields }
+                            if full || theme.retro { Text(text("service.extra")).lineLimit(1) }
+                            else { Image(systemName: "ellipsis").frame(width: 20) }
+                        }
+                        .buttonStyle(MimicAuxiliaryButtonStyle(height: theme.retro ? 23 : 28, horizontalPadding: 6))
+                        .accessibilityLabel(text("service.extra"))
+                        .mimicIconHelp(full || theme.retro ? "" : text("service.extra"))
+                        .disabled(form.pending)
+                        .mimicPopover(isPresented: $extras, width: 288, keepsPresentationOnThemeChange: true) { additionalFields }
                     }
                 }
                 if form.result != .null && !form.pending {
-                    Button { reveal = false; showingResult = true } label: {
+                    Button { reveal = false; copyMessage = ""; showingResult = true } label: {
                         if form.resultIsCurrent || full { Text(detailsLabel).lineLimit(1) }
                         else { Image(systemName: "clock.arrow.circlepath") }
-                    }.buttonStyle(.link).accessibilityLabel(detailsLabel)
-                        .popover(isPresented: $showingResult) { resultDetails }
+                    }.buttonStyle(MimicAuxiliaryButtonStyle(height: theme.retro ? 23 : 28, horizontalPadding: 8))
+                        .accessibilityLabel(detailsLabel)
+                        .mimicPopover(isPresented: $showingResult, width: 400, keepsPresentationOnThemeChange: true) { resultDetails }
                 }
             }
-            if form.pending || !form.message.isEmpty || (form.context.namespace.isEmpty == false && form.validationMessage != nil) {
-                let message = form.pending ? text("service.pending") : !form.message.isEmpty ? form.message : form.validationMessage ?? ""
-                Text(message).lineLimit(1).foregroundStyle(.secondary).mimicHelp(message)
+            if !form.pending && !form.resultIsCurrent,
+               let message = form.message.isEmpty ? (form.context.namespace.isEmpty ? nil : form.validationMessage) : form.message {
+                Text(message).lineLimit(1)
+                    .mimicForeground(form.hasAction ? .warning : .muted)
+                    .mimicHelp(message)
             }
         }
     }
 
+    // MARK: - Retained auxiliary windows
+
+    private func popupHeading(_ key: String, close: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(text(key)).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            Button(text("service.close"), action: close)
+                .buttonStyle(MimicAuxiliaryButtonStyle(height: 26, horizontalPadding: 8))
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    private var recentUsers: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            popupHeading("service.recent") { showingRecent = false }
+            if form.recent.isEmpty { Text(text("service.recent.empty")).mimicForeground(.muted) }
+            else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(form.recent.enumerated()), id: \.offset) { _, item in
+                            Button(ServiceToolCoordinator.string(item["uid"]) + " · " + ServiceToolCoordinator.string(item["contact"])) {
+                                form.chooseRecent(item)
+                                showingRecent = false
+                            }
+                            .buttonStyle(RowButtonStyle(foreground: theme.color(.ink)))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }.frame(maxHeight: 150).mimicRetroScrollbars()
+            }
+            Button(text("service.clearRecent")) { form.save(clearRecent: true) }
+                .buttonStyle(MimicAuxiliaryButtonStyle()).disabled(form.recent.isEmpty)
+        }.padding(12).frame(width: 288, alignment: .leading).background(theme.color(.surface))
+    }
+
     private var additionalFields: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(form.action.hint).foregroundStyle(.secondary)
-                ForEach(form.context.namespace.isEmpty ? form.variant.fields : extraFields) { editor($0) }
-            }.padding(12)
-        }.frame(width: 330, height: 240)
+        VStack(alignment: .leading, spacing: 8) {
+            popupHeading("service.extra") { extras = false }
+            Text(popupContext).mimicFont(.caption).mimicForeground(.muted)
+            let fields = form.context.namespace.isEmpty ? form.variant.fields : extraFields
+            ViewThatFits(in: .vertical) {
+                VStack(alignment: .leading, spacing: 8) { ForEach(fields) { editor($0) } }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) { ForEach(fields) { editor($0) } }
+                }.mimicRetroScrollbars()
+            }.frame(maxHeight: 228)
+        }.padding(12).frame(width: 288, alignment: .leading).background(theme.color(.surface))
     }
 
     @ViewBuilder private func editor(_ field: ServiceTool.Field) -> some View {
@@ -377,10 +460,10 @@ struct ServiceToolView: View {
                     }.labelsHidden().mimicSelection(title, selection: form.binding(field), options: choices.map { .init($0.title, $0.value) }, labelsHidden: true)
                 } else {
                     HStack(spacing: 1) {
-                        if field.secret { SecureField("", text: form.binding(field)).textFieldStyle(.roundedBorder).accessibilityLabel(title) }
+                        if field.secret { SecureField("", text: form.binding(field)).textFieldStyle(.plain).accessibilityLabel(title) }
                         else {
-                            TextField(field.kind == .datetime ? "ISO 8601" : "", text: form.binding(field))
-                                .textFieldStyle(.roundedBorder).mimicInput().accessibilityLabel(title)
+                            TextField(field.kind == .datetime ? text("service.date.empty") : "", text: form.binding(field))
+                                .textFieldStyle(.plain).accessibilityLabel(title)
                         }
                         if let choices = field.choices, !choices.isEmpty {
                             Menu {
@@ -390,7 +473,11 @@ struct ServiceToolView: View {
                             } label: { Image(systemName: "chevron.down") }
                                 .menuIndicator(.hidden).fixedSize().accessibilityLabel(title + " · " + text("service.presets")).mimicIconHelp(title + " · " + text("service.presets"))
                         }
-                    }.mimicHelp(field.kind == .datetime ? text("service.dateHelp") : "")
+                    }.padding(.horizontal, theme.retro ? 0 : 8)
+                        .frame(minHeight: controlHeight)
+                        .serviceFieldSurface(theme: theme)
+                        .mimicInput(cornerRadius: MimicTheme.metric(.controlRadius))
+                        .mimicHelp(field.kind == .datetime ? text("service.dateHelp") : "")
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -400,6 +487,7 @@ struct ServiceToolView: View {
 
     private var resultDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
+            popupHeading(secretPayload || containsSecret ? "service.result.secret" : "service.result") { showingResult = false }
             if !contextLabel.isEmpty { Text(contextLabel).mimicFont(.heading) }
             Text(status + (form.result["namespace"].string.map { " · " + $0 } ?? ""))
             if let id = form.result["subscriptionID"].string { Text(text("service.subscriptionID") + ": " + id).textSelection(.enabled) }
@@ -410,20 +498,31 @@ struct ServiceToolView: View {
                     HStack {
                         Text(key)
                         Text(hidden ? "••••••" : value).textSelection(.enabled)
-                        Spacer()
-                        Button(text("service.copy")) { copy(value) }.disabled(hidden)
+                            .lineLimit(2).layoutPriority(1)
+                        Spacer(minLength: 4)
+                        Button(text("service.copy")) { copy(value) }
+                            .buttonStyle(MimicAuxiliaryButtonStyle(height: 28))
+                            .fixedSize().disabled(hidden)
                     }
                 }
             }
-            Toggle(text("service.reveal"), isOn: $reveal)
-            ScrollView { Text(jsonResult).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-            Button(text("service.copyJSON")) { copy(jsonResult) }
-        }.padding(12).frame(width: 400, height: 320)
+            if secretPayload || containsSecret {
+                Toggle(text("service.reveal"), isOn: $reveal).toggleStyle(MimicCheckboxStyle())
+            }
+            ScrollView {
+                Text(jsonResult).mimicRetrofittedFont(.system(size: 11, design: .monospaced), role: .caption)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            }.frame(minHeight: 62, maxHeight: 128).mimicRetroScrollbars().serviceFieldSurface(theme: theme)
+            HStack(spacing: 8) {
+                Button(text("service.copyJSON")) { copy(jsonResult) }.buttonStyle(MimicAuxiliaryButtonStyle())
+                if !copyMessage.isEmpty { Text(copyMessage).mimicFont(.caption).mimicForeground(.muted) }
+            }
+        }.padding(12).frame(width: 400, alignment: .leading).background(theme.color(.surface))
     }
 
     private func copy(_ value: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
+        copyMessage = text(NSPasteboard.general.setString(value, forType: .string) ? "service.copied" : "service.copy.failed")
     }
 
     private func isSecret(_ key: String) -> Bool {
@@ -431,6 +530,17 @@ struct ServiceToolView: View {
     }
 
     private var secretPayload: Bool { form.result["secretPayload"] == .bool(true) }
+
+    private var containsSecret: Bool {
+        func inspect(_ value: BridgeValue) -> Bool {
+            switch value {
+            case .object(let fields): fields.contains { isSecret($0.key) || inspect($0.value) }
+            case .array(let values): values.contains(where: inspect)
+            default: false
+            }
+        }
+        return inspect(form.result["data"])
+    }
 
     private var jsonResult: String {
         func redact(_ value: BridgeValue) -> BridgeValue {
@@ -446,5 +556,14 @@ struct ServiceToolView: View {
         let data = form.result["data"]
         let presentation = reveal ? data : secretPayload ? .string("••••••") : redact(data)
         return String(decoding: (try? encoder.encode(presentation)) ?? Data(), as: UTF8.self)
+    }
+}
+
+private extension View {
+    /// B and R1 retain the same editor and bindings across appearance changes.
+    func serviceFieldSurface(theme: MimicTheme) -> some View {
+        let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.controlRadius))
+        return background(theme.retro ? Color.clear : theme.color(.raised), in: shape)
+            .overlay(shape.strokeBorder(theme.retro ? Color.clear : theme.color(.inputLine)).allowsHitTesting(false))
     }
 }

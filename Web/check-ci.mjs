@@ -10,7 +10,8 @@ const html=await readFile(new URL('../Sources/MimicMCP/Resources/panel.html',imp
 const compactOnly=process.argv.includes('--compact-only');
 const extendedOnly=process.argv.includes('--extended-only');
 const repairOnly=process.argv.includes('--connection-repair-only');
-const codexFixture=compactOnly||extendedOnly||repairOnly?await codexFixtureHTML(html):html;
+const actionCardsOnly=process.argv.includes('--action-cards-only');
+const codexFixture=compactOnly||extendedOnly||repairOnly||actionCardsOnly?await codexFixtureHTML(html):html;
 const server=createServer((request,response)=>{response.setHeader('Content-Type','text/html');response.end(request.url==='/codex'?codexFixture:html);});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const output='/private/tmp/Mimic-ci-previews';await mkdir(output,{recursive:true});
@@ -20,7 +21,8 @@ const normal={id:'pipeline.123',scopeID:'fixture:272:1',checkout:'/fixture',acco
 const worst={...normal,checkout:'/MobilePlatformInfrastructure',branch:'feature/infrastructure/dependency-registry-bootstrap-diagnostics',runningJobs:['functional-tests-iPad-simulator-dependency-registry-recovery'],completed:10001,total:20002,failedChecks:[{id:42,name:'required-ui-tests',url:'https://gitlab.example.invalid/jobs/42'}],analysisPrompt:'Analyze exact pipeline 123 remote-sha'};
 const second={...normal,id:'pipeline.122',pipelineID:122,displayID:'#122',gitlabURL:'https://gitlab.example.invalid/pipelines/122',status:'success',runningJobs:[],completed:8};
 try{
- if(repairOnly)await verifyExtendedCI(browser,`http://127.0.0.1:${server.address().port}`,true);
+ if(actionCardsOnly)await verifyExtendedCI(browser,`http://127.0.0.1:${server.address().port}`,false,true);
+ else if(repairOnly)await verifyExtendedCI(browser,`http://127.0.0.1:${server.address().port}`,true);
  else if(extendedOnly)await verifyExtendedCI(browser,`http://127.0.0.1:${server.address().port}`);
  else if(compactOnly)await verifyCompactR5(browser,`http://127.0.0.1:${server.address().port}`);
  else{
@@ -291,6 +293,20 @@ async function verifyCompactR5(browser,url){
    assert.equal(calls.length,1);assert.equal(calls[0].args.mode,'repairAndPush');
    assert.equal(calls[0].args.identity,'fixture:272:1:pipeline.122');
    assert.equal(await card.locator('.block-title').getAttribute('aria-expanded'),'false');
+   await update({ciRepairs:[{id:'saved-request',mode:'repairAndPush',stage:'created',summary:failed,
+    branch:failed.branch,sending:false,deliveryFailed:false,canResume:true,canStop:true,jobs:[]}]});
+   await repair.getByText('Продолжить',{exact:true}).waitFor();
+   const resumeBounds=await run.evaluate(node=>{
+    const bounds=selector=>node.querySelector(selector).getBoundingClientRect();
+    const button=bounds('.ci-ai'),icon=bounds('.ci-ai svg'),label=bounds('.ci-ai span'),gitLab=bounds('.ci-gitlab');
+    return {leadingInset:icon.left-button.left,trailingInset:button.right-label.right,
+     gapToGitLab:gitLab.left-button.right,runInset:node.getBoundingClientRect().right-gitLab.right};
+   });
+   assert(resumeBounds.leadingInset>=4&&resumeBounds.trailingInset>=4&&resumeBounds.gapToGitLab>=4&&resumeBounds.runInset>=8,JSON.stringify(resumeBounds));
+   if(evidence)await card.screenshot({path:`${evidence}/${host}-${name}-${size}-resume.png`});
+   await repair.press('Enter');
+   await page.waitForFunction(()=>window.ciHarness.calls.some(call=>call.name==='panel_ci_control'&&call.args.sessionID==='saved-request'&&call.args.operation==='resume'));
+   await update({ciRepairs:[]});
    await update({ciSummaries:[{...running,id:'jenkins.9',pipelineID:null,displayID:'Jenkins · #9',gitlabURL:null,jenkinsURL:'https://jenkins.example.invalid/queue/item/9',status:'queued',runningJobs:[],complete:false,startedAt:null,duration:null}]});
    await run.getByText('В очереди Jenkins').waitFor();
    assert.equal(await run.locator('.ci-gitlab').count(),0);
@@ -311,7 +327,7 @@ async function verifyCompactR5(browser,url){
 }
 
 /** Exercise the real extended panel through both presentation transports. */
-async function verifyExtendedCI(browser,url,repairOnly=false){
+async function verifyExtendedCI(browser,url,repairOnly=false,actionCardsOnly=false){
  const themes=[['light','tileGrid','light'],['dark','tileGrid','dark'],['win95','windows95','light'],['xp','windowsXP','light']];
  const recent=Array.from({length:7},(_,i)=>({...normal,id:'pipeline.'+(123-i),pipelineID:123-i,displayID:'#'+(123-i),
   branch:worst.branch,gitlabURL:'https://gitlab.example.invalid/pipelines/'+(123-i),status:i?'success':repairOnly?'failed':'running',completed:4,total:6}));
@@ -319,7 +335,7 @@ async function verifyExtendedCI(browser,url,repairOnly=false){
   const page=await browser.newPage({viewport:{width:440,height:950},colorScheme,deviceScaleFactor:1,reducedMotion:'reduce'});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(6000);
   try{
-   await page.addInitScript(({host,appearance,recent,repairOnly})=>{
+   await page.addInitScript(({host,appearance,recent,repairOnly,actionCardsOnly})=>{
     const branch={id:'branch',title:'Удалённая ветка',kind:'branch',defaultValue:'',required:true};
     const action=(id,title,...params)=>({id,title,presentation:'form',remote:true,parameters:[branch,...params]});
     const parameter=(id,title,kind,defaultValue,choices)=>({id,title,kind,defaultValue,choices,required:kind==='choice'});
@@ -334,6 +350,13 @@ async function verifyExtendedCI(browser,url,repairOnly=false){
       {role:'qualityGates',actionID:'quality',fields:{branch:'branch',compile:'build',unit:'tests',lint:'lint'}},
       {role:'beta',actionID:'beta',fields:{branch:'branch',target:'target',rebase:'rebase',upload:'upload'}}]},
      layout:{version:1,revision:1,rows:[{id:'039AA5C4-FE10-414F-9828-0697EE012C5C',slots:['ci']}]}};
+    if(actionCardsOnly){
+     state.workspace.expanded=null;
+     state.layout.rows=[
+      {id:'039AA5C4-FE10-414F-9828-0697EE012C5C',slots:['uiTests','qualityGates']},
+      {id:'049AA5C4-FE10-414F-9828-0697EE012C5C',slots:['beta']}
+     ];
+    }
     const harness={state,calls,links,messages,feedError:false,configError:false,submitStatus:'queued',feedPending:0,
      refresh(){if(host==='opencode'){harness.visible(false);harness.visible(true);}else harness.sdk.ontoolresult({structuredContent:structuredClone(state)});}};
     state.ciUnconfirmed=JSON.parse(sessionStorage.getItem('fixtureCIUnconfirmed')??'[]');
@@ -368,7 +391,9 @@ async function verifyExtendedCI(browser,url,repairOnly=false){
      if(name==='run_remote_action'){
       await new Promise(resolve=>setTimeout(resolve,100));
       const run={id:'server-run-'+state.runs.length,actionID:args.actionID,branch:args.parameters.branch,
-       status:harness.submitStatus,createdAt:new Date().toISOString(),jenkinsURL:harness.submitStatus==='queued'?'https://jenkins.example.invalid/queue/item/7/':null};
+       status:harness.submitStatus,createdAt:new Date().toISOString(),jobs:[],
+       jenkinsQueueURL:'https://jenkins.example.invalid/queue/',
+       jenkinsURL:harness.submitStatus==='queued'?'https://jenkins.example.invalid/queue/item/7/':null};
       state.runs.unshift(run);
       if(run.status==='unknown'){
        state.ciUnconfirmed.push({actionID:args.actionID,parameters:args.parameters});
@@ -427,12 +452,104 @@ async function verifyExtendedCI(browser,url,repairOnly=false){
     harness.call=call;window.ciHarness=harness;
     if(host==='opencode')window.mimicOpenCode={call,sendMessage:async(value,newChat)=>{messages.push(value);harness.sentToNewChat=newChat;if(harness.sendFails)throw new Error('fixture unavailable');return 'sent';},
      openLink:async link=>links.push(link),onVisibility:callback=>{harness.visible=callback;queueMicrotask(()=>callback(true));}};
-   },{host,appearance,recent,repairOnly});
+   },{host,appearance,recent,repairOnly,actionCardsOnly});
    await page.goto(url+'/'+host);
    const panel=page.locator('.panel-block[data-block=ci]>.block-content');
    const extended=panel.locator('.ci-inspection'),history=extended.locator('.ci-run-choices');
    const evidence=process.env.MIMIC_CI_RENDER_DIR;
    const save=async scene=>{if(evidence)await extended.screenshot({path:`${evidence}/${host}-${name}-${scene}.png`});};
+   if(actionCardsOnly){
+    await page.setViewportSize({width:560,height:900});
+    const tile=kind=>page.locator(`.panel-block[data-block="${kind}"]`);
+    const submit=kind=>tile(kind).locator('[data-action=ci-submit]');
+    const kinds=['uiTests','qualityGates','beta'];
+    const verifyBox=async (kind,full)=>{
+     await tile(kind).locator(`[data-ci-full="${full}"]`).waitFor();
+     await submit(kind).waitFor();
+     await page.waitForFunction(kind=>!document.querySelector(`[data-block="${kind}"] [data-action=ci-submit]`).disabled,kind);
+     assert.equal(Math.round((await tile(kind).boundingBox()).height),160);
+     const action=await submit(kind).boundingBox(),card=await tile(kind).boundingBox();
+     assert(action.y+action.height<=card.y+card.height,'launch stays inside at 100%');
+     if(evidence)await tile(kind).screenshot({path:`${evidence}/${host}-${name}-${kind}-${full?'full':'mini'}.png`});
+    };
+    for(const kind of kinds)await verifyBox(kind,kind==='beta');
+    for(const full of ['uiTests','qualityGates','beta']){
+     await page.evaluate(({full,kinds})=>{
+      const h=window.ciHarness;
+      h.state.layout={...h.state.layout,revision:h.state.layout.revision+1,rows:[
+       {...h.state.layout.rows[0],slots:kinds.filter(kind=>kind!==full)},
+       {...h.state.layout.rows[1],slots:[full]}
+      ]};
+      h.refresh();
+     },{full,kinds});
+     for(const kind of kinds)await verifyBox(kind,kind===full);
+    }
+    const disclosure=async (reducedMotion,expected)=>{
+     await page.emulateMedia({reducedMotion});
+     const duration=await page.evaluate(()=>{
+      const tile=document.querySelector('[data-block="uiTests"]'),title=tile.querySelector('.block-title');
+      window.dispatchEvent(new PointerEvent('pointerdown'));
+      title.click();
+      return tile.querySelector('.block-content').getAnimations()[0]?.effect.getTiming().duration??0;
+     });
+     assert.equal(duration,expected);
+     await tile('uiTests').locator('.block-title').press('Escape');
+    };
+    await disclosure('no-preference',appearance==='tileGrid'?200:0);
+    await disclosure('reduce',appearance==='tileGrid'?125:0);
+    await tile('uiTests').locator('.block-title').press('Enter');
+    assert.equal(await tile('uiTests').locator('.block-content').evaluate(node=>node.getAnimations().length),0);
+    await tile('uiTests').locator('.block-title').press('Escape');
+    const ui=tile('uiTests'),parameters=ui.locator('.ci-action-parameter');
+    await ui.locator('.ci-branch-trigger').press('Enter');
+    await ui.getByRole('button',{name:'develop',exact:true}).click();
+    await parameters.press('Enter');
+    await ui.locator('.ci-action-parameters select').waitFor();
+    await ui.locator('.ci-action-parameters select').press('Escape');
+    await tile('qualityGates').locator('.ci-action-parameter').click();
+    const gate=tile('qualityGates').getByRole('checkbox',{name:'Сборка'});
+    await gate.setChecked(false);
+    await gate.press('Escape');
+    await submit('qualityGates').press('Enter');
+    await tile('qualityGates').getByRole('link',{name:/Jenkins/}).waitFor();
+    await submit('uiTests').press('Enter');
+    await ui.getByRole('link',{name:/Jenkins/}).waitFor();
+    await page.evaluate(()=>{
+     const h=window.ciHarness,run=h.state.runs.find(item=>item.actionID==='ui');
+     run.status='running';
+     run.jobs=['success','failed','running','pending'].map((status,i)=>({status,name:'Check '+i,allowFailure:false,url:''}));
+     h.refresh();
+    });
+    await ui.getByRole('progressbar').waitFor();
+    assert.equal(await ui.getByRole('progressbar').getAttribute('aria-valuenow'),'50');
+    const fill=ui.getByRole('progressbar').locator('span');
+    assert.equal(await fill.evaluate(node=>getComputedStyle(node).transitionDuration),'0s');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    assert.equal(await fill.evaluate(node=>getComputedStyle(node).transitionDuration),appearance==='tileGrid'?'0.2s':'0s');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    if(evidence)await ui.screenshot({path:`${evidence}/${host}-${name}-uiTests-running.png`});
+    await tile('beta').locator('.ci-action-parameter').click();
+    const firebase=tile('beta').getByLabel('Firebase',{exact:true});
+    if(appearance==='tileGrid')await firebase.selectOption('TRUE');
+    else{
+     await firebase.press('Space');
+     const i=page.locator('.retro-select-popup:not([hidden])').getByText('Загрузка включена',{exact:true});
+     if(await i.count())await i.click();else await firebase.selectOption('TRUE');
+    }
+    await firebase.press('Escape');
+    await page.evaluate(()=>window.ciHarness.submitStatus='unknown');
+    await submit('beta').press('Enter');
+    const posts=await page.evaluate(()=>window.ciHarness.calls.filter(call=>call.name==='run_remote_action'));
+    assert.equal(posts.length,3);
+    assert.equal(posts.find(call=>call.args.actionID==='ui').args.parameters.branch,'develop');
+    assert.equal(posts.find(call=>call.args.actionID==='quality').args.parameters.build,'false');
+    assert.equal(posts.find(call=>call.args.actionID==='beta').args.parameters.upload,'TRUE');
+    await tile('beta').getByRole('link',{name:/Проверить очередь/}).waitFor();
+    assert.equal(await tile('beta').locator('[data-action=ci-submit]').count(),0);
+    assert.deepEqual(errors,[]);
+    console.log('PASS standalone CI '+host+' '+name+' 100%');
+    continue;
+   }
    if(repairOnly){
     const connection=extended.locator('.ci-connections'),gitlab=connection.locator('[data-ci-provider=gitlab]'),jenkins=connection.locator('[data-ci-provider=jenkins]');
     await gitlab.getByText('Не подключено').waitFor();

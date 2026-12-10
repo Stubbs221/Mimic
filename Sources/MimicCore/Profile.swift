@@ -25,10 +25,26 @@ public struct MimicProfile: Codable, Equatable, Sendable {
     public var sourceExclusions: [String]? = nil
     public var preparation: PreparationRequirement? = nil
     public var buildResources: [BuildResourceRequirement]? = nil
+    public var macroIOSBuild: ProfileMacroIOSBuild? = nil
+    public var macroActionIDs: [String]? = nil
+    public var macroTemplates: [ProfileMacroTemplate]? = nil
+    /// A bundled profile adapter with the independent formatting and localization entry points.
+    public var macroReviewAdapter: String? = nil
+    /// Custom schemes a saved simulator step may open after verifying the built app declares them.
+    public var macroSimulatorDeeplinkSchemes: [String]? = nil
     public var simulatorScenarios: [SimulatorScenario]? = nil
     public var panels: [ProfilePanel]? = nil
     public var serviceTools: [ServiceTool]? = nil
     public var compatibility: ProfileCompatibility? = nil
+}
+
+/// An opt-in preset for the native iOS Simulator build node. The installed Xcode supplies the destination.
+public struct ProfileMacroIOSBuild: Codable, Equatable, Sendable {
+    public let scheme: String
+    public let configuration: String
+    public init(scheme: String, configuration: String) {
+        self.scheme = scheme; self.configuration = configuration
+    }
 }
 
 public struct AppleTarget: Codable, Equatable, Sendable {
@@ -79,6 +95,13 @@ public struct ActionDefinition: Codable, Equatable, Sendable, Identifiable {
     public let previewSteps: [ExecutionStep]?
     public let remote: RemoteActionDefinition?
     public let progress: [ProgressMatcher]?
+    /// Opts a single-step local macro into the reviewed iOS and tvOS diagnostics workflow.
+    public let macroReleaseDiagnostics: Bool?
+    /// Opts a single-step local macro into the reviewed SwiftFormat and Babylon checks.
+    public let macroReviewChecks: Bool?
+    /// Adds a background Codex review after a confirmed branch check.
+    public let macroAgentReview: Bool?
+    public var isReviewedMacroCheck: Bool { macroReleaseDiagnostics == true || macroReviewChecks == true }
     public var allowsMCP: Bool { self.mcpAllowed == true }
 }
 
@@ -122,6 +145,7 @@ public struct ProfileExecution: Codable, Equatable, Sendable {
     public let actionID: String
     public let parameters: [String: String]
     public let preview: Bool
+    package var releaseDiagnostics: MacroReleaseDiagnostics? = nil
     public init(snapshot: ProfileSnapshot, actionID: String, parameters: [String: String], preview: Bool = false) {
         self.snapshot = snapshot; self.actionID = actionID; self.parameters = parameters; self.preview = preview
     }
@@ -134,6 +158,11 @@ public struct ProfileExecution: Codable, Equatable, Sendable {
         return tools.filter { EnvironmentInspector.executable($0, environment: environment) == nil }
     }
     public func commands(project: ProjectContext, environment: [String: String]? = nil) throws -> [CommandSpec] {
+        try commands(project: project, environment: environment, diagnosticsOutput: nil)
+    }
+
+    package func commands(project: ProjectContext, environment: [String: String]? = nil,
+                          diagnosticsOutput: URL?) throws -> [CommandSpec] {
         guard let action, action.remote == nil else { throw ProfileError.action }
         let values = try ProfileValidation.parameters(self.parameters, action: action)
         if let panel = snapshot.profile.panel(forAction: actionID) {
@@ -146,6 +175,13 @@ public struct ProfileExecution: Codable, Equatable, Sendable {
         }
         let missing = self.missingTools(project: project, values: values, environment: environment)
         guard missing.isEmpty else { throw MimicError.missingTools(missing) }
+        if action.isReviewedMacroCheck {
+            guard !preview, let releaseDiagnostics, let diagnosticsOutput,
+                  releaseDiagnostics.isReviewCheck == (action.macroReviewChecks == true)
+            else { throw MacroReleaseDiagnostics.Failure.reviewRequired }
+            try releaseDiagnostics.verifyPreparedCheckout(project)
+            return [releaseDiagnostics.command(project: project, output: diagnosticsOutput, environment: environment)]
+        }
         var substitutions = values
         substitutions["checkout"] = project.path; substitutions["profile"] = snapshot.directory
         if substitutions["branch"] == nil { substitutions["branch"] = project.branch }
@@ -189,6 +225,14 @@ public enum ProfileValidation {
         guard resolved.hasPrefix(root + "/") else { throw ProfileError.path }; return resolved
     }
     public static func validate(_ profile: MimicProfile, files: Set<String>) throws {
+        if let adapter = profile.macroReviewAdapter {
+            guard relativePath(adapter), adapter.hasPrefix("adapters/"), adapter.hasSuffix(".py"),
+                  files.contains(adapter) else { throw ProfileError.path }
+        }
+        let schemes = profile.macroSimulatorDeeplinkSchemes ?? []
+        guard schemes.count <= 32, Set(schemes).count == schemes.count, schemes.allSatisfy({
+            $0.range(of: #"^[a-z][a-z0-9+.-]{0,63}$"#, options: .regularExpression) != nil
+        }) else { throw ProfileError.parameter }
         try profile.compatibility?.validate()
         guard [1, 2].contains(profile.schemaVersion) else { throw ProfileError.schema }
         if profile.schemaVersion == 2 { guard let interface = profile.interface else { throw ProfileError.interface }; try interface.validate(profile: profile) }
@@ -197,6 +241,29 @@ public enum ProfileValidation {
               Set(profile.actions.map(\.id)).count == profile.actions.count else { throw ProfileError.identifier }
         if let target = profile.appleTarget {
             guard relativePath(target.path), ["xcworkspace", "xcodeproj"].contains(URL(fileURLWithPath: target.path).pathExtension), target.configurationProject.map(relativePath) ?? true else { throw ProfileError.path }
+        }
+        if let preset = profile.macroIOSBuild {
+            guard profile.appleTarget != nil, [preset.scheme, preset.configuration].allSatisfy({ value in
+                !value.isEmpty && value.utf8.count <= 160 && !value.hasPrefix("-")
+                    && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    && !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            }) else { throw ProfileError.parameter }
+        }
+        let macroActionIDs = profile.macroActionIDs ?? []
+        let templates = profile.macroTemplates ?? []
+        guard macroActionIDs.count == Set(macroActionIDs).count,
+              profile.macroActions.count == macroActionIDs.count,
+              templates.count <= 32, Set(templates.map(\.id)).count == templates.count else { throw ProfileError.action }
+        for template in templates { try template.validate(in: profile) }
+        guard profile.actions.allSatisfy({ $0.macroAgentReview != true || $0.macroReviewChecks == true }) else {
+            throw ProfileError.action
+        }
+        for action in profile.actions where action.isReviewedMacroCheck {
+            guard profile.macroActions.contains(where: { $0.id == action.id }), action.logPolicy == .boundedSanitized,
+                  !(action.macroReleaseDiagnostics == true && action.macroReviewChecks == true),
+                  !action.allowsMCP, action.parameters.isEmpty, action.steps.isEmpty,
+                  action.previewSteps?.isEmpty != false,
+                  profile.interface?.bindings.contains(where: { $0.actionID == action.id }) != true else { throw ProfileError.action }
         }
         for url in [profile.services?.gitLabURL, profile.services?.jenkinsURL].compactMap({ $0 }) {
             guard let value = URLComponents(string: url), value.scheme == "https", value.host != nil, value.user == nil, value.password == nil else { throw ProfileError.parameter }
@@ -269,7 +336,7 @@ public enum ProfileValidation {
             if let remote = action.remote {
                 guard action.presentation == .ci, action.steps.isEmpty, !remote.branchParameter.isEmpty,
                       relativePath(remote.job), profile.services?.jenkinsURL != nil else { throw ProfileError.action }
-            } else { guard !action.steps.isEmpty else { throw ProfileError.action } }
+            } else { guard !action.steps.isEmpty || action.isReviewedMacroCheck else { throw ProfileError.action } }
             for step in action.steps + (action.previewSteps ?? []) {
                 if let cleanup = step.cleanup {
                     guard ["full", "derivedData"].contains(cleanup), action.requiresXcodeQuit, step.executable.isEmpty, step.arguments.isEmpty else { throw ProfileError.action }; continue

@@ -29,6 +29,68 @@ import MimicCore
         try BuildHistoryStore(directory: root).save([record])
         return (BuildCoordinator(directory: root, helper: URL(fileURLWithPath: "/missing"), defaults: defaults), record, root, defaults, suite)
     }
+    @Test(arguments: ["original-process", "reused-pid", "lookup-failed", "old-history"])
+    func recoveredRunDistinguishesProcessLifetimeFromItsPID(_ scenario: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicRecoveredPID-" + UUID().uuidString)
+        let suite = root.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        var parameters = BuildParameters(backend: .xcodeMCP, scheme: "Fixture", destinationID: UUID().uuidString)
+        parameters.intent = .run
+        var record = BuildActivity(project: .init(path: root.path, branch: "fixture", commit: "one"), parameters: parameters, source: "fixture")
+        let birth = XcodeRunProcessBirth(seconds: 10, microseconds: 4)
+        record.status = .unknown
+        record.startedAt = .now
+        record.finishedAt = .now
+        record.selectedDeveloperDirectory = "/fixture/Xcode.app/Contents/Developer"
+        record.debuggerProcessID = 4321
+        if scenario != "old-history" { record.debuggerProcessBirth = birth }
+        try BuildHistoryStore(directory: root).save([record])
+        let reusedBirth = XcodeRunProcessBirth(seconds: 20, microseconds: 4)
+        let otherExecutable = "/Library/Developer/CoreSimulator/Devices/" + parameters.destinationID + "/data/Other.app/Other"
+        let connection = XcodeBuildConnection(observeProcess: { _ in
+            switch scenario {
+            case "reused-pid": return .running(reusedBirth, executable: otherExecutable)
+            case "lookup-failed": return .unavailable
+            default: return .running(birth, executable: nil)
+            }
+        })
+        let builds = BuildCoordinator(directory: root, helper: URL(fileURLWithPath: "/missing"), defaults: defaults, xcode: connection)
+        defer { builds.stop(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        #expect(builds.activity(record.id)?.debuggerProcessBirth == record.debuggerProcessBirth)
+        builds.inspectXcodeState = { _ in .init(.idle) }
+        let observation = try await builds.checkUnknown(record.id)
+        let expected: XcodeRecoveryObservation.State
+        switch scenario {
+        case "original-process": expected = .busy
+        case "reused-pid": expected = .idle
+        default: expected = .unavailable
+        }
+        #expect(observation.state == expected)
+        #expect(builds.busy == (expected != .idle))
+    }
+
+    @Test(arguments: ["dispatch", "request", "legacy"])
+    func restartBeforeReceivingRunPIDDoesNotInferExitFromAnIdleWorkspace(_ evidence: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MimicPendingRun-" + UUID().uuidString)
+        let suite = root.lastPathComponent
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        var parameters = BuildParameters(backend: .xcodeMCP, scheme: "Fixture", destinationID: UUID().uuidString)
+        parameters.intent = .run
+        var record = BuildActivity(project: .init(path: root.path, branch: "fixture", commit: "one"), parameters: parameters, source: "fixture")
+        record.status = .running
+        record.startedAt = .now
+        record.selectedDeveloperDirectory = "/fixture/Xcode.app/Contents/Developer"
+        if evidence == "dispatch" { record.xcodeDispatchRecorded = true }
+        else if evidence == "request" { record.xcodeRequestID = "previous-session-request" }
+        try BuildHistoryStore(directory: root).save([record])
+        let builds = BuildCoordinator(directory: root, helper: URL(fileURLWithPath: "/missing"), defaults: defaults)
+        defer { builds.stop(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        try #require(builds.activity(record.id)?.status == .unknown)
+        builds.inspectXcodeState = { _ in .init(.idle) }
+        #expect(try await builds.checkUnknown(record.id).state == .unavailable)
+        #expect(builds.busy)
+    }
+
     @Test(arguments: [XcodeRecoveryObservation.State.idle, .busy, .unavailable])
     func checkPreservesOutcomeAndOnlyConfirmedIdleReleasesQueue(_ state: XcodeRecoveryObservation.State) async throws {
         let (builds, record, root, defaults, suite) = try fixture()

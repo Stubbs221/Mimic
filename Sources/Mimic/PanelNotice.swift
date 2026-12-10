@@ -92,7 +92,7 @@ struct PanelNotice: Identifiable {
 
 // MARK: - Banner
 
-/// One fixed-height Banner replaces the scrollable inline messages.
+/// The banner occupies one pinned row. Changing a notice preserves the document viewport.
 struct PanelNoticeBanner: View {
     @ObservedObject var center: PanelNoticeCenter
     let checkout: String?
@@ -115,8 +115,11 @@ struct PanelNoticeBanner: View {
             }
         }
         .onChange(of: notices.map(\.id)) { previous, current in
-            guard let first = current.first else { selectedID = nil; return }
+            guard let first = current.first else { selectedID = nil; focus = nil; return }
             if !previous.contains(first) || !current.contains(where: { $0 == selectedID }) { selectedID = first }
+            if let notice = notices.first(where: { $0.id == selectedID }) {
+                restoreFocus(for: notice, count: notices.count)
+            }
         }
         .onChange(of: checkout) { _, _ in selectedID = nil }
     }
@@ -141,6 +144,10 @@ struct PanelNoticeBanner: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: ceil(32 * textScale), alignment: .center)
             HStack(spacing: MimicMetrics.small) {
+                if textScale > 1.3 { Spacer(minLength: 0) }
+                if notice.evidence != nil {
+                    button("sparkles", "panel.notice.agent", .draft, showLabel: textScale <= 1.2) { openDraft(notice) }
+                }
                 if notices.count > 1 {
                     Text(String(format: text("panel.notice.position"), index + 1, notices.count))
                         .mimicFont(.caption).monospacedDigit().fixedSize()
@@ -149,16 +156,12 @@ struct PanelNoticeBanner: View {
                         selectedID = notices[(index + 1) % notices.count].id
                     }
                 }
-                if textScale > 1.3 { Spacer(minLength: 0) }
-                if notice.evidence != nil {
-                    button("sparkles", "panel.notice.agent", .draft, showLabel: textScale <= 1.2) { openDraft(notice) }
-                }
                 if !notice.blocking {
                     button("xmark", "dismiss", .close) {
                         if notices.count > 1 {
                             let next = notices[(index + 1) % notices.count]
                             selectedID = next.id
-                            if focus == .close, next.blocking { focus = notices.count > 2 ? .next : (next.evidence == nil ? nil : .draft) }
+                            restoreFocus(for: next, count: notices.count - 1)
                         }
                         center.dismiss(notice)
                     }
@@ -169,25 +172,55 @@ struct PanelNoticeBanner: View {
         .padding(MimicMetrics.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            shape.fill(theme.color(.surface))
-            shape.fill(foreground.opacity(theme.retro ? 0.07 : 0.12))
+            shape.fill(theme.color(.paper))
+            shape.fill(foreground.opacity(theme.retro ? 0.07 : 0.10))
             shape.strokeBorder(foreground.opacity(0.55), lineWidth: 1)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("panel.notice.banner")
+    }
+
+    /// A disappearing control returns focus to an available command in the same banner.
+    private func restoreFocus(for notice: PanelNotice, count: Int) {
+        guard let focus else { return }
+        let available: [Control] = [
+            notice.evidence != nil ? .draft : nil,
+            count > 1 ? .next : nil,
+            !notice.blocking ? .close : nil
+        ].compactMap { $0 }
+        if !available.contains(focus) {
+            self.focus = available.contains(.next) ? .next : available.first
+        }
     }
 
     private func button(_ symbol: String, _ key: String, _ control: Control, showLabel: Bool = false,
                         action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let label = text(key)
+        let size = MimicTheme.metric(.compactControlHeight)
+        let button = Button(action: action) {
             HStack(spacing: MimicMetrics.small) {
                 Image(systemName: symbol)
-                if showLabel { Text(text(key)).mimicFont(.caption) }
+                    .font(.system(size: 13 * textScale, weight: .medium))
+                    .accessibilityHidden(true)
+                if showLabel { Text(label).mimicFont(.caption) }
             }
-            .font(.system(size: 13 * textScale))
+            .frame(width: showLabel ? nil : size * textScale)
         }
-        .buttonStyle(MimicChromeButtonStyle(iconOnly: !showLabel))
+        return Group {
+            if theme.retro {
+                button.buttonStyle(NativeRetroPrimitiveButtonStyle(height: size, horizontalPadding: showLabel ? 8 : 0))
+            } else if showLabel {
+                button.buttonStyle(RowButtonStyle(
+                    contentInsets: EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8),
+                    foreground: theme.color(.ink), focusStroke: theme.color(.accent)
+                ))
+            } else {
+                button.buttonStyle(TileGridButtonStyle(height: size * textScale, horizontalPadding: 0))
+            }
+        }
         .focused($focus, equals: control)
-        .accessibilityLabel(text(key))
+        .mimicIconHelp(showLabel ? "" : label, focused: focus == control)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("panel.notice." + control.rawValue)
     }
 }

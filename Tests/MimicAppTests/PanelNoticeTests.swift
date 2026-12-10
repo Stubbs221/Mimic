@@ -38,6 +38,17 @@ import Testing
         #expect(center.visible(in: project.path).map(\.id) == [newest.id])
     }
 
+    @Test func branchConditionIsScopedToItsCheckoutAndSurface() {
+        let center = PanelNoticeCenter()
+        let project = ProjectContext(path: "/checkout")
+        let branch = PanelNotice("branch", project: project, messageKey: "panel.notice.branch")
+        center.setCondition(branch, signature: "fetch")
+        #expect(center.visible(in: project.path).map(\.id) == [branch.id])
+        #expect(center.visible(in: project.path, browserOwnsBranch: true).isEmpty)
+        #expect(center.visible(in: "/other").isEmpty)
+        #expect(center.visible(in: nil).isEmpty)
+    }
+
     @Test func fadeFollowsTheActualViewportAtBothEnds() {
         func edges(_ origin: CGFloat, height: CGFloat = 200) -> MimicHomeScrollEdges {
             .init(document: CGRect(x: 0, y: origin, width: 200, height: height),
@@ -78,9 +89,11 @@ import Testing
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_NOTICE_KEYBOARD_FIXTURE"] == "1"))
-    func nextAndDismissAcceptAccessibleFocus() async throws {
+    func nextAndDismissActThroughAccessibleButtons() async throws {
         _ = NSApplication.shared
-        NSApp.setActivationPolicy(.accessory)
+        let activation = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
+        defer { NSApp.setActivationPolicy(activation) }
         NSApp.finishLaunching()
         let center = PanelNoticeCenter()
         let first = PanelNotice("first", project: nil, messageKey: "panel.notice.update")
@@ -92,7 +105,7 @@ import Testing
         let host = NSHostingView(rootView: PanelNoticeBanner(center: center, checkout: nil, browserOwnsBranch: false, openDraft: { _ in }))
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         defer { window.close() }
         try await layout(host)
 
@@ -100,27 +113,45 @@ import Testing
             var result: CFTypeRef?
             return AXUIElementCopyAttributeValue(node, name as CFString, &result) == .success ? result : nil
         }
-        func find(_ node: AXUIElement, label: String, depth: Int = 0) -> AXUIElement? {
+        func find(_ node: AXUIElement, id: String, depth: Int = 0) -> AXUIElement? {
             guard depth < 25 else { return nil }
-            if value(node, kAXRoleAttribute) as? String == kAXButtonRole,
-               [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { value(node, $0) as? String == label }) { return node }
+            if value(node, "AXIdentifier") as? String == id { return node }
             let items = value(node, depth == 0 ? kAXWindowsAttribute : kAXChildrenAttribute) as? [AXUIElement] ?? []
-            return items.lazy.compactMap { find($0, label: label, depth: depth + 1) }.first
+            return items.lazy.compactMap { find($0, id: id, depth: depth + 1) }.first
         }
-        func focusButton(_ label: String) async throws {
-            let application = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
-            let button = try #require(find(application, label: label), "Accessible button: \(label)")
-            try #require(AXUIElementSetAttributeValue(button, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success)
+        let app = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        func click(_ id: String, label: String) async throws {
+            let button = try #require(find(app, id: id), "Accessible button: \(id)")
+            #expect(value(button, kAXRoleAttribute) as? String == kAXButtonRole)
+            #expect([kAXTitleAttribute, kAXDescriptionAttribute].contains { value(button, $0) as? String == label })
+            let location = try #require(value(button, kAXPositionAttribute))
+            let dimensions = try #require(value(button, kAXSizeAttribute))
+            var origin = CGPoint.zero
+            var size = CGSize.zero
+            try #require(AXValueGetValue(location as! AXValue, .cgPoint, &origin))
+            try #require(AXValueGetValue(dimensions as! AXValue, .cgSize, &size))
+            let primaryScreenHeight = try #require(NSScreen.screens.first).frame.maxY
+            let screenPoint = CGPoint(x: origin.x + size.width / 2, y: primaryScreenHeight - origin.y - size.height / 2)
+            let point = window.convertPoint(fromScreen: screenPoint)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+                ))
+                window.sendEvent(event)
+            }
             try await layout(host)
-            #expect(value(button, kAXFocusedAttribute) as? Bool == true)
         }
-        try await focusButton(text("panel.notice.next"))
-        try await focusButton(text("dismiss"))
-        #expect(center.entries.map(\.id) == [latest.id, first.id])
+        try await click("panel.notice.next", label: text("panel.notice.next"))
+        try await click("panel.notice.close", label: text("dismiss"))
+        #expect(center.entries.map(\.id) == [latest.id])
+        #expect(find(app, id: "panel.notice.next") == nil)
     }
 
-    @Test(arguments: PanelAppearance.allCases, [false, true])
-    func bannerResizesRetainedViewportAndKeepsItsOffset(appearance: PanelAppearance, dark: Bool) async throws {
+    @Test(arguments: ["b-light", "b-dark", "win95", "xp"])
+    func bannerResizesRetainedViewportAndKeepsItsOffset(theme: String) async throws {
+        let appearance: PanelAppearance = theme == "win95" ? .windows95 : theme == "xp" ? .windowsXP : .tileGrid
+        let dark = theme == "b-dark"
         let name = "MimicNoticeFixture-" + UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -139,7 +170,8 @@ import Testing
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let imageName = appearance.rawValue + (dark ? "-dark" : "-light")
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let imageName = theme
         let host = NSHostingView(rootView: MimicPanel(model: model).frame(width: size.width, height: size.height)
             .modifier(MimicAppearanceRoot(store: model.appearance))
             .environment(\.colorScheme, dark ? .dark : .light))
@@ -162,11 +194,20 @@ import Testing
         #expect(scroll.frame.height < initialHeight - 45)
         #expect(abs(scroll.contentView.bounds.origin.y - offset) < 1)
         let warningHeight = scroll.frame.height
-        let failure = PanelNotice("fixture.error", project: nil, messageKey: "panel.notice.agentUnavailable")
+        let failure = PanelNotice("fixture.error", project: nil, messageKey: "panel.notice.simulatorOperation", evidence: .summary("Fixture evidence"))
         model.panelNotices.insert(failure)
         try await layout(host)
         #expect(abs(scroll.frame.height - warningHeight) < 1)
         try capture(host, name: imageName + "-stack-error")
+        let blocker = PanelNotice("fixture.blocker", project: nil, messageKey: "panel.notice.bootstrapXcode",
+                                  blocking: true, evidence: .task(UUID()))
+        model.panelNotices.setCondition(blocker, signature: "fixture.waiting")
+        try await layout(host)
+        #expect(findScroll(host) === scroll && abs(scroll.frame.height - warningHeight) < 1)
+        try capture(host, name: imageName + "-blocking")
+        model.panelNotices.dismiss(blocker)
+        #expect(model.panelNotices.entries.contains { $0.id == blocker.id })
+        model.panelNotices.setCondition(blocker, signature: nil)
         model.panelNotices.dismiss(failure)
         move(scroll, to: 0)
         try await layout(host)
@@ -211,7 +252,12 @@ import Testing
 
     private func capture(_ host: NSView, name: String) throws {
         guard let path = ProcessInfo.processInfo.environment["MIMIC_NOTICE_PREVIEW_DIR"] else { return }
-        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        let bitmap = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width), pixelsHigh: Int(host.bounds.height),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        host.displayIfNeeded()
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
     }

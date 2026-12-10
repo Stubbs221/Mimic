@@ -1,0 +1,27 @@
+# Created by Василий Маслов on 17.11.2026.
+# Native 100%. The test renders Mini, treats another checkout owning cleanup as unavailable, and cancels a synthetic record. A PASS for keyboard cancellation also proves focus on Cancel.
+# Reproduce: swift test --filter PanelGridTests.cleanupMiniShowsProgressInterlockAndResultsInEveryTheme and ProjectToolsAppTests.cleanupTileKeepsItsHalfAndHeightAcrossNativeSkins.
+PASS Cleanup focus macOS bLight Mini at 100%
+PASS Cleanup press macOS bLight Mini at 100%
+PASS Cleanup macOS bLight Mini at 100% ready disabled loading empty error; cancellation outcome
+PASS Cleanup focus macOS bDark Mini at 100%
+PASS Cleanup press macOS bDark Mini at 100%
+PASS Cleanup macOS bDark Mini at 100% ready disabled loading empty error; cancellation outcome
+N/A Cleanup hover macOS windows95 at 100%: Win95 standard buttons use the same bevel until pressed.
+PASS Cleanup press macOS windows95 Mini at 100%
+PASS Cleanup macOS windows95 Mini at 100% ready disabled loading empty error; cancellation outcome
+PASS Cleanup hover macOS windowsXP at 100%
+PASS Cleanup focus macOS windowsXP Mini at 100%
+PASS Cleanup press macOS windowsXP Mini at 100%
+PASS Cleanup macOS windowsXP Mini at 100% ready disabled loading empty error; cancellation outcome
+✔ Test cleanupMiniShowsProgressInterlockAndResultsInEveryTheme() passed after 3.719 seconds.
+✔ Test run with 1 test in 1 suite passed after 3.720 seconds.
+✔ Test cleanupTileKeepsItsHalfAndHeightAcrossNativeSkins() passed after 1.172 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.173 seconds.
+
+# Targeted rerun after the XP window frame correction on 17.11.2026.
+✔ Test cleanupMiniShowsProgressInterlockAndResultsInEveryTheme() passed after 2.796 seconds.
+✔ Test cleanupTileKeepsItsHalfAndHeightAcrossNativeSkins() passed after 1.103 seconds.
+
+# NOT RUN hover at 100%: the AppKit fixture could not verify pointer entry in B Light or B Dark. The XP hover paint passed again.
+PASS Cleanup hover macOS windowsXP at 100%

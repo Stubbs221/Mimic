@@ -69,23 +69,26 @@ struct CIGitLabButton: View {
                 self.button.buttonStyle(NativeRetroPrimitiveButtonStyle(height: 28, horizontalPadding: 0))
             } else if self.compact {
                 self.button.buttonStyle(TileGridButtonStyle(height: 28 * self.textScale, horizontalPadding: 0))
+                    .focusable(interactions: .activate)
+                    .onKeyPress(.return, phases: .down) { _ in self.openRun(); return .handled }
+                    .onKeyPress(.space, phases: .up) { _ in self.openRun(); return .handled }
             } else {
                 self.button.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
             }
         }.background(PanelControlRegion())
             .mimicIconHelp(text("ci.open.gitlab"))
-            .accessibilityLabel(text("ci.open.gitlab"))
-            .accessibilityIdentifier("ci.gitlab")
     }
 
     private var button: some View {
-        Button {
-            guard ["http", "https"].contains(self.url.scheme?.lowercased() ?? "") else { return }
-            self.openURL(self.url)
-        } label: {
+        Button(action: self.openRun) {
             let glyph = (self.compact ? 16 : 18) * self.textScale
             GitLabMark().foregroundStyle(self.theme.color(self.compact ? .ink : .muted))
                 .frame(width: glyph, height: glyph).frame(width: 28 * self.textScale, height: 28 * self.textScale)
-        }
+        }.accessibilityLabel(text("ci.open.gitlab")).accessibilityIdentifier("ci.gitlab")
+    }
+
+    private func openRun() {
+        guard ["http", "https"].contains(self.url.scheme?.lowercased() ?? "") else { return }
+        self.openURL(self.url)
     }
 }

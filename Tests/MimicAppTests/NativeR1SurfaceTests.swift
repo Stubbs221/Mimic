@@ -18,13 +18,24 @@ import MimicCore
         window.isReleasedWhenClosed = false; window.title = "Очень длинное русское название вспомогательного окна"; window.contentView = view; window.orderFront(nil); return window
     }
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+    private func expectXPCaptionContour(_ view: NSView) throws {
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let edgeY = Int(10 * CGFloat(bitmap.pixelsHigh) / view.bounds.height)
+        for x in [0, bitmap.pixelsWide - 1] {
+            let corner = try #require(bitmap.colorAt(x: x, y: 0)?.usingColorSpace(.sRGB))
+            let edge = try #require(bitmap.colorAt(x: x, y: edgeY)?.usingColorSpace(.sRGB))
+            #expect(corner.alphaComponent < 0.05)
+            #expect(edge.alphaComponent > 0.95 && edge.blueComponent - edge.redComponent > 0.20)
+        }
+    }
     private func key(_ code: UInt16, _ chars: String = "", type: NSEvent.EventType = .keyDown, window: Int = 0) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code))
     }
-    private func render(_ view: NSView, _ name: String) throws {
+    private func render(_ view: NSView, _ name: String, backingScales: [Int] = [1, 2]) throws {
         try #require(view.bounds.width > 100 && view.bounds.height >= 40)
         view.layoutSubtreeIfNeeded(); view.displayIfNeeded(); try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        for backing in [1, 2] {
+        for backing in backingScales {
             let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(view.bounds.width) * backing), pixelsHigh: max(1, Int(view.bounds.height) * backing), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
             rep.size = view.bounds.size; view.cacheDisplay(in: view.bounds, to: rep)
             try #require(rep.representation(using: .png, properties: [:])).write(to: output.appendingPathComponent(name + "-\(backing)x.png"))
@@ -47,6 +58,10 @@ import MimicCore
                 #expect([NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].allSatisfy { window.standardWindowButton($0)?.isHidden == true })
             }
             window.contentView?.layoutSubtreeIfNeeded()
+            if appearance == .windowsXP {
+                #expect(!window.isOpaque && window.backgroundColor == .clear)
+                try expectXPCaptionContour(try #require(window.contentView))
+            }
             #expect(window.contentView!.bounds.width >= 499 && window.contentView!.bounds.height >= 250)
             #expect(plain.window === window && secure.window === window && note.window === window)
             #expect(plain.stringValue == "Сохранённый черновик" && secure.stringValue == "fixture-only")
@@ -63,6 +78,7 @@ import MimicCore
         note.unmarkText(); try await Task.sleep(for: .milliseconds(120))
         #expect(window.contentView !== content && note.window === window)
         adapter.restore(); #expect(window.contentView === content)
+        #expect(window.isOpaque)
     }
 
     @Test(arguments: [PanelAppearance.windows95, .windowsXP])
@@ -134,9 +150,9 @@ import MimicCore
         for appearance in PanelAppearance.allCases {
             model.appearance.select(appearance)
             var pages: [(String, AnyView)] = [("interface-map", AnyView(InterfaceMapView().mimicWindowChrome())), ("credentials", AnyView(VStack { CISettingsView(settings: model.ciSettings, hasCheckout: true); JenkinsSettingsView(settings: model.jenkinsSettings) }.padding(16).mimicWindowChrome()))]
-            for step in 0...5 {
+            for step in MimicSetupModel.Step.allCases {
                 setup.step = step
-                pages.append(("onboarding-\(step)", AnyView(MimicSetupView(setup: setup, model: model, uninstallMode: false, close: {}))))
+                pages.append(("onboarding-\(step.rawValue)", AnyView(MimicSetupView(setup: setup, model: model, uninstallMode: false, close: {}))))
                 // Each step is rendered immediately below, so the shared model cannot advance before layout.
                 let page = pages.removeLast(); try await renderPage(page, appearance: appearance, scale: appearance.isRetro ? 1.4 : 1, model: model)
             }
@@ -206,7 +222,7 @@ import MimicCore
             if appearance.isRetro {
                 let rail = try #require(descendants(host).compactMap { $0 as? NativeRetroScrollbar }.first { !$0.isHidden })
                 let scroll = try #require(rail.scroll)
-                let cards = descendants(host).compactMap { $0 as? NativeRetroArtwork.ArtworkView }.filter { $0.kind == .frame && $0.window === owner }
+                let cards = descendants(host).compactMap { $0 as? NativeRetroArtwork.ArtworkView }.filter { $0.kind == .windowFrame && $0.window === owner }
                 #expect(!cards.isEmpty)
                 let gaps = cards.map { rail.frame.minX - $0.convert($0.bounds, to: scroll).maxX }
                 #expect(gaps.allSatisfy { $0 >= 8 })
@@ -238,10 +254,11 @@ import MimicCore
                 ("ai-trend", AnyView(AIUsageTrendDetail(appearance: appearance, provider: .codex, state: trend)))
             ]
             for (name, content) in pages {
-                let host = NSHostingView(rootView: content.modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.mimicTextScale, 1.4))
+                let host = NSHostingView(rootView: content.modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.mimicTextScale, 1))
                 let width: CGFloat = name == "ai-trend" ? 340 : 320
                 let window = window(host, width: width, height: max(150, host.fittingSize.height)); defer { window.contentView = nil; window.close() }
                 try await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded(); try render(host, name + "-" + appearance.rawValue)
+                if appearance == .windowsXP && name == "build-activity" { try expectXPCaptionContour(host) }
                 #expect(host.fittingSize.width <= width + 1)
             }
             for kind in ["search", "report"] {
@@ -275,10 +292,71 @@ import MimicCore
                 try await Task.sleep(for: .milliseconds(60)); host.layoutSubtreeIfNeeded()
                 #expect(host.fittingSize.height <= 160, "Task content must fit the shared compact height")
                 #expect(host.fittingSize.width <= width + 1)
-                try render(host, "work02-\(appearance.rawValue)-\(Int(width))")
+                try render(host, "work02-\(appearance.rawValue)-\(Int(width))", backingScales: [1])
             }
         }
     }
+    @Test func workHelpersKeepReadingViewportAndInitialDraftAtStandardSize() async throws {
+        let suite = "WorkHelpers-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let model = TaskCoordinator(directory: root, defaults: defaults)
+        model.aiUsage.stop()
+        model.frameDiagnostics.enabled = false
+        model.motionSettings.reduceMotionOverride = true
+        defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+
+        var snapshot = WorkContextSnapshot()
+        snapshot.issue = WorkIssue(key: "DEMO-248", title: "Позиция списка", status: "В работе", url: "https://example.invalid/DEMO-248")
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("b-light", .tileGrid, .light), ("b-dark", .tileGrid, .dark),
+            ("win95", .windows95, .light), ("xp", .windowsXP, .light)
+        ]
+        for (name, appearance, scheme) in themes {
+            model.appearance.select(appearance)
+            for kind in ["documents", "search", "article", "report", "reportDraft"] {
+                let host = NSHostingView(rootView: WorkCardView(model: model, full: false, fixturePopup: kind, snapshot: snapshot)
+                    .padding(16).frame(width: 238)
+                    .modifier(MimicAppearanceRoot(store: model.appearance))
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.mimicTextScale, 1))
+                let windowNumbers = Set(NSApp.windows.map(\.windowNumber))
+                let owner = window(host, width: 320, height: 400)
+                owner.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                if let screen = NSScreen.main {
+                    owner.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 160, y: screen.visibleFrame.midY - 200))
+                }
+                defer { owner.contentView = nil; owner.close() }
+                try await Task.sleep(for: .milliseconds(420))
+                let popup = try #require(NSApp.windows.last(where: {
+                    !windowNumbers.contains($0.windowNumber) && $0 !== owner && $0.isVisible &&
+                        (appearance.isRetro ? NativeRetroPopupRegistry.owns($0) : $0.parent === owner || $0.className.contains("Popover"))
+                }), "Missing \(name) \(kind) helper")
+                let contents = try #require(popup.contentView)
+                contents.layoutSubtreeIfNeeded()
+                // The standard AppKit popover includes up to 26 points of system chrome.
+                #expect(contents.bounds.height <= (appearance.isRetro ? 440 : 466))
+                #expect(contents.bounds.width < 470)
+                if kind == "article" {
+                    let scrolling = descendants(contents).compactMap { $0 as? NSScrollView }.filter {
+                        ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 10
+                    }
+                    #expect(scrolling.count == 1, "Only the article body scrolls")
+                }
+                let editors = descendants(contents).compactMap { $0 as? NSTextView }.filter(\.isEditable)
+                if kind == "report" { #expect(editors.isEmpty) }
+                if kind == "reportDraft" {
+                    let editor = try #require(editors.first)
+                    #expect(editor.string.contains("Результаты не выбраны."))
+                }
+                try render(contents, "work-helper-\(name)-\(kind)", backingScales: [1])
+                if let retro = popup as? NativeRetroPopupPanel {
+                    retro.cancelOperation(nil)
+                    #expect(!retro.isVisible)
+                }
+            }
+        }
+    }
+
     private func renderPage(_ page: (String, AnyView), appearance: PanelAppearance, scale: CGFloat, model: TaskCoordinator) async throws {
         let host = R1SurfaceCountingHost(rootView: page.1.modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.mimicTextScale, scale))
         let window = window(host); defer { window.contentView = nil; window.close() }

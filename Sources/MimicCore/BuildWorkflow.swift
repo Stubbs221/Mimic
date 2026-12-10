@@ -1,4 +1,5 @@
 // Created by Василий Маслов on 09.10.2026.
+import Darwin
 import Foundation
 
 public enum BuildIntent: String, Codable, Sendable { case run, catalogue, cleanup }
@@ -91,6 +92,15 @@ public struct BuildTestCatalogue: Codable, Equatable, Sendable {
         self.project = project; self.developerDirectory = developerDirectory; scheme = parameters.scheme; configuration = parameters.configuration; destinationID = parameters.destinationID; testPlan = parameters.testPlan; self.tests = tests
     }
 
+    /// Preserve the catalogue's exact argument cases for the selected methods in one pass.
+    package func expectedCases(for methods: Set<String>) -> [String: [String]] {
+        var expected: [String: [String]] = [:]
+        for test in tests where methods.contains(test.id) {
+            if let cases = test.caseIdentifiers { expected[test.id] = cases }
+        }
+        return expected
+    }
+
     /// Xcode hierarchical enumeration nests target/class/case nodes. Only leaf case identifiers are selectable.
     public static func parse(_ data: Data) throws -> [BuildTest] {
         let json = try JSONSerialization.jsonObject(with: data)
@@ -143,11 +153,93 @@ public struct BuildTestCatalogue: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Catalogue pages
+
+package enum TestCataloguePage {
+    /// Preserve catalogue order and the exact total while keeping only a single page of matches.
+    @concurrent package static func payload(_ tests: [BuildTest], filter: String, cursor: BridgeValue?, limit: BridgeValue?) async throws -> [String: BridgeValue] {
+        let after = cursor?.string
+        let size = limit?.integer ?? 20
+        guard cursor == nil || after != nil, limit == nil || limit?.integer != nil,
+              (1...WorkflowContract.pageSize).contains(size) else { throw BuildError.arguments }
+        try Task.checkCancellation()
+
+        var items: [BuildTest] = []
+        let total: Int
+        let hasMore: Bool
+        if filter.isEmpty {
+            var start = tests.startIndex
+            if let after {
+                guard let index = tests.firstIndex(where: { $0.id == after }) else { throw BuildError.context }
+                start = index + 1
+            }
+            items = Array(tests[start...].prefix(size))
+            total = tests.count
+            hasMore = start + items.count < total
+        } else {
+            var matched = 0
+            var cursorFound = after == nil
+            var moreMatches = false
+            items.reserveCapacity(min(size, tests.count))
+            for test in tests {
+                try Task.checkCancellation()
+                guard test.id.localizedCaseInsensitiveContains(filter) else { continue }
+                matched += 1
+                if !cursorFound {
+                    cursorFound = test.id == after
+                } else if items.count < size {
+                    items.append(test)
+                } else {
+                    moreMatches = true
+                }
+            }
+            guard cursorFound else { throw BuildError.context }
+            total = matched
+            hasMore = moreMatches
+        }
+
+        var caseBudget = WorkflowContract.pageSize
+        let response = items.map { test in
+            let cases = test.caseIdentifiers.map { Array($0.prefix(caseBudget)) }
+            caseBudget -= cases?.count ?? 0
+            var value = BuildTest(id: test.id, target: test.target, className: test.className, name: test.name, caseIdentifiers: cases)
+            value.caseIdentifiersTruncated = (test.caseIdentifiers?.count ?? 0) > (cases?.count ?? 0)
+            return value
+        }
+        let next = hasMore ? items.last.map { BridgeValue.string($0.id) } : nil
+        return ["tests": try .encode(response), "nextCursor": next ?? .null, "total": .number(Double(total))]
+    }
+}
+
 public extension BuildActivity {
     var actionKey: String { parameters.intent == .cleanup ? "build.action.cleanup" : parameters.intent == .run ? "build.action.run" : parameters.intent == .catalogue ? "build.action.catalogue" : parameters.operation == .test ? "build.action.testsSelected" : parameters.operation == .buildForTesting ? "build.action.buildForTesting" : "build.action.build" }
     var progressTotal: Int { parameters.intent == .run ? 3 : 1 }
     /// Counts completed stages; an unknown compiler total remains indeterminate.
-    var selectedTestCount: Int? { parameters.operation == .test && parameters.testTarget == nil && !parameters.testIdentifiers.isEmpty && parameters.testIdentifiers.allSatisfy { $0.split(separator: "/").count == 3 } ? Set(parameters.testIdentifiers).count : nil }
+    var selectedTestCount: Int? {
+        let identifiers = parameters.testIdentifiers
+        guard parameters.operation == .test, parameters.testTarget == nil, !identifiers.isEmpty,
+              identifiers.allSatisfy(Self.isTestMethodIdentifier) else { return nil }
+        return Set(identifiers).count
+    }
+
+    /// ASCII separators can be located without walking every character of a long Swift Testing signature.
+    private static func isTestMethodIdentifier(_ id: String) -> Bool {
+        guard id.utf8.count == id.utf16.count, let count = id.utf8.withContiguousStorageIfAvailable({ bytes -> Int in
+            guard var start = bytes.baseAddress else { return 0 }
+            var remaining = bytes.count
+            var components = 0
+            while remaining > 0 {
+                guard let slash = memchr(start, Int32(UInt8(ascii: "/")), remaining) else { return components + 1 }
+                let length = start.distance(to: slash.assumingMemoryBound(to: UInt8.self))
+                if length > 0 { components += 1 }
+                if components > 3 { return components }
+                start = start.advanced(by: length + 1)
+                remaining -= length + 1
+            }
+            return components
+        }) else { return id.split(separator: "/").count == 3 }
+        return count == 3
+    }
     var progressFraction: Double? {
         if status == .succeeded { return 1 }
         if let count = completedTestCount, let total = selectedTestCount, total > 0 { return Double(count) / Double(total) }

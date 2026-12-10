@@ -12,14 +12,15 @@ import MimicCore
     private var motion: MimicWindowMotion!
     private var currentID: UUID?
     private var hiddenID: UUID?
-    private var deadlineID: UUID?
+    private var activityAtSelection: UUID?
+    private let autoHideDelay: Duration
     private var timer: Task<Void, Never>?
     private var observer: NSObjectProtocol?
     private var updating = false
     private var naturalHeight: CGFloat = 302
     var anchor: () -> NSRect? = { nil }
-    init(model: TaskCoordinator, defaults: UserDefaults = .standard) {
-        self.model = model; self.defaults = defaults
+    init(model: TaskCoordinator, defaults: UserDefaults = .standard, autoHideDelay: Duration = .seconds(5)) {
+        self.model = model; self.defaults = defaults; self.autoHideDelay = autoHideDelay
         currentID = model.builds.records.last { $0.startedAt != nil }?.id; hiddenID = currentID
         super.init()
         window.title = text("build.title"); window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = true
@@ -39,11 +40,28 @@ import MimicCore
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.screenChanged() } }
     }
     var isPresented: Bool { motion.desiredVisible }
-    func show() { currentID = model.builds.overlayActivity?.id; hiddenID = nil; update() }
+    func show(_ id: UUID) {
+        guard model.builds.activity(id) != nil else { return }
+        cancelAutoHide()
+        activityAtSelection = model.builds.automaticOverlayActivity?.id
+        model.builds.overlaySelection = id
+        currentID = id
+        hiddenID = nil
+        update()
+    }
     func update() {
-        guard let record = model.builds.overlayActivity else { return }
-        if currentID != record.id { timer?.cancel(); timer = nil; deadlineID = nil; hiddenID = model.builds.pinned ? nil : record.id; currentID = record.id }
-        if model.builds.pinned { timer?.cancel(); timer = nil; deadlineID = nil }
+        let builds = model.builds
+        if builds.pinned, builds.overlaySelection != nil, activityAtSelection != builds.automaticOverlayActivity?.id {
+            builds.overlaySelection = nil
+            activityAtSelection = nil
+        }
+        guard let record = builds.overlayActivity else { return }
+        if currentID != record.id {
+            cancelAutoHide()
+            hiddenID = builds.pinned ? nil : record.id
+            currentID = record.id
+        }
+        if builds.pinned { cancelAutoHide() }
         guard hiddenID != record.id else { return }
         let visible = anchor() ?? NSScreen.main?.visibleFrame ?? .zero
         var origin = window.isVisible ? window.frame.origin : defaults.string(forKey: "build.card.origin").map(NSPointFromString) ?? NSPoint(x: visible.maxX - Self.preferredWidth - 16, y: visible.minY + 16)
@@ -56,16 +74,25 @@ import MimicCore
         motion.setFrame(BootstrapActivityPanel.clamped(NSRect(origin: origin, size: .init(width: width, height: height)), to: screen), immediate: !window.isVisible)
         updating = false
         motion.setVisible(true)
-        if !model.builds.pinned, deadlineID == nil, record.status == .succeeded || record.status == .cancelled {
-            deadlineID = record.id
+        if !builds.pinned, timer == nil, record.status == .succeeded || record.status == .cancelled {
+            let delay = autoHideDelay
             timer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
-                guard !Task.isCancelled, let self, currentID == record.id, !model.builds.pinned else { return }
-                hide()
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, currentID == record.id else { return }
+                timer = nil
+                if !model.builds.pinned { hide() }
             }
         }
     }
-    func hide() { hiddenID = currentID; timer?.cancel(); timer = nil; motion.setVisible(false) }
+    func hide() {
+        cancelAutoHide()
+        currentID = model.builds.automaticOverlayActivity?.id
+        hiddenID = currentID
+        activityAtSelection = nil
+        model.builds.overlaySelection = nil
+        motion.setVisible(false)
+    }
+    private func cancelAutoHide() { timer?.cancel(); timer = nil }
     func windowDidMove(_ notification: Notification) { if !updating, !motion.isAnimatingFrame { defaults.set(NSStringFromPoint(window.frame.origin), forKey: "build.card.origin") } }
     private func screenChanged() {
         guard window.isVisible else { return }; updating = true; motion.beginDrag()
@@ -104,7 +131,8 @@ struct BuildOverlayContent: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let xp = theme.appearance == .windowsXP
+        VStack(alignment: .leading, spacing: xp ? 0 : 6) {
             HStack {
                 Text(buildTitle(record)).mimicRetrofittedFont(.system(size: 13, weight: .semibold), role: .heading).lineLimit(1).mimicHelp(buildTitle(record))
                 Spacer(minLength: 4)
@@ -115,7 +143,30 @@ struct BuildOverlayContent: View {
                     .mimicActionHelp(text(builds.pinned ? "build.pin.autoHide.help" : "build.pin.keep.help"), describing: true)
                     .accessibilityIdentifier("build.overlay.pin")
                 Button(action: hide) { Image(systemName: "xmark") }.buttonStyle(MimicCaptionButtonStyle(caption: "close")).accessibilityLabel(text("build.hide")).mimicIconHelp(text("build.hide"))
-            }.mimicRetroHeading()
+            }
+            .padding(.leading, xp ? 8 : 0).padding(.trailing, xp ? 6 : 0)
+            .mimicRetroHeading()
+            details.padding(xp ? MimicMetrics.cardInsets : EdgeInsets())
+        }.padding(xp ? EdgeInsets() : MimicMetrics.cardInsets).frame(width: builds.overlayWidth).fixedSize(horizontal: false, vertical: true)
+            .background {
+                if xp { NativeRetroArtwork(appearance: theme.appearance, kind: .windowFrame) }
+                else { theme.color(.surface) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
+            .overlay {
+                if !xp {
+                    RoundedRectangle(cornerRadius: theme.retro ? 0 : 18)
+                        .stroke(.primary.opacity(contrast == .increased ? 0.5 : 0.12))
+                        .modifier(NativeRetroSurface())
+                }
+            }
+            .accessibilityIdentifier("build.overlay")
+            .background(GeometryReader { proxy in Color.clear.preference(key: BuildOverlayHeight.self, value: proxy.size.height) })
+            .onPreferenceChange(BuildOverlayHeight.self) { self.measured($0) }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(status(record)).lineLimit(1).truncationMode(.middle).mimicHelp(status(record))
                 Spacer(minLength: 0)
@@ -153,13 +204,7 @@ struct BuildOverlayContent: View {
                 Spacer(minLength: 0)
                 Button(text("build.output")) { builds.showResult(record.id) }
             }.controlSize(.small).buttonStyle(MimicAuxiliaryButtonStyle())
-        }.padding(MimicMetrics.cardInsets).frame(width: builds.overlayWidth).fixedSize(horizontal: false, vertical: true)
-            .background { theme.color(.surface) }
-            .clipShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18)).overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 18).stroke(.primary.opacity(contrast == .increased ? 0.5 : 0.12)))
-            .modifier(NativeRetroSurface())
-            .accessibilityIdentifier("build.overlay")
-            .background(GeometryReader { proxy in Color.clear.preference(key: BuildOverlayHeight.self, value: proxy.size.height) })
-            .onPreferenceChange(BuildOverlayHeight.self) { self.measured($0) }
+        }
     }
     private func clock(_ record: BuildActivity) -> some View {
         MimicActivityClock(running: record.status.isPending) { _ in Text(buildDuration(record)).monospacedDigit() }

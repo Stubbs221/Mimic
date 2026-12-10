@@ -9,8 +9,8 @@ import Testing
 
 private actor RepairEvidenceHTTP: CIHTTPTransport {
     let partial: Bool
-    let ambiguousMR: Bool
-    init(partial: Bool = false, ambiguousMR: Bool = false) { self.partial = partial; self.ambiguousMR = ambiguousMR }
+    let matchesPipeline: Bool
+    init(partial: Bool = false, matchesPipeline: Bool = true) { self.partial = partial; self.matchesPipeline = matchesPipeline }
     func sendBounded(_ request: URLRequest, maximumBytes: Int) async throws -> CIHTTPResponse {
         let result = try await send(request)
         #expect(result.data.count <= maximumBytes)
@@ -19,8 +19,16 @@ private actor RepairEvidenceHTTP: CIHTTPTransport {
     func send(_ request: URLRequest) async throws -> CIHTTPResponse {
         let url = request.url!, path = url.path
         let body: Any
-        if path.hasSuffix("/pipelines/7/merge_requests") { body = ambiguousMR ? [["iid": 3], ["iid": 4]] : [["iid": 3]] }
-        else if path.hasSuffix("/merge_requests/3") { body = ["state": "opened", "source_project_id": 2, "source_branch": "feature/source", "sha": String(repeating: "a", count: 40), "web_url": "https://ci.example.invalid/team/app/-/merge_requests/3"] }
+        if path.hasSuffix("/pipelines/7/merge_requests") { return .init(data: Data(), status: 404) }
+        if path.hasSuffix("/merge_requests/3/pipelines") {
+            let page = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "page" }?.value
+            if page == "1" { return .init(data: Data("[]".utf8), status: 200, nextPage: "2") }
+            #expect(page == "2")
+            body = [["id": 7, "sha": String(repeating: matchesPipeline ? "b" : "c", count: 40)]]
+        } else if path.hasSuffix("/merge_requests/3") {
+            body = ["iid": 3, "target_project_id": 1, "state": "opened", "source_project_id": 2, "source_branch": "feature/source",
+                    "sha": String(repeating: "a", count: 40), "web_url": "https://ci.example.invalid/team/app/-/merge_requests/3"]
+        }
         else if path.hasSuffix("/projects/2") { body = ["ssh_url_to_repo": "git@ci.example.invalid:fork/app.git"] }
         else if path.hasSuffix("/jobs") {
             let latest = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "include_retried" })?.value == "false"
@@ -48,8 +56,8 @@ struct CIRepairEvidenceTests {
         let source = try await GitLabClient(transport: RepairEvidenceHTTP()).repairSource(snapshot: snapshot, connection: connection, token: "fixture")
         #expect(source.projectID == 2 && source.branch == "feature/source")
         #expect(source.headSHA != snapshot.summary.sha && source.repositoryURL == "git@ci.example.invalid:fork/app.git")
-        await #expect(throws: (any Error).self) {
-            _ = try await GitLabClient(transport: RepairEvidenceHTTP(ambiguousMR: true)).repairSource(snapshot: snapshot, connection: connection, token: "fixture")
+        await #expect(throws: CIRepairError.sourceBranchUnavailable) {
+            _ = try await GitLabClient(transport: RepairEvidenceHTTP(matchesPipeline: false)).repairSource(snapshot: snapshot, connection: connection, token: "fixture")
         }
     }
     @Test(arguments: [false, true]) func confirmsSuccessfulReplacementOnlyWithCompleteExactCurrentJobListing(partial: Bool) async throws {

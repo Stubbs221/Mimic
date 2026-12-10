@@ -201,6 +201,20 @@ struct MimicMotionTests {
         #expect(fixture.window.frame == current && !fixture.controller.isAnimatingFrame)
         fixture.controller.setFrame(target, immediate: true)
         #expect(fixture.window.frame == target)
+
+        var applied: NSRect?
+        fixture.controller.frameChanged = { applied = $0 }
+        let lip = NSRect(x: target.midX - 78, y: top - 6, width: 156, height: 6)
+        fixture.controller.setFrame(lip, source: .pointer, easeOutDuration: 0.125)
+        fixture.advance(0.025)
+        #expect(fixture.window.frame.height < 100)
+        #expect(abs(fixture.window.frame.maxY - top) < 0.01)
+        #expect(applied == fixture.window.frame)
+        let interruptedFrame = fixture.window.frame
+        fixture.controller.setFrame(target, source: .pointer, easeOutDuration: 0.18)
+        #expect(fixture.window.frame == interruptedFrame)
+        fixture.advance(0.19)
+        #expect(fixture.window.frame == target && applied == target)
     }
 
     @Test func keyboardNavigationPreservesDraftsAndManualScrollInvalidatesRequest() throws {

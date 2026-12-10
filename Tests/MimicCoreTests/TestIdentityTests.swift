@@ -62,6 +62,39 @@ struct TestIdentityTests {
         try store.save(result, id: id)
         #expect(try store.load(id)?.executions?.count == 4)
     }
+
+    @Test func decodedFactsAreReusedOnlyForTheSameFileVersion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = BuildResultStore(root: root), id = UUID()
+        var result = BuildResult()
+        result.executions = TestIdentityParser.parse(try fixture("swift-testing")).facts
+        try store.save(result, id: id)
+        let original = try #require(await store.loadAsync(id, reusing: nil))
+        let reused = try #require(await store.loadAsync(id, reusing: original))
+        #expect(reused === original)
+
+        result.executions?.removeLast()
+        try store.save(result, id: id)
+        let replacement = try #require(await store.loadAsync(id, reusing: original))
+        #expect(replacement !== original && replacement.result.executions?.count == 3)
+
+        let url = store.url(id)
+        let bytes = try Data(contentsOf: url)
+        let changed = try #require(String(bytes: bytes, encoding: .utf8)).replacingOccurrences(of: "Passed", with: "Failed")
+        let data = Data(changed.utf8)
+        #expect(data.count == bytes.count && data != bytes)
+        try data.write(to: url)
+        let updated = try #require(await store.loadAsync(id, reusing: replacement))
+        #expect(updated !== replacement && updated.result.executions?.contains { $0.status == "Failed" } == true)
+
+        try FileManager.default.removeItem(at: url)
+        #expect(try await store.loadAsync(id, reusing: updated) == nil)
+        let other = UUID()
+        try store.save(result, id: other)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: store.url(other))
+        await #expect(throws: BuildError.arguments) { try await store.loadAsync(id, reusing: updated) }
+    }
     @Test func argumentCaseIdentitySurvivesNestedRetryIdentifiers() {
         let url = "test://com.apple.xcode/Fixture/Tests/Suite/check(value:)?args=opaque"
         let nodes: [[String: Any]] = [["nodeType": "Test Case", "nodeIdentifier": "Tests/Suite/check(value:)", "children": [["nodeType": "Arguments", "nodeIdentifierURL": url, "result": "Passed", "children": [["nodeType": "Test Case Run", "nodeIdentifier": "attempt-one", "result": "Failed"], ["nodeType": "Test Case Run", "nodeIdentifier": "attempt-two", "result": "Passed"]]]]]]
@@ -76,5 +109,29 @@ struct TestIdentityTests {
         var value = record(["Tests/Suite/test()"]); value.requestedTestCases = ["Tests/Suite/test()": ["one", "two"]]
         let result = TestVerificationReader.verify(record: value, nodes: nodes, summary: .init(total: 2, passed: 2, failed: 0, skipped: 0, expectedFailures: 0), detailsComplete: true)
         #expect(result.verdict == "incomplete" && result.unmatchedCases["Tests/Suite/test()"] == ["two"])
+    }
+
+    @Test func factPagesPreserveByteBudgetAndResumeAtTheFirstUnsentFact() async throws {
+        let facts = (0..<100).map { index in
+            let argument = "\(index)/" + String(repeating: "a/", count: 1700)
+            return TestExecutionFact(method: "Tests/Suite/test()", caseID: argument, status: "Passed", duration: nil,
+                                     identifierURL: argument, configurationID: nil, deviceID: nil, attempt: 1)
+        }
+        var result = BuildResult(); result.executions = facts
+        var cursor: BridgeValue?, received: [String] = []
+        repeat {
+            let page = try await TestFactsPage.payload(result, cursor: cursor, limit: .number(100))
+            let items = try #require(page["items"].array)
+            let end = received.count + items.count
+            #expect(try JSONEncoder().encode(Array(facts[received.count..<end])).count <= 256 * 1024)
+            if end < facts.count { #expect(try JSONEncoder().encode(Array(facts[received.count...end])).count > 256 * 1024) }
+            received += items.compactMap { $0["caseID"].string }
+            cursor = page["nextCursor"].string.map(BridgeValue.string)
+        } while cursor != nil
+        #expect(received == facts.map(\.caseID))
+        await #expect(throws: BuildError.context) { try await TestFactsPage.payload(result, cursor: .string("001"), limit: .number(100)) }
+        await #expect(throws: BuildError.context) { try await TestFactsPage.payload(result, cursor: .string("100"), limit: .number(100)) }
+        let empty = try await TestFactsPage.payload(result, cursor: .string("99"), limit: .number(100))
+        #expect(empty["items"].array?.isEmpty == true && empty["nextCursor"] == .null)
     }
 }

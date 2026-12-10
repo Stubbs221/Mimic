@@ -135,6 +135,11 @@ struct AIProviderTests {
         #expect(throws: AIError.processFailed) { try adapter.response(stdout: Data("{\"type\":\"thread.started\"}\n".utf8)) }
         #expect(throws: AIError.unexpectedTool) { try adapter.response(stdout: Data("{\"type\":\"item.started\",\"item\":{\"type\":\"command_execution\"}}\n".utf8)) }
         #expect(throws: AIError.invalidJSON) { try adapter.response(stdout: Data("invalid".utf8)) }
+        let notice = Data(#"{"type":"item.completed","item":{"type":"error","message":"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`."}}"#.utf8) + Data([10])
+        #expect(try adapter.response(stdout: notice + final) == "Root cause")
+        #expect(throws: AIError.unexpectedTool) {
+            try adapter.response(stdout: Data("{\"type\":\"turn.started\"}\n".utf8) + notice + final)
+        }
     }
 
     @Test
@@ -156,12 +161,15 @@ struct AIProviderTests {
 
 extension AIProviderTests {
     @Test
-    func enabledRestrictionIsRejectedEvenIfFlagIsAccepted() {
+    func enabledRestrictionIsRejectedEvenIfFlagIsAccepted() throws {
         let help = "--json --ephemeral --ignore-user-config --ignore-rules --strict-config --sandbox read-only --disable --enable --skip-git-repo-check"
-        let features = CodexAIAdapter.disabledFeatures.map { $0 + " stable " + ($0 == "unified_exec" ? "true" : "false") } + ["skip_host_skill_discovery experimental true"]
+        let flags = ["unified_exec stable true", "skip_host_skill_discovery experimental true"]
+        let features = CodexAIAdapter.disabledFeatures.map { $0 + " stable " + ($0 == "shell_tool" ? "true" : "false") } + flags
         #expect(throws: AIError.unsupportedCLI) {
             try CodexAIAdapter().validate(executable: "/fake", outputs: ["fixture", help, features.joined(separator: "\n")])
         }
+        let shellDisabled = CodexAIAdapter.disabledFeatures.map { $0 + " stable false" } + flags
+        #expect(try CodexAIAdapter().validate(executable: "/fake", outputs: ["fixture", help, shellDisabled.joined(separator: "\n")]).provider == .codex)
         #expect(throws: AIError.emptyResponse) { try CodexAIAdapter().response(stdout: Data("{\"type\":\"turn.completed\"}\n".utf8)) }
     }
 }

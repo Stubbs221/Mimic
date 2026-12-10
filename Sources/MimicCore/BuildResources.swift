@@ -34,6 +34,40 @@ public struct BuildResourceRequirement: Codable, Equatable, Sendable {
                   version.tagPrefix.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"#, options: .regularExpression) != nil else { throw ProfileError.parameter }
         }
     }
+
+    /// Agent recovery can only run a profile action that needs no separate cleanup or IDE consent.
+    public func allowsAgentRecovery(in profile: MimicProfile) -> Bool {
+        guard platform == .ios, let action = profile.actions.first(where: { $0.id == recoveryActionID }),
+              action.allowsMCP, action.remote == nil, action.presentation == .regular, !action.requiresXcodeQuit,
+              !action.steps.contains(where: { $0.cleanup != nil }) else { return false }
+        return true
+    }
+}
+
+/// The exact resource and version accepted before queueing. Legacy tasks infer the resource from their action.
+public struct BuildResourceRecovery: Codable, Equatable, Sendable {
+    public let resourceID: String
+    public let expectedVersion: String?
+    public let owner: String?
+    public var verified = false
+
+    public init(resourceID: String, expectedVersion: String?, owner: String?) {
+        self.resourceID = resourceID
+        self.expectedVersion = expectedVersion
+        self.owner = owner
+    }
+}
+
+extension TaskRecord {
+    /// Use the pinned ID when multiple requirements share the same action and parameters.
+    public var buildResourceRequirement: BuildResourceRequirement? {
+        guard let execution = profileExecution, !execution.preview else { return nil }
+        return execution.snapshot.profile.buildResources?.first { requirement in
+            (resourceRecovery == nil || requirement.id == resourceRecovery?.resourceID)
+                && requirement.recoveryActionID == execution.actionID
+                && requirement.recoveryParameters == execution.parameters
+        }
+    }
 }
 
 /// A bounded scalar in a configuration file selects a local Git tag in the resource repository.

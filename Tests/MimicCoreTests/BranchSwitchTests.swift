@@ -436,7 +436,122 @@ struct BranchSwitchTests {
         #expect(restored.active?.phase == .needsReview); #expect(restored.hasPending)
         #expect(restored.rebaseEnabled(path: project.path))
         #expect(restored.active?.diagnostic.isEmpty == true)
-        #expect(try await restored.cancel(id).phase == .cancelled)
+        let cancelled = try await restored.cancel(id)
+        #expect(cancelled.phase == .cancelled && cancelled.rebaseBackupRef == nil)
         #expect(!restored.hasPending)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func cancellingResolvedRebaseKeepsResolutionReachable(restart: Bool) async throws {
+        let fixture = try SwitchFixture(conflict: true)
+        defer { fixture.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = BranchSwitchCoordinator(defaults: defaults, temporaryRoot: fixture.root)
+        let id = UUID(), project = try fixture.project
+        try coordinator.setRebase(true, path: project.path)
+        _ = try coordinator.start(id: id, project: project, target: "feature/quoted-$value")
+        let deadline = ContinuousClock.now + .seconds(8)
+        while coordinator.isExecuting, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let paused = try coordinator.operation(id)
+        try #require(paused.phase == .rebaseConflict)
+        coordinator.openManualChat = { _ in true }
+        try await coordinator.openChat(id)
+        _ = try coordinator.claim(id, threadID: "fixture-agent")
+        let path = try #require(paused.worktree), base = try #require(paused.developSHA)
+        let retry = BranchGitProcess.capture("/usr/bin/git", ["-C", path, "rebase", "--no-update-refs", base], directory: nil, environment: nil)
+        try #require(retry.0 != 0)
+        try fixture.write("conflict.txt", "resolved\n", directory: URL(fileURLWithPath: path))
+        try fixture.git(["add", "conflict.txt"], path: path)
+        try fixture.git(["-c", "core.editor=true", "rebase", "--continue"], path: path)
+        let resolved = try fixture.git(["rev-parse", "HEAD"], path: path)
+        try #require(resolved != paused.targetSHA)
+        try #require(fixture.git(["status", "--porcelain"], path: path).isEmpty)
+        let owner = restart ? BranchSwitchCoordinator(defaults: defaults, temporaryRoot: fixture.root) : coordinator
+        try #require(owner.operation(id).phase == (restart ? .needsReview : .resolving))
+        let cancelled = try await owner.cancel(id, threadID: restart ? nil : "fixture-agent")
+        #expect(cancelled.phase == .cancelled)
+        try #require(cancelled.rebaseBackupRef == "refs/mimic/rebase-recovery/" + id.uuidString)
+        let backup = try #require(cancelled.rebaseBackupRef)
+        #expect(try fixture.git(["rev-parse", backup]) == resolved)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(try fixture.git(["rev-parse", paused.target]) == paused.targetSHA)
+        #expect(try fixture.git(["symbolic-ref", "--short", "HEAD"]) == project.branch)
+        let reloaded = BranchSwitchCoordinator(defaults: defaults, temporaryRoot: fixture.root)
+        #expect(try reloaded.operation(id).rebaseBackupRef == backup)
+    }
+
+    @Test func branchSwitchRestoresItsOwnStashWhenAnotherWorktreeStashes() async throws {
+        let fixture = try SwitchFixture()
+        defer { fixture.remove() }
+        let sibling = fixture.root.appendingPathComponent("sibling")
+        try fixture.git(["worktree", "add", "--detach", sibling.path, "HEAD"])
+        try fixture.write("staged.txt", "sibling edit\n", directory: sibling)
+        try fixture.write("unstaged.txt", "source edit\n")
+        let before = try fixture.git(["status", "--porcelain=v1"])
+        let hook = fixture.repo.appendingPathComponent(".git/hooks/reference-transaction")
+        let once = fixture.root.appendingPathComponent("sibling-stash-ran")
+        let script = """
+        #!/bin/sh
+        [ "$1" = committed ] || exit 0
+        while read -r old new ref; do
+            if [ "$ref" = refs/stash ] && [ ! -e '\(once.path)' ]; then
+                : > '\(once.path)'
+                /usr/bin/env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE /usr/bin/git -C '\(sibling.path)' stash push -m 'sibling fixture'
+            fi
+        done
+        """
+        try Data(script.utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+        let op = try await BranchSwitchGit(temporaryRoot: fixture.root).prepare(fixture.operation(rebase: false)) { _ in }
+        try #require(FileManager.default.fileExists(atPath: once.path))
+        let entries = try fixture.git(["stash", "list", "--format=%H%x00%gs"])
+        try #require(entries.contains("sibling fixture") && entries.contains(op.id.uuidString))
+        let own = try #require(entries.split(separator: "\n").first { $0.contains(op.id.uuidString) }?.split(separator: "\0").first.map(String.init))
+        #expect(op.phase == .succeeded)
+        #expect(op.stashSHA == own)
+        let after = try fixture.git(["status", "--porcelain=v1"])
+        let sourceEdit = try String(contentsOf: fixture.repo.appendingPathComponent("unstaged.txt"), encoding: .utf8)
+        let siblingEdit = try String(contentsOf: fixture.repo.appendingPathComponent("staged.txt"), encoding: .utf8)
+        #expect(after == before)
+        #expect(sourceEdit == "source edit\n")
+        #expect(siblingEdit == "base\n")
+    }
+
+    @MainActor @Test func disappearingStashLeavesAnExplicitRecoveryState() async throws {
+        let fixture = try SwitchFixture()
+        defer { fixture.remove() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try fixture.write("unstaged.txt", "source edit\n")
+        let hook = fixture.repo.appendingPathComponent(".git/hooks/reference-transaction")
+        let removed = fixture.root.appendingPathComponent("removed-stash")
+        let script = """
+        #!/bin/sh
+        [ "$1" = committed ] || exit 0
+        while read -r old new ref; do
+            if [ "$ref" = refs/stash ] && [ ! -e '\(removed.path)' ]; then
+                printf '%s' "$new" > '\(removed.path)'
+                /usr/bin/git -C '\(fixture.repo.path)' stash drop
+            fi
+        done
+        """
+        try Data(script.utf8).write(to: hook)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+        let coordinator = BranchSwitchCoordinator(defaults: defaults, temporaryRoot: fixture.root)
+        let id = UUID(), project = try fixture.project
+        _ = try coordinator.start(id: id, project: project, target: "feature/quoted-$value")
+        let deadline = ContinuousClock.now + .seconds(4)
+        while coordinator.isExecuting, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let operation = try coordinator.operation(id)
+        let savedSHA = try String(contentsOf: removed, encoding: .utf8)
+        try #require(fixture.git(["status", "--porcelain"]).isEmpty)
+        try #require(fixture.git(["stash", "list"]).isEmpty)
+        try #require(fixture.git(["show", "\(savedSHA):unstaged.txt"]) == "source edit")
+        #expect(operation.phase == .needsReview)
+        #expect(coordinator.active?.id == id)
+        #expect(try fixture.git(["branch", "--show-current"]) == project.branch)
     }
 }

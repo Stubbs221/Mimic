@@ -180,7 +180,11 @@ final class FrameDiagnosticsNativeView: NSView {
     private func help(at point: NSPoint) -> String {
         if graphRect.contains(point) { return graphHelp(at: point) }
         let report = samples.report()
-        return text("diagnostics.help") + String(format: "\np95 %.2f · p99 %.2f %@ · >2×: %d (%.0f s)", report.p95MS, report.p99MS, text("diagnostics.ms"), report.overTwoBudgets, report.elapsedSeconds)
+        guard report.intervalCount > 0 else { return text("diagnostics.help") }
+        return text("diagnostics.help") + "\n" + String(
+            format: "p95 %.1f · p99 %.1f %@ · >2×: %d (%.0f %@)", locale: Locale.current,
+            report.p95MS, report.p99MS, text("diagnostics.ms"), report.overTwoBudgets, report.elapsedSeconds, text("diagnostics.seconds")
+        )
     }
     override func draw(_ dirtyRect: NSRect) {
         let font = choice.isRetro ? NativeRetro.font(choice, scale: textScale) : NSFont.monospacedDigitSystemFont(ofSize: 11 * textScale, weight: .regular)
@@ -189,13 +193,14 @@ final class FrameDiagnosticsNativeView: NSView {
                    withAttributes: [.font: font, .foregroundColor: choice.isRetro ? NativeRetro.color("ink", appearance: choice) : tiled ? MimicTheme.adaptive("ink") : NSColor.labelColor])
         let unitFont = choice.isRetro ? NativeRetro.font(choice, role: .caption, scale: textScale) : NSFont.systemFont(ofSize: 10 * textScale), unit = text("diagnostics.ms") as NSString
         let size = unit.size(withAttributes: [.font: unitFont])
+        let muted = choice.isRetro ? NativeRetro.color("muted", appearance: choice) : tiled ? MimicTheme.adaptive("muted") : NSColor.secondaryLabelColor
         unit.draw(at: NSPoint(x: bounds.maxX - size.width, y: (bounds.height - size.height) / 2),
-                  withAttributes: [.font: unitFont, .foregroundColor: NSColor.secondaryLabelColor])
+                  withAttributes: [.font: unitFont, .foregroundColor: muted])
         let plot = graphRect, scale = snapshot.scaleMS
         let reference = NSBezierPath(); reference.move(to: NSPoint(x: plot.minX, y: plot.maxY - snapshot.budgetMS / scale * plot.height))
         reference.line(to: NSPoint(x: plot.maxX, y: plot.maxY - snapshot.budgetMS / scale * plot.height))
         reference.setLineDash([2, 2], count: 2, phase: 0); reference.lineWidth = 0.5
-        NSColor.secondaryLabelColor.withAlphaComponent(0.5).setStroke(); reference.stroke()
+        muted.withAlphaComponent(0.5).setStroke(); reference.stroke()
         let graph = NSBezierPath(); var connected = false
         for (index, value) in snapshot.peaks.enumerated() {
             guard let value else { connected = false; continue }
@@ -214,11 +219,10 @@ struct FrameDiagnosticsSettingsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(text("diagnostics.title")).mimicFont(.heading)
             SettingsSwitch(title: text("diagnostics.enabled"), isOn: $settings.enabled, identifier: "settings.frameDiagnostics")
-            DisclosureGroup(text("settings.diagnostics.help"), isExpanded: $helpExpanded) {
-                Text(text("diagnostics.help")).mimicFont(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
-            }.mimicFont(.caption)
-
+            MimicDisclosure(text("settings.diagnostics.help"), isExpanded: $helpExpanded, trailingIndicator: true) {
+                Text(text("diagnostics.help")).mimicFont(.caption).mimicForeground(.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

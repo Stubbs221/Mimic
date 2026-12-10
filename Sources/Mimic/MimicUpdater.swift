@@ -17,6 +17,7 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     @Published private(set) var state: State = .unavailable
     @Published private(set) var availableVersion = ""
     @Published private(set) var progress: Double?
+    @Published private(set) var didDeferInstallation = false
     @Published var automatic: Bool {
         didSet {
             self.defaults.set(self.automatic, forKey: "mimic.automaticUpdates")
@@ -45,10 +46,14 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     var showSettings: (() -> Void)?
     var willRelaunch: (() -> Void)?
     var hasPendingInstallation: Bool { [.waiting, .preparing, .installing].contains(self.state) }
-    var canCheck: Bool { self.updaterCanCheck && !self.hasPendingInstallation }
+    var canCheck: Bool {
+        guard updaterCanCheck else { return false }
+        return [.idle, .current, .available, .failed].contains(state)
+    }
+    var canInstallAvailable: Bool { state == .available && pendingChoice != nil }
     var status: String {
         let base = text(self.state == .idle && !self.automatic ? "update.state.disabled" : "update.state." + self.state.rawValue)
-        return self.availableVersion.isEmpty ? base : base + " · " + self.availableVersion
+        return self.availableVersion.isEmpty || [.idle, .checking].contains(state) ? base : base + " · " + self.availableVersion
     }
 
     init(integration: MimicIntegration, lifecycle: MimicUpdateLifecycle, defaults: UserDefaults = .standard) {
@@ -92,6 +97,7 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     }
     /// Cancel only the update. Local work is left to the ordinary user-initiated quit flow.
     func deferInstallation() {
+        if hasPendingInstallation { didDeferInstallation = true }
         self.generation += 1
         self.waitingTask?.cancel(); self.waitingTask = nil
         let choice = self.installationChoice
@@ -142,8 +148,12 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
         reply(SUUpdatePermissionResponse(automaticUpdateChecks: self.automatic, sendSystemProfile: false))
     }
-    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) { self.state = .checking }
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        didDeferInstallation = false
+        state = .checking
+    }
     func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        didDeferInstallation = false
         self.availableVersion = item.displayVersionString
         guard !item.isInformationOnlyUpdate else { self.state = .available; reply(.dismiss); return }
         if state.stage == .installing { self.showReady(toInstallAndRelaunch: reply); return }
@@ -157,7 +167,8 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
     }
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) { self.handleAbort(error); acknowledgement() }
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
-        self.state = .downloading; self.cancelDownload = cancellation; self.receivedLength = 0; self.progress = nil
+        self.state = .downloading; self.cancelDownload = cancellation
+        self.expectedLength = 0; self.receivedLength = 0; self.progress = nil
     }
     func showDownloadDidReceiveExpectedContentLength(_ length: UInt64) { self.expectedLength = length }
     func showDownloadDidReceiveData(ofLength length: UInt64) {
@@ -211,7 +222,7 @@ final class MimicUpdater: NSObject, ObservableObject, SPUUserDriver, SPUUpdaterD
         self.waitingTask = Task { [weak self] in
             while let self, !Task.isCancelled, self.state == .installing {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if self.state == .installing, self.integration.model.updateOwner == self.reservationID, self.integration.developmentUpdateReady { retry() }
+                if self.state == .installing, self.integration.model.updateOwner == self.reservationID, self.integration.canTerminateForUpdate { retry() }
             }
         }
     }

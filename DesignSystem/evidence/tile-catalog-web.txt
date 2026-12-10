@@ -1,0 +1,20 @@
+# Created by Василий Маслов on 17.11.2026.
+# Chromium deviceScaleFactor=1. App fixture uses both host transports.
+# Reproduce: from Web, run node check-settings-panel.mjs --catalog-only.
+PASS K1 codex-b-light 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-b-light 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-b-dark 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-b-dark 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-win95 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-win95 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-xp 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 codex-xp 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-b-light 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-b-light 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-b-dark 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-b-dark 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-win95 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-win95 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-xp 488 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS K1 opencode-xp 292 at 100% ready focus hover pressed no-results all-added revision-conflict
+PASS: K1 tile placement via both hosts in four themes at 100%

@@ -1,0 +1,37 @@
+# Created by Василий Маслов on 17.11.2026.
+# Shared web panel at 100% with local fake tasks in Codex and OpenCode transports.
+# From Web: node check-bootstrap-history.mjs --hosts-only.
+# Extended card: initial example, previous task with missing output, technical disclosure, active terminal and 16 px inset.
+# Terminal: unselected until click, local encrypted fixture input, same DOM element and active field retained through a theme change; cancellation clears selection.
+# History: keyboard disclosure and repeat, 4/10 progress, failed run with missing output, 68 px empty terminal, actions below the output, and technical disclosure after actions.
+# The fixture uses long Russian copy and the narrow 320 px panel.
+
+PASS Bootstrap codex light at 100% / 320 and 440 px
+PASS Bootstrap codex dark at 100% / 320 and 440 px
+PASS Bootstrap codex win95 at 100% / 320 and 440 px
+PASS Bootstrap codex xp at 100% / 320 and 440 px
+PASS Bootstrap opencode light at 100% / 320 and 440 px
+PASS Bootstrap opencode dark at 100% / 320 and 440 px
+PASS Bootstrap opencode win95 at 100% / 320 and 440 px
+PASS Bootstrap opencode xp at 100% / 320 and 440 px
+
+# Mini and Full materialize as 160 px cards. Run node check-bootstrap-history.mjs --compact-only. At 320 px the fixture checks horizontal containment. Enter launches iOS, the recorded step count advances to 4/10, Space cancels, and a failed record restores the direct launch action.
+PASS Bootstrap codex light Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex light Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex dark Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex dark Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex win95 Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex win95 Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex xp Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap codex xp Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode light Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode light Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode dark Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode dark Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode win95 Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode win95 Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode xp Mini at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+PASS Bootstrap opencode xp Full at 100% direct launch, actual 4/10, keyboard cancellation, failed state
+
+# BS3 layout comparison at 100% (Figma 165:56263): the approved compact footer follows the status or progress. The functional matrix above does not cover that order or the approved compact Analyze action in the error state.
+

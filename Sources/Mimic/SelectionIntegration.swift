@@ -18,19 +18,14 @@ extension MimicIntegration {
         if ["start_ci_evidence", "get_ci_evidence", "get_ci_job_diagnostic", "list_test_artifacts", "get_test_artifact"].contains(request.method) { return try await evidenceRequest(request) }
         if request.method == "cancel_workflow_pending" {
             guard let workflow = p["workflowID"]?.string.flatMap(UUID.init(uuidString:)), let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)) else { throw WorkflowFieldError("invalidUUID", field: "workflowID") }
-            return try model.builds.cancelWorkflowPending(workflow.uuidString, owner: owner, requestID: id)
+            return try await model.builds.cancelWorkflowPending(workflow.uuidString, owner: owner, requestID: id)
         }
         if request.method == "get_test_facts" {
             let record = try accessibleBuild(p["activityID"], thread: thread)
             let result = try await model.builds.result(record.id)
+            let page = try await TestFactsPage.payload(result, cursor: p["cursor"], limit: p["limit"] ?? .number(100))
             guard canAccess(record.project, threadID: thread) else { throw BuildError.context }
-            let facts = result.executions ?? []
-            let indexed = facts.enumerated().map { (id: String($0.offset), fact: $0.element) }
-            var page = try paginate(indexed, cursor: p["cursor"], limit: p["limit"] ?? .number(100), id: { $0.id })
-            while page.items.count > 1, try JSONEncoder().encode(page.items.map(\.fact)).count > 256 * 1024 {
-                page.items.removeLast(); page.next = page.items.last?.id
-            }
-            return .object(["items": try .encode(page.items.map(\.fact)), "nextCursor": page.next.map(BridgeValue.string) ?? .null, "total": .number(Double(facts.count)), "verification": result.verification?.compactMetadata ?? .null])
+            return page
         }
         if request.method == "create_test_selection" {
             let project = try expected(p["context"] ?? .null, threadID: thread)
@@ -78,7 +73,7 @@ extension MimicIntegration {
                 return .object(["valid": .bool(false), "code": .string("unknownOrDisabledIdentifier"), "unknown": try .encode(page.items), "nextCursor": page.next.map(BridgeValue.string) ?? .null, "total": .number(Double(unknown.count))])
             }
             guard !selection.parameters.testIdentifiers.isEmpty else { throw BuildError.testsRequired }
-            selection.expectedCases = Dictionary(uniqueKeysWithValues: catalogue.tests.filter { selection.parameters.testIdentifiers.contains($0.id) && $0.caseIdentifiers != nil }.map { ($0.id, $0.caseIdentifiers!) })
+            selection.expectedCases = catalogue.expectedCases(for: Set(selection.parameters.testIdentifiers))
             selection.digest = SourceRevisionReader.hash(try JSONEncoder().encode(selection.parameters.testIdentifiers))
             selection.state = "finalized"; try selectionStore.save(selection)
         }

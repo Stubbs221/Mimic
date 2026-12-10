@@ -39,10 +39,13 @@ public struct TestVerification: Codable, Sendable {
     public var extractionComplete = false
     /// The full selection/facts remain native-owned; transport responses contain bounded summaries.
     public var compactMetadata: BridgeValue {
-        var fields = (try? BridgeValue.encode(self).object) ?? [:]
+        var compact = self
+        compact.requested = []
+        compact.executed = Array(executed.prefix(100)); compact.unmatched = Array(unmatched.prefix(100))
+        compact.skipped = Array(skipped.prefix(100)); compact.unexpected = Array(unexpected.prefix(100))
+        var fields = (try? BridgeValue.encode(compact).object) ?? [:]
         fields["requestedCount"] = .number(Double(requested.count)); fields["requested"] = nil
         fields["unmatchedCount"] = .number(Double(unmatched.count))
-        for key in ["executed", "unmatched", "skipped", "unexpected"] { fields[key] = .array(Array((fields[key]?.array ?? []).prefix(100))) }
         fields["responseTruncated"] = .bool(responseTruncated || executed.count > 100 || unmatched.count > 100 || skipped.count > 100 || unexpected.count > 100)
         return .object(fields)
     }
@@ -69,7 +72,20 @@ public enum TestVerificationReader {
             if summary.total != methods && summary.total != cases && summary.total != contextualCases { complete = false }
         }
         let requested = Set(result.requested)
-        func selected(_ id: String) -> Bool { record.parameters.testTarget.map { id.hasPrefix($0 + "/") } == true || requested.contains(id) || requested.contains(where: { $0.split(separator: "/").count == 2 && id.hasPrefix($0 + "/") }) }
+        let requestedScopes = Set(requested.filter { $0.split(separator: "/").count <= 2 })
+        let requestedSuites = Set(requestedScopes.filter { $0.split(separator: "/").count == 2 })
+        // Match only slash-delimited scopes, including suite identifiers saved by older versions.
+        func matchingScopes(_ id: String, in scopes: Set<String>) -> [String] {
+            guard !scopes.isEmpty else { return [] }
+            return id.indices.compactMap { index in
+                guard id[index] == "/" else { return nil }
+                let prefix = String(id[..<index])
+                return scopes.contains(prefix) ? prefix : nil
+            }
+        }
+        func selected(_ id: String) -> Bool {
+            record.parameters.testTarget.map { id.hasPrefix($0 + "/") } == true || requested.contains(id) || !matchingScopes(id, in: requestedSuites).isEmpty
+        }
         let knownStatuses: Set<String> = ["Passed", "Failed", "Skipped", "Expected Failure", "ExpectedFailure"]
         if facts.contains(where: { !knownStatuses.contains($0.status) }) { complete = false }
         let executed = Set(facts.filter { $0.status != "Skipped" }.map(\.method))
@@ -77,8 +93,10 @@ public enum TestVerificationReader {
         result.methodCount = executed.count
         result.caseCount = Set(facts.filter { $0.status != "Skipped" }.map { $0.method + "\0" + $0.caseID }).count
         result.iterationCount = facts.filter { $0.status != "Skipped" }.count
-        for (method, expected) in record.requestedTestCases ?? [:] {
-            let contextual = Dictionary(grouping: facts.filter { $0.method == method }, by: { ($0.configurationID ?? "") + "\0" + ($0.deviceID ?? "") })
+        let expectedCases = record.requestedTestCases ?? [:]
+        let factsByMethod = expectedCases.isEmpty ? [:] : Dictionary(grouping: facts.lazy.filter { expectedCases[$0.method] != nil }, by: \.method)
+        for (method, expected) in expectedCases {
+            let contextual = Dictionary(grouping: factsByMethod[method] ?? [], by: { ($0.configurationID ?? "") + "\0" + ($0.deviceID ?? "") })
             var missing = Set<String>()
             if contextual.isEmpty { missing.formUnion(expected) }
             for executions in contextual.values {
@@ -87,12 +105,12 @@ public enum TestVerificationReader {
             }
             if !missing.isEmpty { result.unmatchedCases[method] = missing.sorted() }
         }
-        let unmatched = requested.filter { id in id.split(separator: "/").count <= 2 ? !executed.contains(where: { $0.hasPrefix(id + "/") }) : !executed.contains(id) }
+        let matchedScopes = requestedScopes.isEmpty ? [] : Set(executed.lazy.flatMap { matchingScopes($0, in: requestedScopes) })
+        let unmatched = requested.filter { requestedScopes.contains($0) ? !matchedScopes.contains($0) : !executed.contains($0) }
         let unexpected = executed.filter { !selected($0) }
         let anyFailed = record.status == .failed || observedFailure || facts.contains { $0.status == "Failed" } || (summary?.failed ?? 0) > 0
         result.methodCoverage = complete && !executed.isEmpty && unmatched.isEmpty && skipped.isEmpty && unexpected.isEmpty ? "complete" : "incomplete"
-        let expected = record.requestedTestCases ?? [:]
-        let hasUnknownCases = facts.contains { $0.caseID != $0.method && expected[$0.method] == nil }
+        let hasUnknownCases = facts.contains { $0.caseID != $0.method && expectedCases[$0.method] == nil }
         result.caseCoverage = !result.unmatchedCases.isEmpty ? "incomplete" : hasUnknownCases ? "unknown" : complete ? "complete" : "unknown"
         result.extractionComplete = complete
         if anyFailed || !unexpected.isEmpty { result.verdict = "failed" }

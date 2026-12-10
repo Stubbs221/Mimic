@@ -79,9 +79,9 @@ public protocol AIProviderAdapter: Sendable {
 public struct CodexAIAdapter: AIProviderAdapter {
     public let provider = AIProvider.codex
     public init() { }
-    // Every potentially executable integration is disabled explicitly, and supported feature names
-    // are checked against the installed binary before a diagnostic can enter stdin.
-    public static let disabledFeatures = ["shell_tool", "unified_exec", "shell_snapshot", "hooks", "apps", "plugins", "remote_plugin", "multi_agent", "memories", "skill_search", "skill_mcp_dependency_install", "browser_use", "computer_use", "image_generation", "view_image", "workspace_dependencies", "code_mode_host", "tool_suggest", "daemon_auto_start"]
+    // shell_tool gates both shell backends, including unified_exec on versions that require it.
+    // Check effective exposure before any diagnostic enters stdin.
+    public static let disabledFeatures = ["shell_tool", "shell_snapshot", "hooks", "apps", "plugins", "remote_plugin", "multi_agent", "memories", "skill_search", "skill_mcp_dependency_install", "browser_use", "computer_use", "image_generation", "view_image", "workspace_dependencies", "code_mode", "code_mode_only", "code_mode_host", "tool_suggest", "daemon_auto_start"]
     public var probes: [[String]] {
         var features: [String] = []
         for name in Self.disabledFeatures {
@@ -108,20 +108,24 @@ public struct CodexAIAdapter: AIProviderAdapter {
         for name in Self.disabledFeatures {
             result += ["--disable", name]
         }
-        for value in ["approval_policy=\"never\"", "web_search=\"disabled\"", "tools.view_image=false", "mcp_servers={}", "project_doc_max_bytes=0", "suppress_unstable_features_warning=true", "feedback.enabled=false", "analytics.enabled=false"] { result += ["--config", value] }
+        for value in ["approval_policy=\"never\"", "web_search=\"disabled\"", "mcp_servers={}", "project_doc_max_bytes=0", "suppress_unstable_features_warning=true", "feedback.enabled=false", "analytics.enabled=false"] { result += ["--config", value] }
         if !model.isEmpty { result += ["--model", model] }
         result.append("-")
         return result
     }
 
     public func response(stdout: Data) throws -> String {
-        var final = "", complete = false
+        var final = "", started = false, complete = false
         let text = String(decoding: stdout, as: UTF8.self)
         for line in text.split(separator: "\n") {
             guard let data = String(line).data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let type = event["type"] as? String else { throw AIError.invalidJSON }
             if type == "error" || type == "turn.failed" { throw AIError.classify(String(describing: event)) }
+            if type == "turn.started" { started = true }
             if type == "turn.completed" { complete = true }
             if let item = event["item"] as? [String: Any], let kind = item["type"] as? String {
+                // A code-mode model can report the intentionally disabled host before beginning a text-only turn.
+                if !started, type == "item.completed", kind == "error",
+                   item["message"] as? String == "Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`." { continue }
                 guard ["agent_message", "reasoning", "plan"].contains(kind) else { throw AIError.unexpectedTool }
                 if type == "item.completed", kind == "agent_message" { final = item["text"] as? String ?? "" }
             }

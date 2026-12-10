@@ -119,7 +119,8 @@ private struct SimulatorCompactButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 10).fill(theme.color(.accentSoft))
                     .opacity(enabled && (hovered || configuration.isPressed) ? configuration.isPressed ? 0.8 : 1 : 0)
             }
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder((theme.color(.accent)).opacity(focused ? 1 : accessibility.increasedContrast ? 0.5 : 0), lineWidth: focused ? 2 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.color(.ink).opacity(accessibility.increasedContrast && !focused ? 0.5 : 0)))
+            .mimicFocusOutline(enabled && focused)
             .contentShape(RoundedRectangle(cornerRadius: 10))
             .onHover { self.hovered = $0 }
     }
@@ -214,6 +215,7 @@ struct SimulatorDeviceCard: View {
                         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(RoundedRectangle(cornerRadius: 10))
                 }.buttonStyle(SimulatorCompactButtonStyle(physical: self.device.physical != nil))
+                    .focusEffectDisabled()
             } else {
                 Button { self.activate() } label: { self.deviceLabel }
                     .buttonStyle(.plain)
@@ -357,7 +359,7 @@ struct SimulatorCatalogContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField(text("simulators.search"), text: self.$model.simulatorSearch).textFieldStyle(.roundedBorder).mimicInput()
+                TextField(text("simulators.search"), text: self.$model.simulatorSearch).mimicRoundedInput()
                     .accessibilityIdentifier("simulators.search")
                 SimulatorRefreshButton(model: model)
             }

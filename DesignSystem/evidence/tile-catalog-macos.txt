@@ -1,0 +1,17 @@
+# Created by Василий Маслов on 17.11.2026.
+# Native 100%. The 292 pt body fits the 324 pt overlay. The AppKit fixture verifies focus, Escape, accessible selection and scrollbars. Persistence uses disposable UserDefaults.
+# Reproduce: MIMIC_K1_THEME=<theme> swift test --filter PanelGridTests.k1CatalogAtStandardScaleInEveryTheme.
+PASS K1 hover macOS bLight at 100%
+PASS K1 macOS bLight at 100% ready focus pressed no-results revision-conflict all-added
+PASS K1 hover macOS bDark at 100%
+PASS K1 macOS bDark at 100% ready focus pressed no-results revision-conflict all-added
+N/A K1 hover macOS windows95 at 100%: Win95 standard buttons only change their bevel on press.
+PASS K1 macOS windows95 at 100% ready focus pressed no-results revision-conflict all-added
+PASS K1 hover macOS windowsXP at 100%
+PASS K1 macOS windowsXP at 100% ready focus pressed no-results revision-conflict all-added
+
+# Targeted rerun after the XP window frame correction on 17.11.2026.
+✔ Test k1CatalogAtStandardScaleInEveryTheme() passed after 1.834 seconds.
+✔ Test k1CatalogAtStandardScaleInEveryTheme() passed after 1.848 seconds.
+✔ Test k1CatalogAtStandardScaleInEveryTheme() passed after 1.005 seconds.
+✔ Test k1CatalogAtStandardScaleInEveryTheme() passed after 1.508 seconds.

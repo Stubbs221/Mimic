@@ -11,18 +11,41 @@ import MimicCore
 
 extension View {
     /// Decorates the existing editor; bindings, delegates, undo and secure-entry behavior stay native.
-    func mimicInput() -> some View { modifier(NativeRetroInput()) }
+    func mimicInput(cornerRadius: CGFloat = 6) -> some View {
+        modifier(NativeRetroInput(cornerRadius: cornerRadius))
+    }
+
+    func mimicRoundedInput() -> some View {
+        textFieldStyle(.plain).modifier(NativeRetroInput(cornerRadius: 7, rounded: true))
+    }
 }
 
 private struct NativeRetroInput: ViewModifier {
+    let cornerRadius: CGFloat
+    var rounded = false
     private var theme = MimicTheme()
     @Environment(\.mimicTextScale) private var scale
+    @Environment(\.isEnabled) private var enabled
+    @FocusState private var focused: Bool
+
     func body(content: Content) -> some View {
-        content.padding(.horizontal, theme.retro ? 6 * scale : 0).padding(.vertical, theme.retro ? 3 * scale : 0)
-            .frame(minHeight: theme.retro ? 23 * scale : nil)
-            .background(theme.retro ? Color.white : Color.clear)
-            .overlay(NativeRetroEditorMarker(appearance: theme.appearance, scale: scale))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        content.focused($focused).focusEffectDisabled()
+            .padding(.horizontal, theme.retro ? 6 * scale : rounded ? 7 * scale : 0)
+            .padding(.vertical, theme.retro ? 3 * scale : 0)
+            .frame(minHeight: theme.retro ? 23 * scale : rounded ? 24 * scale : nil)
+            .background {
+                if theme.retro { Color.white }
+                else if rounded { shape.fill(theme.color(.raised)) }
+            }
+            .overlay {
+                if rounded && !theme.retro && (!enabled || !focused) {
+                    shape.strokeBorder(theme.color(.inputLine)).allowsHitTesting(false)
+                }
+            }
+            .overlay(NativeRetroEditorMarker(appearance: theme.appearance, scale: scale, focused: enabled && focused))
             .overlay(NativeRetroArtwork(appearance: theme.appearance, kind: .inputBorder))
+            .mimicFocusOutline(enabled && focused, cornerRadius: cornerRadius)
     }
 }
 
@@ -31,9 +54,11 @@ private struct NativeRetroInput: ViewModifier {
 private struct NativeRetroEditorMarker: NSViewRepresentable {
     let appearance: PanelAppearance
     let scale: CGFloat
+    let focused: Bool
     func makeNSView(context: Context) -> NativeRetroEditorDecoration { NativeRetroEditorDecoration() }
     func updateNSView(_ view: NativeRetroEditorDecoration, context: Context) {
-        view.choice = appearance; view.scale = scale
+        if view.choice.isRetro != appearance.isRetro { view.restore() }
+        view.choice = appearance; view.scale = scale; view.focused = focused
         view.apply()
         DispatchQueue.main.async { [weak view] in view?.apply() }
     }
@@ -43,6 +68,7 @@ private struct NativeRetroEditorMarker: NSViewRepresentable {
 @MainActor final class NativeRetroEditorDecoration: NSView {
     var choice = PanelAppearance.tileGrid
     var scale: CGFloat = 1
+    var focused = false
     private weak var editor: NSView?
     private var restoration: (() -> Void)?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -52,7 +78,7 @@ private struct NativeRetroEditorMarker: NSViewRepresentable {
     override func layout() { super.layout(); apply() }
     func restore() { restoration?(); restoration = nil; editor = nil }
     func apply() {
-        guard choice.isRetro else { restore(); return }
+        guard choice.isRetro || focused else { restore(); return }
         guard let root = window?.contentView, bounds.width > 0, bounds.height > 0 else { return }
         let area = convert(bounds, to: root)
         func candidates(_ view: NSView) -> [NSView] {
@@ -62,7 +88,23 @@ private struct NativeRetroEditorMarker: NSViewRepresentable {
             }
             return view.subviews.flatMap(candidates)
         }
-        guard let target = candidates(root).min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return }
+        let matching = candidates(root)
+        let target = choice.isRetro
+            ? matching.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height })
+            : matching.first { view in
+                guard let responder = window?.firstResponder else { return false }
+                return view === responder || (view as? NSTextField)?.currentEditor() === responder
+            }
+        guard let target else { return }
+        if !choice.isRetro {
+            if editor !== target {
+                restore(); editor = target
+                let focus = target.focusRingType
+                restoration = { [weak target] in target?.focusRingType = focus }
+            }
+            if target.focusRingType != .none { target.focusRingType = .none }
+            return
+        }
         if let field = target as? NSTextField, (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
         if let text = target as? NSTextView, text.hasMarkedText() { return }
         if editor !== target {

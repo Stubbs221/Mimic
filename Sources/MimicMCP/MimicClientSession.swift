@@ -7,8 +7,12 @@ import Foundation
 
 /// One identity per stdio connection. Client names label history, never grant permissions.
 actor MimicClientSession {
-    nonisolated let id = UUID().uuidString
+    nonisolated let id: String
     private(set) var name = "MCP"
+
+    init(id: UUID = UUID()) {
+        self.id = id.uuidString
+    }
 
     func initialize(name: String) {
         let value = name.lowercased()

@@ -28,7 +28,10 @@ actor MacroPreviewFixture {
         case remoteMissing
         case missingFixture
         case sourceChanged
+        case selectedBranchUnavailable
+        case missingRebaseBase(String)
         case invalidRemote
+        case protectedBranch
         case remoteBeforeJenkins
 
         var errorDescription: String? {
@@ -39,8 +42,11 @@ actor MacroPreviewFixture {
             case .remoteChanged: "Удалённая ветка изменилась. Подтвердите push заново."
             case .remoteMissing: "Удалённая ветка удалена. Push отменён."
             case .missingFixture: "Тестовые репозитории этого запуска недоступны."
-            case .sourceChanged: "Для запуска нужна чистая рабочая ветка с локальной ссылкой origin/develop. Обновите checkout и откройте обзор снова."
+            case .sourceChanged: "Для запуска нужна чистая рабочая ветка на выбранном SHA. Обновите checkout и повторите запуск."
+            case .selectedBranchUnavailable: "Выбранная ветка недоступна. Обновите список веток и повторите запуск."
+            case .missingRebaseBase(let base): "Локальная ссылка \(base) недоступна. Выполните fetch или укажите другую базу Rebase."
             case .invalidRemote: "Push требует origin, связанный с GitLab-проектом доверенного профиля."
+            case .protectedBranch: "Push из макроса на ветку develop недоступен."
             case .remoteBeforeJenkins: "Удалённый SHA отличается от SHA макроса. Задание Jenkins не отправлено."
             }
         }
@@ -71,11 +77,16 @@ actor MacroPreviewFixture {
     func discard() { try? FileManager.default.removeItem(at: self.root) }
 
     /// The only network destination a macro can publish to is the profile's GitLab project.
-    nonisolated static func profileRemote(source: ProjectContext, services: ProfileServices?) throws -> String {
+    nonisolated static func profileRemote(source: ProjectContext, services: ProfileServices?, environment: [String: String]? = nil) throws -> String {
         guard let services, let address = services.gitLabURL, let server = URL(string: address),
               let host = server.host?.lowercased(), let project = services.gitLabProject else { throw Failure.invalidRemote }
-        let (code, output) = BranchGitProcess.capture("/usr/bin/git", ["remote", "get-url", "--push", "--all", "origin"],
-                                                       directory: source.path, environment: nil, timeout: 2)
+        let arguments = ["remote", "get-url", "--push", "--all", "origin"]
+        let (code, output) = if let environment {
+            EnvironmentInspector.boundedCapture("/usr/bin/git", arguments, directory: source.path,
+                                                environment: environment, timeout: 2, maximumBytes: 8_192)
+        } else {
+            BranchGitProcess.capture("/usr/bin/git", arguments, directory: source.path, environment: nil, timeout: 2)
+        }
         let remotes = output.split(whereSeparator: \.isNewline)
         guard code == 0, remotes.count == 1, let first = remotes.first else { throw Failure.invalidRemote }
         let remote = String(first)
@@ -102,14 +113,78 @@ actor MacroPreviewFixture {
 
     // MARK: - Repository setup and rebase
 
-    func prepare(conflict: Bool, source: ProjectContext? = nil) throws {
+    struct SourcePreview: Sendable {
+        var blockers: [String] = []
+        var unchecked: [String] = []
+        var rebaseSHAs: [String: String] = [:]
+        var missingRebaseBases: Set<String> = []
+    }
+
+    /// Inspect the source in place without refreshing its index, running filters or fetching objects.
+    nonisolated static func previewSource(_ source: ProjectContext, rebaseBases: [String]) -> SourcePreview {
+        let deadline = ContinuousClock.now + .seconds(6)
+        let environment = [
+            "PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"
+        ]
+        func read(_ arguments: [String]) -> (Int32, String) {
+            let remaining = ContinuousClock.now.duration(to: deadline).components
+            let timeout = min(2, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
+            guard timeout > 0 else { return (-1, "") }
+            let (status, output) = EnvironmentInspector.boundedCapture("/usr/bin/git", [
+                "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"
+            ] + arguments, directory: source.path, environment: environment, timeout: timeout, maximumBytes: 8_192)
+            return (status, output.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+
+        let (rootStatus, root) = read(["rev-parse", "--show-toplevel"])
+        guard rootStatus == 0, sameDirectory(root, source.path) else { return .init(blockers: ["checkoutUnavailable"]) }
+        let (branchStatus, branch) = read(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        if branchStatus == 1 { return .init(blockers: ["detachedHEAD"]) }
+        let (headStatus, head) = read(["rev-parse", "--verify", "HEAD"])
+        guard branchStatus == 0, headStatus == 0 else { return .init(blockers: ["checkoutUnavailable"]) }
+        guard branch == source.branch, head == source.commit else { return .init(blockers: ["checkoutChanged"]) }
+
+        var result = SourcePreview()
+        let (filterStatus, _) = read(["config", "--name-only", "--get-regexp", #"^filter\..*\.(clean|process)$"#])
+        if filterStatus == 1 {
+            let (status, changes) = read(["status", "--porcelain", "--ignore-submodules=dirty"])
+            if status == 0 && !changes.isEmpty { result.blockers.append("dirtyCheckout") }
+            else if status != 0 { result.unchecked.append("checkoutStatus") }
+            if FileManager.default.fileExists(atPath: source.path + "/.gitmodules") { result.unchecked.append("submoduleWorktrees") }
+        } else {
+            result.unchecked.append("checkoutStatus")
+        }
+        for base in Set(rebaseBases).sorted() {
+            guard ProfileMacroTemplate.validRebaseBase(base) else {
+                if !result.blockers.contains("invalidRebaseBase") { result.blockers.append("invalidRebaseBase") }
+                continue
+            }
+            let (status, sha) = read(["rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/" + base + "^{commit}"])
+            if status == 0 { result.rebaseSHAs[base] = sha }
+            else if status == 1 { result.missingRebaseBases.insert(base) }
+            else if !result.unchecked.contains("rebaseBases") { result.unchecked.append("rebaseBases") }
+        }
+        // Report a changed HEAD even when a branch switch raced the local checks.
+        let (lastBranchStatus, lastBranch) = read(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        let (lastHeadStatus, lastHead) = read(["rev-parse", "--verify", "HEAD"])
+        if lastBranchStatus == 1 || (lastBranchStatus == 0 && lastHeadStatus == 0 && (lastBranch != branch || lastHead != head)) {
+            return .init(blockers: ["checkoutChanged"])
+        }
+        if lastBranchStatus != 0 || lastHeadStatus != 0 { result.unchecked.append("checkoutIdentity") }
+        return result
+    }
+
+    func prepare(conflict: Bool, source: ProjectContext? = nil, rebaseBases: [String] = [],
+                 diagnostics: MacroReleaseDiagnostics? = nil, selectedBranch: LocalBranch? = nil) throws {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         try self.git(["init", "--template=", "--bare", "--initial-branch=develop", self.remote.path])
-        try self.git(["init", "--template=", "--initial-branch=develop", self.checkout.path])
+        let initialBranch = self.branch == "develop" ? "mimic-macro-unborn" : "develop"
+        try self.git(["init", "--template=", "--initial-branch=" + initialBranch, self.checkout.path])
         try self.git(["remote", "add", "origin", self.remote.path], atCheckout: true)
         if let source {
-            try self.prepareSource(source)
+            try self.prepareSource(source, rebaseBases: rebaseBases, diagnostics: diagnostics, selectedBranch: selectedBranch)
             return
         }
         self.synthetic = true
@@ -124,25 +199,82 @@ actor MacroPreviewFixture {
         try self.git(["fetch", "--no-tags", self.remote.path, "refs/heads/develop:refs/remotes/origin/develop"], atCheckout: true)
     }
 
-    /// Copy reviewed commits from the project without contacting its remote or writing to its checkout.
-    private func prepareSource(_ source: ProjectContext) throws {
+    /// Copy the selected ref and rebase bases into the fixture without writing to the source checkout.
+    private func prepareSource(_ source: ProjectContext, rebaseBases: [String], diagnostics: MacroReleaseDiagnostics?,
+                               selectedBranch: LocalBranch?) throws {
         let prefix = ["-C", source.path]
         let topLevel = try self.git(prefix + ["rev-parse", "--show-toplevel"])
-        guard source.branch != "develop",
-              try self.git(["check-ref-format", self.featureRef]) == "",
+        guard try self.git(["check-ref-format", self.featureRef]) == "",
               Self.sameDirectory(topLevel, source.path),
               try self.git(prefix + ["symbolic-ref", "--short", "HEAD"]) == source.branch,
               try self.git(prefix + ["rev-parse", "HEAD"]) == source.commit,
-              try self.git(prefix + ["--no-optional-locks", "status", "--porcelain"]).isEmpty,
-              let base = try? self.git(prefix + ["rev-parse", "--verify", "refs/remotes/origin/develop^{commit}"]) else {
+              try self.git(prefix + ["--no-optional-locks", "status", "--porcelain"]).isEmpty else {
             throw Failure.sourceChanged
         }
-        try self.git(["fetch", "--no-tags", "--no-recurse-submodules", "--", source.path,
-                      source.commit + ":" + self.featureRef,
-                      base + ":refs/remotes/origin/develop"], atCheckout: true)
+        let requiredBases = Set(rebaseBases)
+        let defaultBase = ProfileMacroTemplate.defaultRebaseBase
+        var refspecs: [String] = []
+        if let selectedBranch {
+            guard selectedBranch.name == self.branch, diagnostics == nil else { throw Failure.selectedBranchUnavailable }
+            if selectedBranch.isAdvertised {
+                refspecs.append(source.commit + ":refs/mimic/source")
+            } else {
+                let ref = selectedBranch.isRemote ? selectedBranch.id : self.featureRef
+                guard let sha = try? self.git(prefix + ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]) else {
+                    throw Failure.selectedBranchUnavailable
+                }
+                refspecs.append(sha + ":" + self.featureRef)
+            }
+        } else {
+            refspecs.append(source.commit + ":" + self.featureRef)
+        }
+        if let diagnostics {
+            guard diagnostics.source == source else { throw MacroReleaseDiagnostics.Failure.sourceChanged }
+            try diagnostics.verifySource()
+            if let base = diagnostics.reviewBase {
+                refspecs.append(base.sha + ":" + MacroReleaseDiagnostics.reviewBaseRef)
+            } else if let tagRef = diagnostics.tagRef {
+                refspecs.append(tagRef + ":" + tagRef)
+            }
+        }
+        var mirrorRefs = [self.featureRef + ":" + self.featureRef]
+        for name in requiredBases.union([defaultBase]).sorted() {
+            guard ProfileMacroTemplate.validRebaseBase(name) else { throw Failure.invalidRebase }
+            let ref = "refs/remotes/" + name
+            guard let sha = try? self.git(prefix + ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]) else {
+                if requiredBases.contains(name) { throw Failure.missingRebaseBase(name) }
+                continue
+            }
+            refspecs += [sha + ":" + ref, sha + ":refs/mimic/rebase/" + name]
+            if name.hasPrefix("origin/") {
+                let mirrorRef = "refs/heads/" + name.dropFirst("origin/".count)
+                if mirrorRef != self.featureRef { mirrorRefs.append(ref + ":" + mirrorRef) }
+            }
+        }
+        try self.git(["fetch", "--no-tags", "--no-recurse-submodules", "--", source.path] + refspecs, atCheckout: true)
+        if selectedBranch?.isAdvertised == true { try self.fetchSelectedBranch(sourceSHA: source.commit) }
         try self.git(["switch", "--", self.branch], atCheckout: true)
-        try self.git(["push", self.remote.path, self.featureRef + ":" + self.featureRef,
-                      "refs/remotes/origin/develop:refs/heads/develop"], atCheckout: true)
+        if let diagnostics {
+            try diagnostics.verifyPreparedCheckout(try self.bootstrapProject(source: source))
+            if diagnostics.isReviewCheck {
+                try diagnostics.verifySource()
+            } else {
+                try diagnostics.stageResources(in: self.checkout.resolvingSymlinksInPath())
+            }
+        }
+        try self.git(["push", self.remote.path] + mirrorRefs, atCheckout: true)
+    }
+
+    /// Pin the advertised head before transfer and import its objects through the trusted origin.
+    private func fetchSelectedBranch(sourceSHA: String) throws {
+        guard let publishingRemote else { throw Failure.invalidRemote }
+        let sha = try self.remoteSHA()
+        guard !sha.isEmpty else { throw Failure.selectedBranchUnavailable }
+        if (try? self.git(["cat-file", "-e", sha + "^{commit}"], atCheckout: true)) == nil {
+            try self.remoteGit(["fetch", "--no-tags", "--no-recurse-submodules", "--negotiation-tip=" + sourceSHA,
+                                "--", publishingRemote, sha], timeout: 120)
+        }
+        try self.git(["update-ref", self.featureRef, sha], atCheckout: true)
     }
 
     /// Git and Foundation can spell the same inode differently, for example /tmp and /private/tmp.
@@ -156,9 +288,12 @@ actor MacroPreviewFixture {
     }
 
     /// A conflict pauses only when Git still owns a rebase with unmerged paths.
-    func rebase() throws -> RebaseResult {
-        guard try self.git(["status", "--porcelain"], atCheckout: true).isEmpty else { throw Failure.invalidRebase }
-        let base = try self.git(["rev-parse", "--verify", "refs/remotes/origin/develop"], atCheckout: true)
+    func rebase(onto name: String = ProfileMacroTemplate.defaultRebaseBase) throws -> RebaseResult {
+        guard ProfileMacroTemplate.validRebaseBase(name),
+              try self.git(["status", "--porcelain"], atCheckout: true).isEmpty else { throw Failure.invalidRebase }
+        let pinned = try? self.git(["rev-parse", "--verify", "refs/mimic/rebase/" + name + "^{commit}"], atCheckout: true)
+        // The demo and checkpoints written by previous releases have only the tracking ref.
+        let base = try pinned ?? self.git(["rev-parse", "--verify", "refs/remotes/" + name + "^{commit}"], atCheckout: true)
         self.upstream = base
         do {
             try self.git(["rebase", "--no-autostash", "--no-update-refs", base], atCheckout: true)
@@ -191,12 +326,12 @@ actor MacroPreviewFixture {
     }
 
     /// External edits never authorize Bootstrap until Git has finished on the original branch and base.
-    func checkConflictResolution(baseSHA: String) throws -> Bool {
+    func checkConflictResolution(baseSHA: String) throws -> String? {
         try self.validateRepositories()
-        guard !Self.hasRebase(at: checkout) else { return false }
+        guard !Self.hasRebase(at: checkout) else { return nil }
         self.upstream = baseSHA
         try self.verifyRebase()
-        return true
+        return try self.head()
     }
 
     private func verifyRebase() throws {
@@ -240,6 +375,12 @@ actor MacroPreviewFixture {
             return nil
         }
         return PushReview(oldSHA: actual, newSHA: previous.newSHA)
+    }
+
+    /// Reconciliation after cancellation only reads the remote, even if the local copy has changed.
+    func observeCancelledPush(_ review: PushReview) throws -> (sha: String, matches: Bool) {
+        let sha = try self.remoteSHA()
+        return (sha, sha == review.newSHA)
     }
 
     /// Sends exactly the reviewed commit; the remote's atomic lease is authoritative even if it changes during push.
@@ -304,8 +445,22 @@ actor MacroPreviewFixture {
         try value.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func head() throws -> String {
+    func head() throws -> String {
         try self.git(["rev-parse", "--verify", "HEAD"], atCheckout: true)
+    }
+
+    /// Review steps use the same pinned local base refs as rebase, against the current isolated HEAD.
+    func reviewRange(_ name: String) throws -> MacroReleaseDiagnostics.ReviewBase {
+        guard ProfileMacroTemplate.validRebaseBase(name) else { throw Failure.invalidRebase }
+        let sha = try git(["rev-parse", "--verify", "refs/mimic/rebase/" + name + "^{commit}"], atCheckout: true)
+        let ancestor = try git(["merge-base", sha, "HEAD"], atCheckout: true)
+        guard !ancestor.isEmpty else { throw MacroReleaseDiagnostics.Failure.reviewNoAncestor }
+        return .init(name: name, sha: sha, ancestor: ancestor)
+    }
+
+    func reviewChanges(_ range: MacroReleaseDiagnostics.ReviewBase) throws -> (commits: String, files: String) {
+        (try git(["log", "--max-count=100", "--format=%h %s", range.ancestor + "..HEAD", "--"], atCheckout: true),
+         try git(["-c", "core.quotePath=false", "diff", "--stat", "--stat-count=100", "--no-ext-diff", range.ancestor, "HEAD", "--"], atCheckout: true))
     }
 
     private func remoteSHA() throws -> String {
@@ -321,11 +476,40 @@ actor MacroPreviewFixture {
     @discardableResult private func remoteGit(_ arguments: [String], timeout: TimeInterval) throws -> String {
         try Task.checkCancellation()
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        let isolatedConfiguration = ["GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"]
+        let initializationEnvironment = environment.merging(isolatedConfiguration) { _, isolated in isolated }
+        let gitDirectory = self.root.appendingPathComponent("Remote-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: gitDirectory) }
+        let (initialized, _) = BranchGitProcess.capture("/usr/bin/git", ["init", "--quiet", "--bare", "--template=", gitDirectory.path],
+                                                         directory: self.root.path, environment: initializationEnvironment, timeout: 5)
+        guard initialized == 0 else { throw Failure.missingFixture }
+
+        // Run in a fresh Git directory with the isolated checkout's objects and no URL rewrites.
+        // Carry forward HTTPS authentication and transport options from the user's Git config.
+        environment["GIT_DIR"] = gitDirectory.path
+        let (configurationStatus, configuration) = BranchGitProcess.capture("/usr/bin/git",
+            ["config", "--null", "--includes", "--get-regexp", "^(credential|http)\\."],
+            directory: self.root.path, environment: environment, timeout: 5)
+        guard configurationStatus == 0 || configurationStatus == 1 else { throw Failure.invalidRemote }
+        var index = 0
+        if configurationStatus == 0 {
+            for setting in configuration.split(separator: "\0") {
+                let pair = setting.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                guard let key = pair.first, key.hasPrefix("credential.") || key.hasPrefix("http."),
+                      !key.hasSuffix(".followredirects") else { continue }
+                environment["GIT_CONFIG_KEY_\(index)"] = String(key)
+                environment["GIT_CONFIG_VALUE_\(index)"] = pair.count == 2 ? String(pair[1]) : "true"
+                index += 1
+            }
+        }
+        environment["GIT_CONFIG_COUNT"] = String(index)
+        environment.merge(isolatedConfiguration) { _, isolated in isolated }
+        environment["GIT_OBJECT_DIRECTORY"] = self.checkout.appendingPathComponent(".git/objects").path
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GCM_INTERACTIVE"] = "never"
         environment["GIT_ALLOW_PROTOCOL"] = "https:ssh:file"
         let (code, output) = BranchGitProcess.capture("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"] + arguments,
-                                                       directory: self.checkout.path, environment: environment, timeout: timeout)
+                                                       directory: self.root.path, environment: environment, timeout: timeout)
         try Task.checkCancellation()
         guard code == 0 else { throw Failure.git("GitLab отклонил запрос или не ответил. Проверьте подключение к origin.") }
         return output.trimmingCharacters(in: .whitespacesAndNewlines)

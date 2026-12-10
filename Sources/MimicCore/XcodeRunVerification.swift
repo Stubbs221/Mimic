@@ -5,6 +5,17 @@
 //  Created by Василий Маслов on 22.10.2026.
 import Foundation
 
+/// The kernel start timestamp distinguishes successive processes with the same PID.
+public struct XcodeRunProcessBirth: Codable, Equatable, Sendable {
+    public let seconds: UInt64
+    public let microseconds: UInt64
+
+    public init(seconds: UInt64, microseconds: UInt64) {
+        self.seconds = seconds
+        self.microseconds = microseconds
+    }
+}
+
 /// Launch and debugger replies must identify the same process; console text is never evidence.
 public enum XcodeRunVerification {
     /// Only compiler issues returned by this Run identify a known build failure.
@@ -15,7 +26,7 @@ public enum XcodeRunVerification {
     public static func launchedProcess(_ result: BridgeValue, isError: Bool) throws -> Int {
         guard !isError, result["runResult"].string?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) == "the app was launched successfully.",
               let errors = result["buildErrors"].array, errors.isEmpty,
-              let process = result["processIdentifier"].integer, process > 0 else { throw BuildError.runUnconfirmed }
+              let process = result["processIdentifier"].integer, process > 0, Int32(exactly: process) != nil else { throw BuildError.runUnconfirmed }
         return process
     }
     public static func debuggerMatches(_ result: BridgeValue, process: Int, isError: Bool) -> Bool {
@@ -28,7 +39,8 @@ public enum XcodeRunVerification {
               let entries = result["destinations"].array else { return false }
         let active = entries.filter { $0["isActive"] == .bool(true) }
         guard active.count == 1, let entry = active.first else { return false }
-        return entry["displayTitle"].string == title && entry["isSimulator"] == .bool(true) && entry["isGenericDevice"] != .bool(true)
+        return entry["displayTitle"].string == title && entry["isEligible"] == .bool(true)
+            && entry["isSimulator"] == .bool(true) && entry["isGenericDevice"] == .bool(false)
             && entry["platformIdentifier"].string == "com.apple.platform.iphonesimulator"
             && entries.filter({ $0["displayTitle"].string == title }).count == 1
     }

@@ -113,7 +113,7 @@ struct MimicBridgeTests {
         #expect(try Data(contentsOf: export.appendingPathComponent("plugins/mimic/assets/icon.png")) == updatedIcon)
         let config = try JSONDecoder().decode(BridgeValue.self, from: Data(contentsOf: export.appendingPathComponent("plugins/mimic/.mcp.json")))
         #expect(config["mcpServers"]["mimic"]["command"].string == helper.path)
-        #expect(config["mcpServers"]["mimic"]["args"].array == [])
+        #expect(config["mcpServers"]["mimic"]["args"].array == [.string("--codex-stdio")])
         #expect(try String(contentsOf: export.appendingPathComponent("README.md"), encoding: .utf8) == "Fixture instructions")
     }
     @Test func pluginRevisionDetectsSameVersionHelperAndPanelChanges() throws {

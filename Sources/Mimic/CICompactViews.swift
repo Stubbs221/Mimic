@@ -200,7 +200,7 @@ struct CICompactRuns: View {
                     HStack(spacing: self.textScale > 1 ? 2 : 4) {
                         CICompactTiming(summary: summary, compact: true).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(-1)
                         if (summary.canAnalyze || repair.map { !$0.finished } == true), let model = self.model {
-                            CIAnalysisButton(model: model, summary: summary)
+                            CIAnalysisButton(model: model, coordinator: model.ciRepair, summary: summary)
                         }
                         if let url = summary.gitlabURL, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
                             CIGitLabButton(url: url, compact: true)
@@ -211,6 +211,7 @@ struct CICompactRuns: View {
                     .modifier(CIRunSurface(inset: self.summaries.count == 2))
                     .background(PanelControlRegion())
                     .id(summary.checkout + "\0" + summary.identity)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("ci.compact.run." + summary.id)
             }
         }.frame(maxHeight: .infinity, alignment: .top)

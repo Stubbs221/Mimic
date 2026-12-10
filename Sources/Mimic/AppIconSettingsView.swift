@@ -10,17 +10,18 @@ struct AppIconSettingsView: View {
     @ObservedObject var settings: AppIconSettings
     var framed = true
     @FocusState private var focusedStyle: AppIconStyle?
+    private var theme = MimicTheme()
 
     var body: some View {
         SettingsFormContainer(framed: self.framed) {
             VStack(alignment: .leading, spacing: 8) {
-                Label(text("app.icon.title"), systemImage: "square.dashed").mimicFont(.heading)
+                Text(text("app.icon.title")).mimicFont(.heading, weight: .semibold)
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(AppIconStyle.allCases) { style in
                         self.choice(style)
                     }
                 }
-                Text(text("app.icon.detail")).mimicFont(.caption).foregroundStyle(.secondary)
+                Text(text("app.icon.detail")).mimicFont(.caption).mimicForeground(.muted)
                 if let error = self.settings.error {
                     Text(error).mimicFont(.caption).mimicForeground(.warning)
                         .accessibilityIdentifier("app.icon.error")
@@ -31,6 +32,7 @@ struct AppIconSettingsView: View {
 
     private func choice(_ style: AppIconStyle) -> some View {
         let selected = self.settings.style == style
+        let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.controlRadius))
         return Button {
             self.focusedStyle = style
             self.settings.select(style)
@@ -38,24 +40,27 @@ struct AppIconSettingsView: View {
             VStack(spacing: 4) {
                 if let image = self.settings.preview(style) {
                     Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                        .frame(width: 64, height: 64).accessibilityHidden(true)
+                        .frame(width: 48, height: 48).accessibilityHidden(true)
                 } else {
-                    Image(systemName: "photo").frame(width: 64, height: 64).accessibilityHidden(true)
+                    Image(systemName: "photo").frame(width: 48, height: 48).accessibilityHidden(true)
                 }
                 Text(text(style.localizationKey)).mimicFont(.caption)
-                    .multilineTextAlignment(.center).lineLimit(2).frame(minHeight: 28)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .multilineTextAlignment(.center).lineLimit(2).frame(minHeight: 36, alignment: .top)
+                Image(systemName: selected ? "checkmark" : "circle")
+                    .font(.system(size: 9))
+                    .mimicForeground(selected ? .accent : .muted)
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 8).frame(maxWidth: .infinity)
-            .background(selected ? Color.accentColor.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.35), lineWidth: selected ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.vertical, 12).frame(maxWidth: .infinity)
+            .background(theme.color(selected ? .accentSoft : .surface), in: shape)
+            .overlay(shape.strokeBorder(theme.color(selected ? .accent : .line), lineWidth: selected ? 2 : 1))
+            .mimicFocusOutline(focusedStyle == style)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .focusable()
         .focused(self.$focusedStyle, equals: style)
+        .focusEffectDisabled()
         .onKeyPress(.leftArrow) { self.move(from: style, offset: -1); return .handled }
         .onKeyPress(.rightArrow) { self.move(from: style, offset: 1); return .handled }
         .onKeyPress(.space) { self.settings.select(style); return .handled }

@@ -81,6 +81,71 @@ import MimicCore
         #expect(!model.canRequestQuickBootstrap)
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MIMIC_COMPACT_AX_FIXTURE"] == "1"))
+    func bootstrapMiniAndFullAcceptLaunchProgressCancelAndErrorInEveryTheme() async throws {
+        let themes: [(String, PanelAppearance, ColorScheme)] = [
+            ("bLight", .tileGrid, .light), ("bDark", .tileGrid, .dark),
+            ("windows95", .windows95, .light), ("windowsXP", .windowsXP, .light)
+        ]
+        for (theme, appearance, scheme) in themes {
+            for full in [false, true] {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("BootstrapCompactAcceptance-" + UUID().uuidString)
+                let suite = directory.lastPathComponent
+                let defaults = try #require(UserDefaults(suiteName: suite))
+                _ = try Profile11Fixture.install(directory: directory)
+                let project = ProjectContext(path: directory.path, branch: "fixture", commit: "fixture-sha")
+                let model = TaskCoordinator(directory: directory, defaults: defaults, inspectBootstrapAdmission: { current, _ in .ready(current) })
+                model.aiUsage.stop()
+                model.motionSettings.reduceMotionOverride = true
+                defer { model.records = []; model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+                model.projects = [project]
+                model.selectedProjectPath = project.path
+                var barrier = TaskRecord(action: .format, project: project)
+                barrier.status = .running
+                model.records = [barrier]
+                model.selectedTaskID = barrier.id
+                let size = full ? "Full" : "Mini"
+                let panel = CompactPanelAcceptanceWindow(
+                    BootstrapCard(model: model, mode: full ? .full : .mini).padding(12),
+                    width: full ? 528 : 258, appearance: appearance, scheme: scheme)
+                defer { panel.close() }
+                try await panel.wait("\(theme) \(size) launch ready") { panel.element("bootstrap.launch.ios").map(panel.isEnabled) == true }
+                let launch = try #require(panel.element("bootstrap.launch.ios"))
+                try await panel.focus(launch)
+                try panel.pressSpace()
+                try await panel.wait("\(theme) \(size) fixture admitted below barrier") {
+                    !model.requestingBootstrap && model.records.contains { $0.action == .bootstrap && $0.status == .queued }
+                        && panel.element("bootstrap.cancel") != nil
+                }
+                let queued = try #require(model.records.first { $0.action == .bootstrap })
+                #expect(queued.options == .standard(platform: .ios))
+                #expect(model.panelLayout.expanded == nil)
+                model.installMotionPreview("status")
+                try await panel.wait("\(theme) \(size) sourced progress") {
+                    model.bootstrapProgress.fraction > 0 && panel.element("bootstrap.progress") != nil
+                        && panel.strings().contains(text("bootstrap.step.mint"))
+                }
+                #expect(model.bootstrapProgress.resolvedStepCount == 1)
+                let cancel = try #require(panel.element("bootstrap.cancel"))
+                try await panel.focus(cancel)
+                try panel.pressSpace()
+                try await panel.wait("\(theme) \(size) cancellation") {
+                    model.records.first(where: { $0.id == queued.id })?.status == .cancelled
+                        && panel.element("bootstrap.cancel") == nil
+                }
+                model.installMotionPreview("result")
+                try await panel.wait("\(theme) \(size) failed state") {
+                    model.records.first(where: { $0.id == queued.id })?.status == .failed
+                        && panel.element("bootstrap.last.result") != nil
+                        && panel.element("bootstrap.launch.ios").map(panel.isEnabled) == true
+                }
+                #expect(model.panelLayout.expanded == nil)
+                #expect(panel.host.bounds.height == 160)
+                print("PASS Bootstrap macOS \(theme) \(size) at 100% keyboard launch and cancellation, measured progress, error")
+            }
+        }
+    }
+
     @Test func terminalSubscribersRetainFinalOutputAndOriginalTaskIdentity() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("BootstrapTerminal-" + UUID().uuidString)
         let suite = root.lastPathComponent, defaults = try #require(UserDefaults(suiteName: suite))
@@ -424,10 +489,18 @@ import MimicCore
 
         let evidence = ProcessInfo.processInfo.environment["MIMIC_BOOTSTRAP_NATIVE_EVIDENCE"].map { URL(fileURLWithPath: $0) }
         if let evidence { try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true) }
+        let panel = BootstrapActivityPanel(model: model, defaults: defaults)
+        panel.anchor = { NSRect(x: 180, y: 220, width: 600, height: 400) }
+        model.motionSettings.reduceMotionOverride = true
+        defer { panel.stop(); panel.window.orderOut(nil) }
+        var retainedHost: NSView?
         let themes: [(String, PanelAppearance, ColorScheme)] = [
             ("light", .tileGrid, .light), ("dark", .tileGrid, .dark), ("win95", .windows95, .light), ("xp", .windowsXP, .light)
         ]
         for (name, appearance, scheme) in themes {
+            model.appearance.select(appearance)
+            model.motionSettings.darkOverride = scheme == .dark
+            panel.window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
             func render(_ view: some View, width: CGFloat = 320, scene: String) throws -> CGSize {
                 let host = NSHostingView(rootView: view.frame(width: width)
                     .environment(\.mimicPanelAppearance, appearance).environment(\.colorScheme, scheme))
@@ -439,6 +512,44 @@ import MimicCore
                     try #require(bitmap.representation(using: .png, properties: [:])).write(to: evidence.appendingPathComponent("\(name)-\(scene).png"))
                 }
                 return size
+            }
+            func renderOverlay(_ scene: String) async throws {
+                panel.update(force: true, immediateGeometry: true)
+                let host = try #require(panel.window.contentView)
+                if let retainedHost { #expect(host === retainedHost) }
+                retainedHost = host
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(120))
+                host.layoutSubtreeIfNeeded()
+                #expect(panel.window.isVisible)
+                #expect(host.bounds.width == MimicMetrics.cardWidth + (appearance.isRetro ? 6 : 0))
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                if let evidence {
+                    let data = try #require(bitmap.representation(using: .png, properties: [:]))
+                    try data.write(to: evidence.appendingPathComponent("\(name)-\(scene).png"))
+                }
+                let captionPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 12)?.usingColorSpace(.sRGB))
+                #expect((captionPixel.blueComponent - captionPixel.redComponent > 0.30) == appearance.isRetro)
+                if appearance == .windowsXP {
+                    let edgeY = Int(10 * CGFloat(bitmap.pixelsHigh) / host.bounds.height)
+                    for x in [0, bitmap.pixelsWide - 1] {
+                        let corner = try #require(bitmap.colorAt(x: x, y: 0)?.usingColorSpace(.sRGB))
+                        let edge = try #require(bitmap.colorAt(x: x, y: edgeY)?.usingColorSpace(.sRGB))
+                        #expect(corner.alphaComponent < 0.05)
+                        #expect(edge.alphaComponent > 0.95 && edge.blueComponent - edge.redComponent > 0.30)
+                    }
+                }
+            }
+            func closeCaption(in view: NSView, root: NSView) -> NativeRetroControl? {
+                if let control = view as? NativeRetroControl {
+                    let rect = control.convert(control.bounds, to: root)
+                    let top = root.isFlipped ? rect.minY : root.bounds.height - rect.maxY
+                    if top >= 3 && top < NativeRetro.titleHeight(appearance), rect.maxX > root.bounds.width - 10 {
+                        return control
+                    }
+                }
+                return view.subviews.lazy.compactMap { closeCaption(in: $0, root: root) }.first
             }
             let savedRecords = model.records
             model.records = []
@@ -457,15 +568,24 @@ import MimicCore
             let blockedIndex = try #require(model.records.firstIndex(where: { $0.id == failed.id }))
             model.records[blockedIndex].status = .queued
             model.launchState = .blockedByXcode(failed.id)
-            let blocked = try render(QuickBootstrapView(model: model, showMimic: {}), scene: "overlay-blocked")
+            try await renderOverlay("overlay-blocked")
+            let blocked = panel.window.frame.height
             model.launchState = .idle
             model.installMotionPreview("status")
             let runningIndex = try #require(model.records.firstIndex(where: { $0.id == failed.id }))
             model.records[runningIndex].startedAt = Date().addingTimeInterval(-69)
             #expect(model.bootstrapProgressID == failed.id && model.bootstrapProgress.resolvedStepCount == 1)
-            let running = try render(QuickBootstrapView(model: model, showMimic: {}), scene: "overlay-running")
-            #expect(blocked.width == running.width && blocked.height > running.height)
-            #expect(running.height < 140)
+            try await renderOverlay("overlay-running")
+            let running = panel.window.frame.height
+            #expect(blocked > running)
+            #expect(running < 140 + (appearance.isRetro ? NativeRetro.titleHeight(appearance) + 6 : 0))
+            if appearance.isRetro {
+                let root = try #require(panel.window.contentView)
+                let button = try #require(closeCaption(in: root, root: root))
+                #expect(button.accessibilityPerformPress())
+                #expect(!panel.window.isVisible && panel.isCompletionHidden)
+                #expect(model.records[runningIndex].status == .running)
+            }
             _ = try render(BootstrapHistoryDetails(model: model, record: model.records[runningIndex]).modifier(MimicCardBackground()), scene: "history-running")
         }
     }

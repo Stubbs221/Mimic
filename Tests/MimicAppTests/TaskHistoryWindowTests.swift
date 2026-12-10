@@ -65,6 +65,7 @@ struct TaskHistoryWindowTests {
         let f = try HistoryPanelFixture(count: count); defer { f.cleanUp() }
         let m = f.model
         m.toggleHistory(source: .keyboard)
+        #expect(m.selectedTaskID == nil)
         #expect(m.taskHistory.map(\.id) == f.orderedIDs)
         #expect(m.visibleTaskHistory.map(\.id) == Array(f.orderedIDs.prefix(2)))
         var expectedLimit = 2
@@ -112,6 +113,11 @@ struct TaskHistoryWindowTests {
         let f = try HistoryPanelFixture(count: 11); defer { f.cleanUp() }
         let m = f.model
         m.taskSearch = "hidden"; m.taskFilter = .active
+        let task = try #require(m.records.firstIndex { $0.id == f.orderedIDs[7] })
+        m.showHistory(id: f.orderedIDs[7], focusTerminal: true, source: .keyboard)
+        #expect(m.panelScrollTarget == "task." + f.orderedIDs[7].uuidString)
+        #expect(m.terminalFocusTaskID == nil)
+        m.records[task].status = .running
         m.showHistory(id: f.orderedIDs[7], focusTerminal: true, source: .keyboard)
         #expect(m.taskSearch.isEmpty && m.taskFilter == .all && m.taskHistoryLimit == 8)
         #expect(m.selectedTaskID == f.orderedIDs[7] && m.terminalFocusTaskID == f.orderedIDs[7])
@@ -200,11 +206,14 @@ struct TaskHistoryWindowTests {
         let second = ProjectContext(path: f.root.appendingPathComponent("another/ExampleProject").path, branch: project.branch, commit: project.commit)
         m.projects = [project, second]; m.selectedProjectPath = project.path
         m.revealSection(.tasks, source: .keyboard)
-        for dark in [false, true] {
-            for width in [408.0, 488.0] {
-                try await self.render(ProjectBar(model: m).padding(16), width: width, dark: dark, name: "header", output: output)
-                try await self.render(ProjectSelectionSettingsView(model: m).padding(16), width: width, dark: dark, name: "project", output: output)
-                try await self.render(TaskHistoryContent(model: m).padding(16), width: width, dark: dark, name: "history-two", output: output)
+        for appearance in PanelAppearance.allCases {
+            for dark in appearance.isRetro ? [false] : [false, true] {
+                for width in [320.0, 520.0] {
+                    let content = Surface { TaskHistoryContent(model: m) }
+                        .environment(\.mimicPanelAppearance, appearance)
+                    try await self.render(content, width: width, dark: dark,
+                                          name: "history-two-" + appearance.rawValue, output: output)
+                }
             }
         }
         m.showMoreTaskHistory()
@@ -213,7 +222,6 @@ struct TaskHistoryWindowTests {
         }
         m.projects = []; m.selectedProjectPath = ""; m.records = []; m.taskSearch = "no-match"
         for dark in [false, true] {
-            try await self.render(ProjectSelectionSettingsView(model: m).padding(16), width: 408, dark: dark, name: "project-empty", output: output)
             try await self.render(TaskHistoryContent(model: m).padding(16), width: 488, dark: dark, name: "history-empty", output: output)
         }
         #expect(m.taskHistoryLimit == 2 && m.visibleTaskHistory.isEmpty)

@@ -1,0 +1,60 @@
+# Created by Василий Маслов on 17.11.2026.
+# AppKit and SwiftUI hosted native views. Test filtering uses the method names below.
+# CI Mini and Full: four themes at 100%, 160 pt card and the GitLab controls invoke openURL directly without opening Extended.
+# For CI Extended, the 408 pt list and the 320 pt inspection, launch forms and queued run are rendered. For standalone cards, each form is rendered at both widths.
+# Connections: disconnected, verified, and a denied token. Repair: selected jobs, sending, delivery error, verification, blocked, and committed in four themes.
+# The exact-run analysis test exercises isolated model dispatch and does not establish theme-specific control interactions.
+# Network and external links are local fixture responses.
+
+✔ Test compactR5RendersMiniAndFullInEveryTheme() passed after 1.161 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.161 seconds.
+✔ Test extendedLaunchAndQueueRenderInFourThemes() passed after 1.456 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.457 seconds.
+✔ Test connectionsAndRepairRenderInFourThemes() passed after 1.098 seconds.
+✔ Test run with 1 test in 1 suite passed after 1.099 seconds.
+✔ Test nativeAnalysisFreezesExactRunAndBridgePromptIsScoped() passed after 0.039 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.039 seconds.
+
+# Targeted rerun after the XP window frame correction on 17.11.2026.
+✔ Test compactR5RendersMiniAndFullInEveryTheme() passed after 1.364 seconds.
+✔ Test extendedLaunchAndQueueRenderInFourThemes() passed after 1.644 seconds.
+
+# Reproduce the compact keyboard cases with MIMIC_COMPACT_AX_FIXTURE=1 swift test --no-parallel --filter <method>.
+# Compact requalification at 100%: keyboard launches UI tests, Quality Gates and Beta independently from Mini and Full, with one fixture Jenkins submission and a queued record. The AppKit compact run checks the source count changing from 4/6 to 5/6, incomplete data, the named failed job and empty results.
+PASS CI standalone macOS bLight Miniwarning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+PASS CI standalone macOS bLight Full uiTests at 100% keyboard submit queued
+PASS CI standalone macOS bLight Mini qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS bLight Full qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS bLight Mini beta at 100% keyboard submit queued
+PASS CI standalone macOS bLight Full beta at 100% keyboard submit queued
+PASS CI standalone macOS bDark Mini uiTests at 100% keyboard submit queued
+PASS CI standalone macOS bDark Full uiTests at 100% keyboard submit queued
+PASS CI standalone macOS bDark Mini qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS bDark Full qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS bDark Mini beta at 100% keyboard submit queued
+PASS CI standalone macOS bDark Full beta at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Mini uiTests at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Full uiTests at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Mini qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Full qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Mini beta at 100% keyboard submit queued
+PASS CI standalone macOS windows95 Full beta at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Mini uiTests at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Full uiTests at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Mini qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Full qualityGates at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Mini beta at 100% keyboard submit queued
+PASS CI standalone macOS windowsXP Full beta at 100% keyboard submit queued
+PASS CI R5 macOS bLight Mini at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS bLight Full at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS bDark Mini at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS bDark Full at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS windows95 Mini at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS windows95 Full at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS windowsXP Mini at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+PASS CI R5 macOS windowsXP Full at 100% progress 4/6 to 5/6, retained focus, keyboard link, incomplete checks, failed job, empty
+✔ Test compactR5RendersMiniAndFullInEveryTheme() passed after 0.848 seconds.
+✔ Test optionalCapabilitiesAndFormsDoNotFilterOrSubmitUntilExplicitAction() passed after 0.340 seconds.
+✔ Test nativeAnalysisFreezesExactRunAndBridgePromptIsScoped() passed after 0.036 seconds.
+✔ Test extendedLaunchAndQueueRenderInFourThemes() passed after 1.415 seconds.
+✔ Test connectionsAndRepairRenderInFourThemes() passed after 0.756 seconds.

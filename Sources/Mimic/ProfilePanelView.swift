@@ -120,7 +120,7 @@ struct ProfilePanelView: View {
                 HStack(spacing: 4) {
                     Text(field.title).lineLimit(1).frame(width: full ? 90 : 62, alignment: .leading).mimicHelp(field.title)
                     TextField(field.placeholder ?? text("customPanel.default"), text: Binding(get: { form.values[field.id, default: ""] }, set: { form.values[field.id] = $0; form.saveDraft() }))
-                        .textFieldStyle(.roundedBorder).mimicInput().accessibilityLabel(field.title)
+                        .mimicRoundedInput().accessibilityLabel(field.title)
                         .onSubmit { if form.valid && form.hasReadRevision && !form.conflict { Task { await form.run("apply") } } }
                 }.controlSize(.mini)
             }

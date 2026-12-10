@@ -55,7 +55,7 @@ struct BootstrapCard: View {
                     AnalysisView(model: self.model, id: record.id)
                 }
             }
-        }.accessibilityIdentifier("bootstrap.card")
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("bootstrap.card")
             .onChange(of: self.record?.id) { _, _ in self.analysisVisible = false }
     }
 

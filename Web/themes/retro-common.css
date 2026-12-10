@@ -6,16 +6,6 @@
 @font-face{font-family:'Mimic Tahoma';src:local('Tahoma Bold');font-weight:700}
 @font-face{font-family:'Mimic XP Caption';src:local('Trebuchet MS Bold'),local('TrebuchetMS-Bold');font-weight:700}
 .retro-caption{display:none}
-.appearance-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
-.appearance-choice{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:8px;padding:8px;min-width:0}
-.appearance-choice[aria-checked=true]{outline:2px solid var(--accent);outline-offset:-2px}
-.appearance-miniature{height:68px;border:1px solid #777;background:#eee;position:relative;overflow:hidden;border-radius:4px}
-.appearance-miniature::before{content:'Mimic';display:block;margin:5px;color:#fff;background:#343434;padding:2px 5px;font:11px system-ui}
-.appearance-miniature::after{content:'';position:absolute;inset:30px 6px 6px;border:1px solid #888;background:linear-gradient(90deg,#ddd 49%,#fff 49%,#fff 51%,#ddd 51%)}
-.appearance-miniature[data-preview-appearance=tileGrid]{background:#faf7f1}.appearance-miniature[data-preview-appearance=tileGrid]::before{background:#232323;border-radius:6px}
-.appearance-miniature[data-preview-appearance=windows95]{background:#c0c0c0;border-radius:0}.appearance-miniature[data-preview-appearance=windows95]::before{background:#000080}
-.appearance-miniature[data-preview-appearance=windowsXP]{background:#ece9d8}.appearance-miniature[data-preview-appearance=windowsXP]::before{background:linear-gradient(#0997ff,#0053ee 8%,#0050ee 40%,#06f 88%,#003dd7 96%);border-radius:4px 4px 0 0}
-.appearance-message{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
 :root[data-retro=true]{color-scheme:light;font-synthesis:none;--card:var(--retro-surface);--document:var(--retro-surface);--muted:#404040;--line:var(--retro-line);--accent:var(--retro-title);--hover:var(--retro-surface);--press:var(--retro-surface);background:var(--retro-surface);color:#000;--motion-feedback:0ms;--motion-geometry:0ms}
 :root[data-retro=true] main{max-width:520px;padding:16px;background:var(--retro-surface)}
 :root[data-retro=true] main>header,:root[data-retro=true] .context-bar,:root[data-retro=true] main>div>details{display:none}

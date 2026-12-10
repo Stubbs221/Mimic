@@ -4,18 +4,23 @@
 //
 //  Created by Василий Маслов on 08.10.2026.
 import SwiftUI
+import MimicCore
 
 // MARK: - Shared settings vocabulary
 
 /// Retained settings groups adopt R1 borders without changing the category composition.
 struct SettingsCard<Content: View>: View {
     private var theme = MimicTheme()
+    var cornerRadius: PanelMetric = .controlRadius
+    var background: PanelColorRole = .surface
     @ViewBuilder let content: () -> Content
     var body: some View {
+        let frame = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(cornerRadius))
         VStack(alignment: .leading, spacing: 12, content: content)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(theme.color(.surface), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
-            .modifier(NativeRetroSurface())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(theme.color(background), in: frame)
+            .overlay { frame.strokeBorder(theme.color(.line)).allowsHitTesting(false) }
     }
 }
 /// Text keeps its natural height; an action moves below it when the pair cannot fit.
@@ -26,7 +31,7 @@ struct SettingsRow<Control: View>: View {
     private var label: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).mimicFont(.body).fixedSize(horizontal: false, vertical: true)
-            if let detail { Text(detail).mimicFont(.caption).foregroundStyle(.secondary)
+            if let detail { Text(detail).mimicFont(.caption).mimicForeground(.muted)
                     .fixedSize(horizontal: false, vertical: true) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -63,33 +68,48 @@ struct SettingsCategoryNavigation: View {
     var body: some View {
         Group {
             if compact {
-                Picker(text("settings.category"), selection: Binding(
-                    get: { model.settingsGroup ?? .application },
-                    set: { model.openSettings(group: $0) }
-                )) {
-                    ForEach(SettingsGroup.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.menu).mimicFont(.body)
-                    .mimicSelection(text("settings.category"), selection: Binding(get: { model.settingsGroup ?? .application }, set: { model.openSettings(group: $0) }), options: SettingsGroup.allCases.map { .init($0.title, $0) }, labelsHidden: true)
-                    .accessibilityIdentifier("settings.categories.compact")
+                let selected = model.settingsGroup ?? .application
+                let label = text("settings.category") + ": " + selected.title
+                Menu {
+                    ForEach(SettingsGroup.allCases) { group in
+                        Button { model.openSettings(group: group) } label: {
+                            if selected == group { Label(group.title, systemImage: "checkmark") }
+                            else { Text(group.title) }
+                        }
+                    }
+                } label: {
+                    Text(label).mimicFont(.body)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .menuStyle(.borderlessButton)
+                .mimicMenu(label, items: SettingsGroup.allCases.map { group in
+                    .init(group.title, id: group.rawValue, checked: selected == group) { model.openSettings(group: group) }
+                })
+                .frame(height: 32)
+                .background(theme.retro ? Color.clear : theme.color(.paper),
+                            in: RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)))
+                .accessibilityLabel(text("settings.category"))
+                .accessibilityValue(selected.title)
+                .accessibilityIdentifier("settings.categories.compact")
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(SettingsGroup.allCases) { group in
+                        let selected = model.settingsGroup == group
+                        let shape = RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.controlRadius))
                         Button { model.openSettings(group: group) } label: {
                             Text(group.title).mimicFont(.body)
                                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .foregroundStyle(theme.color(model.settingsGroup == group ? theme.retro ? .onAccent : .paper : .ink))
-                                .background(model.settingsGroup == group ? theme.color(theme.retro ? .accent : .ink) : .clear,
-                                            in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
-                                .contentShape(RoundedRectangle(cornerRadius: theme.retro ? 0 : 10))
-                        }.buttonStyle(.plain)
-                            .accessibilityIdentifier(group.scrollID + ".tab")
-                            .accessibilityAddTraits(model.settingsGroup == group ? .isSelected : [])
+                                .padding(.horizontal, 8)
+                                .frame(maxWidth: .infinity, minHeight: theme.retro ? 30 : 35, alignment: .leading)
+                                .foregroundStyle(theme.color(selected ? theme.retro ? .onAccent : .paper : .ink))
+                                .background(selected ? theme.color(theme.retro ? .accent : .ink) : .clear, in: shape)
+                                .contentShape(shape)
+                        }
+                        .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets()))
+                        .accessibilityIdentifier(group.scrollID + ".tab")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                }.padding(8).frame(width: 132)
-                    .background(theme.color(.surface), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
-                    .modifier(NativeRetroSurface())
+                }.frame(width: 148)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("settings.categories")
     }

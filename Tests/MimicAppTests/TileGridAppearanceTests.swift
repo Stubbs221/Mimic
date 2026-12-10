@@ -118,9 +118,9 @@ import MimicCore
                 for action in [MimicAction.generation, .localization, .proto, .format, .fullCleanup, .derivedDataCleanup] {
                     pages.append((action.rawValue, AnyView(ToolContent(model: model, action: action).padding(16)), appearance.panelWidth))
                 }
-                for step in 0...5 { pages.append(("onboarding-\(step)", AnyView(MimicSetupView(setup: setup, model: model, uninstallMode: false, close: {})), 620)) }
+                for step in MimicSetupModel.Step.allCases { pages.append(("onboarding-\(step.rawValue)", AnyView(MimicSetupView(setup: setup, model: model, uninstallMode: false, close: {})), 620)) }
                 for (name, content, width) in pages {
-                    if name.hasPrefix("onboarding-"), let step = Int(name.suffix(1)) { setup.step = step }
+                    if name.hasPrefix("onboarding-"), let index = Int(name.suffix(1)), let step = MimicSetupModel.Step(rawValue: index) { setup.step = step }
                     let canvas = appearance == .tileGrid ? MimicTheme.native("paper", dark: scheme == .dark) : NSColor.windowBackgroundColor
                     let host = NSHostingView(rootView: content.mimicFont(.body).buttonStyle(MimicButtonStyle()).frame(width: width).background(Color(nsColor: canvas)).modifier(MimicAppearanceRoot(store: model.appearance)).environment(\.colorScheme, scheme))
                     let size = CGSize(width: width, height: max(200, host.fittingSize.height))

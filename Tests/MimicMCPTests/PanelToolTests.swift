@@ -81,6 +81,26 @@ struct PanelToolTests {
         #expect(error._meta?["mimic/private"]?.objectValue?["code"] == .string("appearanceSave"))
         #expect(!MimicMCPMain.requiresProjectRefresh(method: tool.name, arguments: [:]))
     }
+    @Test func profileImportProgressIsPrivatePanelMetadata() throws {
+        let status: BridgeValue = .object(["importing": .bool(false), "failed": .bool(true)])
+        for name in ["open_panel", "get_state", "bind_project"] {
+            let result = try MimicMCPMain.toolReply(.init(id: UUID(), result: .object(["profileImport": status])), name: name)
+            #expect(result._meta?["mimic/workspace"]?.objectValue?["profileImport"]?.objectValue?["failed"] == .bool(true))
+            #expect(result.structuredContent?.objectValue?["profileImport"] == nil)
+            for case let .text(text, _, _) in result.content { #expect(!text.contains("profileImport")) }
+        }
+    }
+
+    @Test func macroPilotSnapshotIsPrivatePanelMetadata() throws {
+        let snapshot: BridgeValue = .object(["run": .object(["answers": .string("fixture-input")])])
+        for name in ["open_panel", "get_state", "bind_project"] {
+            let result = try MimicMCPMain.toolReply(.init(id: UUID(), result: .object(["macroPilot": snapshot])), name: name)
+            #expect(result._meta?["mimic/workspace"]?.objectValue?["macroPilot"] != nil)
+            #expect(result.structuredContent?.objectValue?["macroPilot"] == nil)
+            for case let .text(text, _, _) in result.content { #expect(!text.contains("fixture-input")) }
+        }
+    }
+
     @Test func repeatedPanelOpensShareOnlyTheHostChatPresentationID() throws {
         let reply = MimicBridgeReply(id: UUID(), result: .object(["tasks": .array([])]))
         func open(_ thread: String?) throws -> CallTool.Result { try MimicMCPMain.toolReply(reply, name: "open_panel", threadID: thread) }

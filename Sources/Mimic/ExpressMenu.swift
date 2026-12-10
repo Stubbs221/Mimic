@@ -1,7 +1,6 @@
 // Created by Василий Маслов on 08.10.2026.
 import AppKit
 import SwiftUI
-import QuartzCore
 import MimicCore
 
 /// B uses the existing NSMenu command model; only its window and navigation differ.
@@ -15,8 +14,9 @@ import MimicCore
     func owns(_ candidate: NSWindow?) -> Bool { candidate != nil && (candidate === window || retro.windows.contains { $0 === candidate }) }
     func show(menu: NSMenu, model: TaskCoordinator, anchor: NSRect, screen: NSRect) {
         close()
+        let keyboard = NSApp.currentEvent?.type == .keyDown || NSApp.currentEvent?.type == .keyUp
         if model.appearance.selection.isRetro {
-            retro.show(items: NativeRetroMenuEntry.items(menu), appearance: model.appearance.selection, scale: 1, anchor: anchor, owner: NSApp.keyWindow, reducedMotion: model.motionSettings.nativeReduceMotion, keyboard: NSApp.currentEvent?.type == .keyDown)
+            retro.show(items: NativeRetroMenuEntry.items(menu), appearance: model.appearance.selection, scale: 1, anchor: anchor, owner: NSApp.keyWindow, reducedMotion: model.motionSettings.nativeReduceMotion, keyboard: keyboard)
             return
         }
         previousWindow = NSApp.keyWindow; previousResponder = previousWindow?.firstResponder
@@ -24,7 +24,7 @@ import MimicCore
         let panel = ExpressMenuPanel(contentRect: .init(x: 0, y: 0, width: width, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true; panel.level = .popUpMenu
         panel.dismiss = { [weak self] in self?.close() }
-        let host = NSHostingView(rootView: ExpressMenuView(menu: menu, width: width, invoke: { [weak self] item in
+        let host = NSHostingView(rootView: ExpressMenuView(menu: menu, width: width, keyboard: keyboard, invoke: { [weak self] item in
             self?.close()
             if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
         }, dismiss: { [weak self] in self?.close() }).modifier(MimicAppearanceRoot(store: model.appearance)))
@@ -34,14 +34,6 @@ import MimicCore
         panel.setFrameOrigin(.init(x: min(max(anchor.midX - width / 2, screen.minX), screen.maxX - width), y: max(screen.minY, anchor.minY - height)))
         window = panel
         panel.makeKeyAndOrderFront(nil)
-        if model.appearance.selection == .windowsXP, !model.motionSettings.nativeReduceMotion,
-           NSApp.currentEvent?.type != .keyDown {
-            panel.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15; context.timingFunction = CAMediaTimingFunction(name: .linear)
-                panel.animator().alphaValue = 1
-            }
-        }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] event in
             if event.window !== panel { self?.close(returnFocus: false) }
             return event
@@ -79,6 +71,7 @@ struct ExpressMenuView: View {
 
     let menu: NSMenu
     var width: CGFloat = Self.preferredWidth
+    var keyboard = false
     let invoke: (NSMenuItem) -> Void
     let dismiss: () -> Void
     @FocusState private var focused: Int?
@@ -92,7 +85,8 @@ struct ExpressMenuView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             header
-            ForEach(Array(menu.items.enumerated()), id: \.offset) { index, item in
+            ForEach(menu.items.indices, id: \.self) { index in
+                let item = menu.items[index]
                 if item.isSeparatorItem {
                     Rectangle()
                         .fill(theme.color(.line))
@@ -100,7 +94,7 @@ struct ExpressMenuView: View {
                         .padding(.horizontal, inset)
                         .accessibilityHidden(true)
                 } else {
-                    Button { invoke(item) } label: {
+                    Button { activate(index) } label: {
                         Text(item.title)
                             .mimicFont(.body)
                             .fixedSize(horizontal: false, vertical: true)
@@ -111,10 +105,13 @@ struct ExpressMenuView: View {
                     .buttonStyle(RowButtonStyle(
                         contentInsets: EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset),
                         foreground: theme.color(.ink),
-                        focusBackground: theme.color(.accentSoft)
+                        focusBackground: theme.color(.ink),
+                        focusForeground: theme.color(.paper),
+                        focusStroke: theme.color(.accent)
                     ))
                     .disabled(!item.isEnabled)
                     .focused($focused, equals: index)
+
                 }
             }
         }
@@ -124,19 +121,30 @@ struct ExpressMenuView: View {
         .foregroundStyle(theme.color(.ink))
         .background(theme.color(.paper), in: outline)
         .overlay(outline.strokeBorder(theme.color(.line), lineWidth: borderWidth).allowsHitTesting(false))
-        .onAppear { focused = enabled.first }
+        .onAppear { if keyboard { focused = enabled.first } }
         .onMoveCommand { direction in
-            guard !enabled.isEmpty else { return }
-            let current = enabled.firstIndex(of: focused ?? -1) ?? 0
-            if direction == .down { focused = enabled[(current + 1) % enabled.count] }
-            if direction == .up { focused = enabled[(current + enabled.count - 1) % enabled.count] }
+            guard direction == .up || direction == .down, !enabled.isEmpty else { return }
+            guard let focusedIndex = focused, let current = enabled.firstIndex(of: focusedIndex) else {
+                focused = direction == .down ? enabled.first : enabled.last
+                return
+            }
+            let step = direction == .down ? 1 : -1
+            self.focused = enabled[(current + step + enabled.count) % enabled.count]
         }
+        .onKeyPress(.home) { focused = enabled.first; return .handled }
+        .onKeyPress(.end) { focused = enabled.last; return .handled }
         .onExitCommand(perform: dismiss)
         .onKeyPress(.return) {
             guard let focused, enabled.contains(focused) else { return .ignored }
-            invoke(menu.items[focused]); return .handled
+            activate(focused)
+            return .handled
         }
         .accessibilityIdentifier("express.menu")
+    }
+
+    private func activate(_ index: Int) {
+        guard enabled.contains(index) else { return }
+        invoke(menu.items[index])
     }
 
     private var header: some View {

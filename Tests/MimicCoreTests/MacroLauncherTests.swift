@@ -39,10 +39,13 @@ struct MacroLauncherTests {
             let otherProfile = try scope(profileID: "tools")
             let otherHost = try scope(url: "https://other.example")
             let local = try store.apply(.pin("first"), to: primary, expectedRevision: 0)
+            try store.setAlwaysOn(true, macroID: "first", for: primary)
             let reloaded = MacroLauncherPreferences(defaults: defaults)
             #expect(try reloaded.load(for: equivalent) == local)
+            #expect(reloaded.alwaysOnMacroIDs(for: equivalent) == ["first"])
             for newScope in [otherUser, otherProfile, otherHost] {
                 #expect(try reloaded.load(for: newScope).ids.isEmpty)
+                #expect(reloaded.alwaysOnMacroIDs(for: newScope).isEmpty)
             }
         }
     }

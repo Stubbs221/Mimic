@@ -1777,7 +1777,12 @@
           "id": "161:1621",
           "name": "Skin=windowsXP, TextScale=100",
           "width": 528,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "shellClipsContent": true
+          }
         }
       ],
       "refs": [
@@ -4981,6 +4986,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:3198"
           }
         },
         {
@@ -5006,6 +5016,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:4978"
           }
         },
         {
@@ -5030,6 +5045,11 @@
               "value": "Unknown",
               "measuredSteps": null
             }
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:5886"
           }
         },
         {
@@ -5054,6 +5074,11 @@
               "value": "Unknown",
               "measuredSteps": null
             }
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:6791"
           }
         },
         {
@@ -5079,6 +5104,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:7696"
           }
         },
         {
@@ -5108,6 +5138,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:8601"
           }
         },
         {
@@ -5133,6 +5168,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:9510"
           }
         },
         {
@@ -5158,6 +5198,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:17634"
           }
         },
         {
@@ -5183,6 +5228,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:18538"
           }
         },
         {
@@ -5207,6 +5257,11 @@
               "value": "Unknown",
               "measuredSteps": null
             }
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:19443"
           }
         },
         {
@@ -5231,6 +5286,11 @@
               "value": "Unknown",
               "measuredSteps": null
             }
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:20345"
           }
         },
         {
@@ -5256,6 +5316,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:21247"
           }
         },
         {
@@ -5285,6 +5350,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:22149"
           }
         },
         {
@@ -5310,6 +5380,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "163:23055"
           }
         }
       ],
@@ -6841,6 +6916,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:68875"
           }
         },
         {
@@ -6862,6 +6942,11 @@
               }
             ],
             "progress": "Unknown"
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:69782"
           }
         },
         {
@@ -6891,6 +6976,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:70691"
           }
         },
         {
@@ -6912,6 +7002,11 @@
               }
             ],
             "progress": "Unknown"
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:71604"
           }
         },
         {
@@ -6933,6 +7028,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:72513"
           }
         },
         {
@@ -6958,6 +7058,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:73421"
           }
         },
         {
@@ -6983,6 +7088,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:74332"
           }
         },
         {
@@ -7004,6 +7114,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:75243"
           }
         },
         {
@@ -7029,6 +7144,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:76151"
           }
         }
       ],
@@ -7195,6 +7315,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:85244"
           }
         },
         {
@@ -7216,6 +7341,11 @@
               }
             ],
             "progress": "Unknown"
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:86151"
           }
         },
         {
@@ -7245,6 +7375,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:87060"
           }
         },
         {
@@ -7266,6 +7401,11 @@
               }
             ],
             "progress": "Unknown"
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:87973"
           }
         },
         {
@@ -7287,6 +7427,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:88882"
           }
         },
         {
@@ -7312,6 +7457,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:89790"
           }
         },
         {
@@ -7337,6 +7487,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:90701"
           }
         },
         {
@@ -7358,6 +7513,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:91612"
           }
         },
         {
@@ -7383,6 +7543,11 @@
               }
             ],
             "progress": null
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "193:92520"
           }
         }
       ],
@@ -10349,6 +10514,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:3930"
           }
         },
         {
@@ -10378,6 +10548,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:5703"
           }
         },
         {
@@ -10407,6 +10582,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:6606"
           }
         },
         {
@@ -10436,6 +10616,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:7509"
           }
         },
         {
@@ -10465,6 +10650,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:8412"
           }
         },
         {
@@ -10494,6 +10684,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:9315"
           }
         },
         {
@@ -10523,6 +10718,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:10218"
           }
         },
         {
@@ -10552,6 +10752,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:11121"
           }
         },
         {
@@ -10581,6 +10786,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:12024"
           }
         },
         {
@@ -10610,6 +10820,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "252:12927"
           }
         },
         {
@@ -10639,6 +10854,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "260:27060"
           }
         },
         {
@@ -10668,6 +10888,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "262:29399"
           }
         },
         {
@@ -10697,6 +10922,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "262:31198"
           }
         },
         {
@@ -10726,6 +10956,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "262:32997"
           }
         },
         {
@@ -10755,6 +10990,11 @@
             "captionExposed": true,
             "titleBinding": false,
             "nameBinding": true
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "262:34796"
           }
         }
       ],
@@ -11992,6 +12232,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:38310"
           }
         },
         {
@@ -12034,6 +12279,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:39215"
           }
         },
         {
@@ -12076,6 +12326,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:40120"
           }
         },
         {
@@ -12103,6 +12358,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:41025"
           }
         },
         {
@@ -12128,6 +12388,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:41928"
           }
         },
         {
@@ -12155,6 +12420,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:42829"
           }
         },
         {
@@ -12197,6 +12467,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:43732"
           }
         },
         {
@@ -12239,6 +12514,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:44637"
           }
         },
         {
@@ -12281,6 +12561,11 @@
               "fontSize": 11
             },
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:45542"
           }
         },
         {
@@ -12308,6 +12593,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:46447"
           }
         },
         {
@@ -12333,6 +12623,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:47350"
           }
         },
         {
@@ -12360,6 +12655,11 @@
             "copyGlyphWidth": null,
             "document": null,
             "unmeasuredPercent": false
+          },
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "273:48251"
           }
         }
       ],
@@ -18693,49 +18993,89 @@
           "id": "507:69413",
           "name": "Size=Mini, TextScale=100, State=Ready",
           "width": 258,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:69414"
+          }
         },
         {
           "id": "507:70402",
           "name": "Size=Mini, TextScale=100, State=Loading",
           "width": 258,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:70403"
+          }
         },
         {
           "id": "507:71302",
           "name": "Size=Mini, TextScale=100, State=Empty",
           "width": 258,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:71303"
+          }
         },
         {
           "id": "507:72200",
           "name": "Size=Mini, TextScale=100, State=Disconnected",
           "width": 258,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:72201"
+          }
         },
         {
           "id": "507:73100",
           "name": "Size=Full, TextScale=100, State=Ready",
           "width": 528,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:73101"
+          }
         },
         {
           "id": "507:74106",
           "name": "Size=Full, TextScale=100, State=Loading",
           "width": 528,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:74107"
+          }
         },
         {
           "id": "507:75006",
           "name": "Size=Full, TextScale=100, State=Empty",
           "width": 528,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:75007"
+          }
         },
         {
           "id": "507:75904",
           "name": "Size=Full, TextScale=100, State=Disconnected",
           "width": 528,
-          "height": 160
+          "height": 160,
+          "windowChrome": {
+            "topRadius": 8,
+            "titleInsetTop": 0,
+            "frameInstance": "507:75905"
+          }
         }
       ],
       "refs": [
@@ -22158,74 +22498,146 @@
         {
           "id": "534:113293",
           "name": "State=Preparing, TextScale=100",
-          "width": 320,
-          "height": 95
+          "width": 326,
+          "height": 119,
+          "windowChrome": {
+            "title": "845:66100",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113370",
           "name": "State=Queued, TextScale=100",
-          "width": 320,
-          "height": 95
+          "width": 326,
+          "height": 119,
+          "windowChrome": {
+            "title": "845:66150",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113421",
           "name": "State=Blocked, TextScale=100",
-          "width": 320,
-          "height": 171
+          "width": 326,
+          "height": 195,
+          "windowChrome": {
+            "title": "845:66200",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113493",
           "name": "State=Running, TextScale=100",
-          "width": 320,
-          "height": 125
+          "width": 326,
+          "height": 149,
+          "windowChrome": {
+            "title": "845:66250",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113619",
           "name": "State=Succeeded, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 98,
+          "windowChrome": {
+            "title": "845:66300",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113642",
           "name": "State=Cancelled, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 98,
+          "windowChrome": {
+            "title": "845:66350",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113665",
           "name": "State=Failed, TextScale=100",
-          "width": 320,
-          "height": 96
+          "width": 326,
+          "height": 120,
+          "windowChrome": {
+            "title": "845:66400",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113689",
           "name": "State=Interrupted, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 98,
+          "windowChrome": {
+            "title": "845:66450",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113712",
           "name": "State=MintMissing, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 174,
+          "windowChrome": {
+            "title": "845:66500",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113747",
           "name": "State=MintInstalling, TextScale=100",
-          "width": 320,
-          "height": 110
+          "width": 326,
+          "height": 134,
+          "windowChrome": {
+            "title": "845:66550",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113772",
           "name": "State=MintFailed, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 174,
+          "windowChrome": {
+            "title": "845:66600",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         },
         {
           "id": "534:113807",
           "name": "State=MintUnavailable, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 174,
+          "windowChrome": {
+            "title": "845:66650",
+            "titleHeight": 18,
+            "frameInset": 3,
+            "close": true
+          }
         }
       ],
       "refs": [
@@ -22389,74 +22801,170 @@
         {
           "id": "534:114366",
           "name": "State=Preparing, TextScale=100",
-          "width": 320,
-          "height": 95
+          "width": 326,
+          "height": 126,
+          "windowChrome": {
+            "title": "845:66775",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114403",
           "name": "State=Queued, TextScale=100",
-          "width": 320,
-          "height": 95
+          "width": 326,
+          "height": 126,
+          "windowChrome": {
+            "title": "845:68518",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114430",
           "name": "State=Blocked, TextScale=100",
-          "width": 320,
-          "height": 171
+          "width": 326,
+          "height": 202,
+          "windowChrome": {
+            "title": "845:70261",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114462",
           "name": "State=Running, TextScale=100",
-          "width": 320,
-          "height": 125
+          "width": 326,
+          "height": 156,
+          "windowChrome": {
+            "title": "845:72004",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114564",
           "name": "State=Succeeded, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 105,
+          "windowChrome": {
+            "title": "845:73747",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114579",
           "name": "State=Cancelled, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 105,
+          "windowChrome": {
+            "title": "845:75490",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114594",
           "name": "State=Failed, TextScale=100",
-          "width": 320,
-          "height": 96
+          "width": 326,
+          "height": 127,
+          "windowChrome": {
+            "title": "845:77233",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114610",
           "name": "State=Interrupted, TextScale=100",
-          "width": 320,
-          "height": 74
+          "width": 326,
+          "height": 105,
+          "windowChrome": {
+            "title": "845:78976",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114625",
           "name": "State=MintMissing, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 181,
+          "windowChrome": {
+            "title": "845:80719",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114644",
           "name": "State=MintInstalling, TextScale=100",
-          "width": 320,
-          "height": 110
+          "width": 326,
+          "height": 141,
+          "windowChrome": {
+            "title": "845:82462",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114661",
           "name": "State=MintFailed, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 181,
+          "windowChrome": {
+            "title": "845:84205",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         },
         {
           "id": "534:114680",
           "name": "State=MintUnavailable, TextScale=100",
-          "width": 320,
-          "height": 150
+          "width": 326,
+          "height": 181,
+          "windowChrome": {
+            "title": "845:85948",
+            "titleHeight": 28,
+            "frameInset": 3,
+            "close": true,
+            "topRadius": 8,
+            "titleInsetTop": 0
+          }
         }
       ],
       "refs": [
@@ -47093,6 +47601,13 @@
       "line": 186
     },
     {
+      "type": "AIUsageMeterControl",
+      "kind": "View",
+      "file": "Sources/Mimic/AIUsageViews.swift",
+      "line": 187,
+      "family": "aiUsage"
+    },
+    {
       "type": "TaskHistoryContent",
       "kind": "View",
       "file": "Sources/Mimic/TaskViews.swift",
@@ -47880,6 +48395,54 @@
       "line": 587
     },
     {
+      "type": "MacroEditorAppearancePicker",
+      "kind": "View",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 29
+    },
+    {
+      "type": "MacroEditorEmojiInput",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 112
+    },
+    {
+      "type": "MacroEditorScrollAttachment",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 262
+    },
+    {
+      "type": "AttachmentView",
+      "kind": "NSView",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 277
+    },
+    {
+      "type": "MacroEditorCardPointer",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 307
+    },
+    {
+      "type": "PointerView",
+      "kind": "NSView",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 322
+    },
+    {
+      "type": "MacroEditorGrid",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 372
+    },
+    {
+      "type": "GridView",
+      "kind": "NSView",
+      "file": "Sources/Mimic/MacroEditorControls.swift",
+      "line": 389
+    },
+    {
       "type": "Anchor",
       "kind": "NSView",
       "file": "Sources/Mimic/MacroPreviewViews.swift",
@@ -47908,11 +48471,113 @@
       "kind": "View",
       "file": "Sources/Mimic/MacroPreviewViews.swift",
       "line": 654
+    },
+    {
+      "type": "BranchSelectionLabel",
+      "kind": "View",
+      "file": "Sources/Mimic/PanelViews.swift",
+      "line": 533
+    },
+    {
+      "type": "MacroIslandPopoverAnchor",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 114
+    },
+    {
+      "type": "MacroIslandBranchPicker",
+      "kind": "View",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 141
+    },
+    {
+      "type": "MacroIslandProgressStrip",
+      "kind": "View",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 313
+    },
+    {
+      "type": "MacroIslandNotchWindow",
+      "kind": "NSPanel",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 901
+    },
+    {
+      "type": "MacroIslandNotchView",
+      "kind": "NSView",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 905
+    },
+    {
+      "type": "MacroIslandWindow",
+      "kind": "NSPanel",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 943
+    },
+    {
+      "type": "MacroIslandHostingView",
+      "kind": "NSHostingView",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 961
+    },
+    {
+      "type": "MacroIslandScrollInput",
+      "kind": "NSViewRepresentable",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 1005
+    },
+    {
+      "type": "Anchor",
+      "kind": "NSView",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 1017
+    },
+    {
+      "type": "MacroIslandContent",
+      "kind": "View",
+      "file": "Sources/Mimic/MacroIslandPanel.swift",
+      "line": 1072
+    },
+    {
+      "type": "MacroDiagnosticsOutputButtons",
+      "kind": "View",
+      "file": "Sources/Mimic/MacroPreviewViews.swift",
+      "line": 1589
     }
   ],
   "externalPurpose": "Nested macOS26 system checkbox and segmented-picker geometry/mode only, enumerated by exact variable/component keys. Segmented native height/radius/margins/separator remain source artwork; product paint and adaptive labels use local semantic roles and the addressed native13/16 label style.",
   "scope": "Offline component dependencies, semantic roles and mandatory UI surface ownership",
   "coverageNodes": [
+    {
+      "id": "112:1136",
+      "name": "K1 · выбран пользователем · каталог размещения",
+      "type": "FRAME"
+    },
+    {
+      "id": "835:902",
+      "name": "Очистка · 100%",
+      "type": "FRAME"
+    },
+    {
+      "id": "835:906",
+      "name": "B Light · Mini",
+      "type": "FRAME"
+    },
+    {
+      "id": "835:925",
+      "name": "B Dark · Mini",
+      "type": "FRAME"
+    },
+    {
+      "id": "835:944",
+      "name": "Win95 · Mini",
+      "type": "FRAME"
+    },
+    {
+      "id": "835:1173",
+      "name": "XP · Mini",
+      "type": "FRAME"
+    },
     {
       "id": "218:2190",
       "name": "Prototype / Current AI trend popover",
@@ -50665,8 +51330,8 @@
     {
       "id": "535:114424",
       "master": "534:113493",
-      "width": 320,
-      "height": 125,
+      "width": 326,
+      "height": 149,
       "mode": "3:2",
       "state": "Running",
       "scale": 1,
@@ -50674,18 +51339,24 @@
         "Open terminal",
         "Cancel"
       ],
-      "headerEnd": 40,
+      "headerEnd": 61,
       "progress": "40",
       "recovery": [],
       "mint": false,
       "overflow": [],
-      "guidance": null
+      "guidance": null,
+      "windowChrome": {
+        "title": "845:66250",
+        "titleHeight": 18,
+        "frameInset": 3,
+        "close": true
+      }
     },
     {
       "id": "535:114543",
       "master": "534:113421",
-      "width": 320,
-      "height": 171,
+      "width": 326,
+      "height": 195,
       "mode": "3:2",
       "state": "Blocked",
       "scale": 1,
@@ -50693,7 +51364,7 @@
         "Open terminal",
         "Cancel"
       ],
-      "headerEnd": 40,
+      "headerEnd": 61,
       "progress": "Unknown",
       "recovery": [
         "Retry check",
@@ -50701,31 +51372,43 @@
       ],
       "mint": false,
       "overflow": [],
-      "guidance": "Сохраните изменения и закройте Xcode, затем повторите проверку."
+      "guidance": "Сохраните изменения и закройте Xcode, затем повторите проверку.",
+      "windowChrome": {
+        "title": "845:66200",
+        "titleHeight": 18,
+        "frameInset": 3,
+        "close": true
+      }
     },
     {
       "id": "535:114608",
       "master": "534:113665",
-      "width": 320,
-      "height": 96,
+      "width": 326,
+      "height": 120,
       "mode": "3:2",
       "state": "Failed",
       "scale": 1,
       "actions": [
         "Open terminal"
       ],
-      "headerEnd": 40,
+      "headerEnd": 61,
       "progress": null,
       "recovery": [],
       "mint": false,
       "overflow": [],
-      "guidance": null
+      "guidance": null,
+      "windowChrome": {
+        "title": "845:66400",
+        "titleHeight": 18,
+        "frameInset": 3,
+        "close": true
+      }
     },
     {
       "id": "535:114835",
       "master": "534:114462",
-      "width": 320,
-      "height": 125,
+      "width": 326,
+      "height": 156,
       "mode": "3:3",
       "state": "Running",
       "scale": 1,
@@ -50733,18 +51416,26 @@
         "Open terminal",
         "Cancel"
       ],
-      "headerEnd": 40,
+      "headerEnd": 68,
       "progress": "40",
       "recovery": [],
       "mint": false,
       "overflow": [],
-      "guidance": null
+      "guidance": null,
+      "windowChrome": {
+        "title": "845:72004",
+        "titleHeight": 28,
+        "frameInset": 3,
+        "close": true,
+        "topRadius": 8,
+        "titleInsetTop": 0
+      }
     },
     {
       "id": "535:114930",
       "master": "534:114430",
-      "width": 320,
-      "height": 171,
+      "width": 326,
+      "height": 202,
       "mode": "3:3",
       "state": "Blocked",
       "scale": 1,
@@ -50752,7 +51443,7 @@
         "Open terminal",
         "Cancel"
       ],
-      "headerEnd": 40,
+      "headerEnd": 68,
       "progress": "Unknown",
       "recovery": [
         "Retry check",
@@ -50760,25 +51451,41 @@
       ],
       "mint": false,
       "overflow": [],
-      "guidance": "Сохраните изменения и закройте Xcode, затем повторите проверку."
+      "guidance": "Сохраните изменения и закройте Xcode, затем повторите проверку.",
+      "windowChrome": {
+        "title": "845:70261",
+        "titleHeight": 28,
+        "frameInset": 3,
+        "close": true,
+        "topRadius": 8,
+        "titleInsetTop": 0
+      }
     },
     {
       "id": "535:114955",
       "master": "534:114594",
-      "width": 320,
-      "height": 96,
+      "width": 326,
+      "height": 127,
       "mode": "3:3",
       "state": "Failed",
       "scale": 1,
       "actions": [
         "Open terminal"
       ],
-      "headerEnd": 40,
+      "headerEnd": 68,
       "progress": null,
       "recovery": [],
       "mint": false,
       "overflow": [],
-      "guidance": null
+      "guidance": null,
+      "windowChrome": {
+        "title": "845:77233",
+        "titleHeight": 28,
+        "frameInset": 3,
+        "close": true,
+        "topRadius": 8,
+        "titleInsetTop": 0
+      }
     }
   ],
   "buildTestPickerProofs": [
@@ -52892,7 +53599,23 @@
       "581:108069",
       "581:110308",
       "583:110286",
-      "581:104330"
+      "581:104330",
+      "581:104136",
+      "581:105053",
+      "581:105970",
+      "581:108279",
+      "581:105390",
+      "581:106860",
+      "581:109105",
+      "581:104711",
+      "581:105628",
+      "581:107644",
+      "581:109833",
+      "581:104934",
+      "581:105890",
+      "581:108160",
+      "581:104845",
+      "581:110240"
     ],
     "instances": [
       {
@@ -65924,8 +66647,8 @@
       }
     ],
     "hostPresentation": {
-      "macOS": "Six-step wizard with a fixed header and footer. Updater lives in the Application category and shows progress notices in the main panel.",
-      "web": "Shared about section reports the running macOS version and build, including unavailable metadata."
+      "macOS": "Five-step wizard with a fixed header and footer. AI agents and CI connections use service tabs. Updates appear in the Application category and progress notices appear in the main panel.",
+      "web": "The shared settings menu routes profile setup to macOS. About shows the running macOS version and build and handles missing metadata."
     },
     "entryFrames": [
       {

@@ -59,22 +59,38 @@ struct BuildHistoryRow: View {
     @ObservedObject var builds: BuildCoordinator
     let record: BuildActivity
     private var expanded: Bool { self.builds.selectedID == self.record.id }
+    private var statusRole: PanelColorRole {
+        switch record.status {
+        case .succeeded: .success
+        case .failed, .interrupted, .unknown: .error
+        case .running, .preparing: .accent
+        default: .muted
+        }
+    }
+    private var context: String {
+        let p = record.parameters
+        let components = p.backend == .cli ? [p.configuration, record.destinationName ?? ""] : [p.workspaceTab]
+        return components.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { self.model.toggleBuild(self.record.id) } label: {
                 TaskHistoryRowLabel(
-                    title: buildTitle(self.record), project: self.record.project, status: text("build.status." + self.record.status.rawValue),
-                    failure: self.record.errorCode.map { text("build.error." + $0) }, createdAt: self.record.createdAt,
+                    title: [buildTitle(record), record.parameters.scheme].filter { !$0.isEmpty }.joined(separator: " · "),
+                    project: record.project, context: context.isEmpty ? nil : context,
+                    status: text("build.status." + record.status.rawValue), statusRole: statusRole,
+                    createdAt: self.record.createdAt,
                     running: self.record.status.isPending, elapsed: self.record.startedAt.map { _ in { buildDuration(self.record) } },
                     expanded: self.expanded
                 ) {
-                    Image(systemName: self.record.status == .succeeded ? "checkmark.circle" : "hammer")
-                        .foregroundStyle(buildColor(self.record))
+                    Image(systemName: record.status == .succeeded ? "checkmark" : statusRole == .error ? "exclamationmark" : "circle")
                 }
-            }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: 7, leading: MimicMetrics.medium, bottom: 7, trailing: MimicMetrics.medium))).accessibilityValue(disclosureValue(self.expanded)).accessibilityIdentifier("build.history." + record.id.uuidString)
-            MimicCollapse(expanded: self.expanded, source: self.model.navigationSource) { BuildResultView(model: model, builds: builds, record: record) }
-            Divider()
+            }.buttonStyle(RowButtonStyle(contentInsets: .taskHistoryRow)).taskHistoryCard(selected: expanded)
+                .accessibilityValue(disclosureValue(self.expanded)).accessibilityIdentifier("build.history." + record.id.uuidString)
+            MimicCollapse(expanded: self.expanded, source: self.model.navigationSource) {
+                BuildResultView(model: model, builds: builds, record: record).taskHistoryCard()
+            }
         }.id("build." + record.id.uuidString)
     }
 }
@@ -84,14 +100,22 @@ struct BuildResultView: View {
     @ObservedObject var builds: BuildCoordinator
     let record: BuildActivity
     @State private var diagnostic = ""
+    @State private var diagnosticRequested = false
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let code = record.errorCode {
+                Text(text("build.error." + code)).mimicFont(.body).mimicForeground(.error)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let count = record.errorCount { Text(text("build.errors") + ": \(count)") }
             if let count = record.warningCount { Text(text("build.warnings") + ": \(count)") }
             if record.errorCode == "preparationRequired" { Button(text("build.bootstrap")) { model.openTool(.bootstrap) } }
             if record.tracking != .live { Text(text("build.tracking." + record.tracking.rawValue)).mimicForeground(.warning) }
             if record.truncated { Text(text("build.truncated")).font(.system(size: 11)).mimicForeground(.warning) }
-            BuildTerminalContainer(builds: builds, id: record.id).id(record.id).frame(height: 240).clipShape(RoundedRectangle(cornerRadius: 8)).mimicImmediate()
+            if record.status.isPending || builds.hasHistoryOutput(record.id) {
+                BuildTerminalContainer(builds: builds, id: record.id).id(record.id).frame(height: 240)
+                    .clipShape(RoundedRectangle(cornerRadius: 8)).mimicImmediate()
+            }
             if let log = builds.savedLogURL(record.id) { Button(text("log.open")) { NSWorkspace.shared.open(log) } }
             if let path = record.resultBundlePath { Button(text("build.testResult")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
             if let path = record.resultSummaryPath { Button(text("build.testResult")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } }
@@ -106,11 +130,19 @@ struct BuildResultView: View {
             if !diagnostic.isEmpty { TextEditor(text: $diagnostic).frame(height: 180).font(.system(size: 11, design: .monospaced)).mimicInput().accessibilityLabel(text("build.diagnostic.preview")); Button(text("build.diagnostic.copy")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(diagnostic, forType: .string) } }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .mimicFont(.caption).accessibilityIdentifier("build.result")
+            .task(id: diagnosticRequested) {
+                guard diagnosticRequested else { return }
+                let prompt = (try? await builds.diagnostic(record.id)) ?? ""
+                guard !Task.isCancelled else { return }
+                diagnostic = prompt
+                diagnosticRequested = false
+            }
+            .onDisappear { diagnosticRequested = false }
     }
     @ViewBuilder private var actions: some View {
         if record.canCancel { Button(text("build.stop")) { builds.cancel(record.id) } }
         if record.parameters.backend == .xcodeMCP, record.status == .running { Text(text("build.stop.xcode")).font(.system(size: 11)).foregroundStyle(.secondary) }
-        if record.diagnosticAvailable { Button(text("build.diagnostic.prepare")) { diagnostic = (try? builds.diagnostic(record.id)) ?? "" } }
+        if record.diagnosticAvailable { Button(text("build.diagnostic.prepare")) { diagnosticRequested = true }.disabled(diagnosticRequested) }
         if record.parameters.backend == .xcodeMCP { BuildXcodeRecoveryView(builds: builds, record: record) }
         else if record.status == .unknown, record.queueReleased != true { Button(text("build.unknown.acknowledge")) { builds.acknowledgeUnknown(record.id) }.mimicActionHelp(text("build.unknown.help"), describing: true) }
     }

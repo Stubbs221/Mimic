@@ -26,6 +26,36 @@ public struct ParsedTestIdentities: Sendable {
     public var complete: Bool { errors.isEmpty }
 }
 
+// MARK: - Test fact pages
+
+package enum TestFactsPage {
+    /// Numeric cursors address the persisted ordering. Encode each candidate once to measure the JSON byte budget.
+    @concurrent package static func payload(_ result: BuildResult, cursor: BridgeValue?, limit: BridgeValue) async throws -> BridgeValue {
+        guard let count = limit.integer, (1...WorkflowContract.pageSize).contains(count) else { throw BuildError.arguments }
+        let facts = result.executions ?? []
+        var start = 0
+        if let cursor {
+            guard let text = cursor.string else { throw BuildError.arguments }
+            guard let index = Int(text), String(index) == text, facts.indices.contains(index) else { throw BuildError.context }
+            start = index + 1
+        }
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        var items: [BridgeValue] = [], bytes = 2 // JSON array brackets.
+        items.reserveCapacity(min(count, facts.count - start))
+        for fact in facts[start...].prefix(count) {
+            try Task.checkCancellation()
+            let encoded = try encoder.encode(fact)
+            let nextSize = bytes + encoded.count + (items.isEmpty ? 0 : 1)
+            if !items.isEmpty, nextSize > 256 * 1024 { break }
+            items.append(try decoder.decode(BridgeValue.self, from: encoded))
+            bytes = nextSize
+        }
+        let end = start + items.count
+        return .object(["items": .array(items), "nextCursor": end < facts.count ? .string(String(end - 1)) : .null,
+                        "total": .number(Double(facts.count)), "verification": result.verification?.compactMetadata ?? .null])
+    }
+}
+
 /// Structural XCTest/Swift Testing identity. Display names never fuzzy-match a signature.
 public enum TestIdentityParser {
     private struct Context {

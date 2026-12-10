@@ -23,7 +23,7 @@ struct BuildResourceRecoveryTests {
         let snapshot: ProfileSnapshot
         var parameters: BuildParameters { .init(scheme: "Fixture", destinationID: "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", platform: .ios) }
 
-        init(mode: String = "success") throws {
+        init(mode: String = "success", mcpAllowed: Bool = true, sharedAdapter: Bool = false) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent("ResourceRecovery-" + UUID().uuidString).resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: root.appendingPathComponent("Fixture.xcodeproj"), withIntermediateDirectories: true)
             for args in [["init", "-b", "main"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Disposable fixture"]] {
@@ -32,10 +32,13 @@ struct BuildResourceRecoveryTests {
             project = try EnvironmentInspector.project(path: root.path, developerDirectory: "/fixture/Developer", appleTarget: .init(path: "Fixture.xcodeproj"))
             var manifest = try #require(JSONSerialization.jsonObject(with: Profile11Fixture.data()) as? [String: Any])
             var actions = try #require(manifest["actions"] as? [[String: Any]])
-            actions.append(["id": "restore-resources", "title": "Restore fixture resources", "presentation": "regular", "mcpAllowed": true, "logPolicy": "boundedSanitized", "requiresXcodeQuit": false, "requiredFiles": [], "requiredTools": [], "parameters": [],
+            actions.append(["id": "restore-resources", "title": "Restore fixture resources", "presentation": "regular", "mcpAllowed": mcpAllowed, "logPolicy": "boundedSanitized", "requiresXcodeQuit": false, "requiredFiles": [], "requiredTools": [], "parameters": [],
                             "steps": [["executable": "/bin/bash", "arguments": ["${profile}/adapters/restore.sh", "${checkout}", mode], "directory": "${checkout}"]]])
             manifest["actions"] = actions
-            let requirements = [BuildResourceRequirement(id: "assets", title: "Assets", platform: .ios, paths: ["Generated/asset.txt"], recoveryActionID: "restore-resources")]
+            var requirements = [BuildResourceRequirement(id: "assets", title: "Assets", platform: .ios, paths: ["Generated/asset.txt"], recoveryActionID: "restore-resources")]
+            if sharedAdapter {
+                requirements.append(.init(id: "extras", title: "Extras", platform: .ios, paths: ["Generated/extra.txt"], recoveryActionID: "restore-resources"))
+            }
             manifest["buildResources"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(requirements))
             let bytes = try JSONSerialization.data(withJSONObject: manifest)
             let adapter = Data("""
@@ -43,7 +46,11 @@ struct BuildResourceRecoveryTests {
             if [ "$2" = 'slow' ]; then sleep 30; fi
             if [ "$2" != 'noop' ]; then
                 mkdir -p "$1/Generated"
-                printf 'restored' > "$1/Generated/asset.txt"
+                if [ "$2" = 'extras' ]; then
+                    printf 'restored' > "$1/Generated/extra.txt"
+                else
+                    printf 'restored' > "$1/Generated/asset.txt"
+                fi
             fi
             """.utf8)
             let archiveURL = root.appendingPathComponent("fixture.mimicprofile"), archive = try Archive(url: archiveURL, accessMode: .create)
@@ -73,6 +80,127 @@ struct BuildResourceRecoveryTests {
             throw BuildError.unavailable
         }
         func cleanup() { model.stopAndExit(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+
+        @discardableResult
+        func call(_ bridge: MimicIntegration, _ method: String, _ arguments: [String: BridgeValue] = [:],
+                  owner: String = "fixture-agent") async throws -> BridgeValue {
+            try await bridge.handle(.init(method: method, parameters: arguments, threadID: owner, helperIdentity: .current))
+        }
+
+        func readiness(_ bridge: MimicIntegration) async throws -> BridgeValue {
+            var fields = try #require(BridgeValue.encode(parameters).object)
+            fields["operation"] = nil
+            fields["intent"] = nil
+            return try await call(bridge, "get_build_readiness", [
+                "context": MimicIntegration.context(try #require(bridge.project("fixture-agent")), profile: snapshot),
+                "operation": .string("build"), "parameters": .object(fields), "simulatorConfirmed": .bool(false)
+            ])
+        }
+
+        func restoreArguments(_ bridge: MimicIntegration, id: UUID, resourceID: String = "assets") throws -> [String: BridgeValue] {
+            [
+                "context": MimicIntegration.context(try #require(bridge.project("fixture-agent")), profile: snapshot), "resourceID": .string(resourceID),
+                "expectedVersion": .null, "requestID": .string(id.uuidString), "userAuthorized": .bool(true)
+            ]
+        }
+    }
+
+    @Test func agentRestoresExactResourceWithSharedAdapterAndReadsTheOriginalTask() async throws {
+        let f = try Fixture(mode: "extras", sharedAdapter: true)
+        defer { f.cleanup() }
+        let bridge = MimicIntegration(model: f.model, defaults: f.defaults)
+        try await f.call(bridge, "bind_project", ["checkout": .string(f.root.path)])
+        try await f.call(bridge, "bind_project", ["checkout": .string(f.root.path)], owner: "other-agent")
+        let firstResource = f.root.appendingPathComponent("Generated/asset.txt")
+        try FileManager.default.createDirectory(at: firstResource.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("already installed".utf8).write(to: firstResource)
+
+        let initial = try await f.readiness(bridge)
+        #expect(initial["resources"]["resourceID"] == .string("extras"))
+        #expect(initial["resources"]["agentRecovery"]["available"] == .bool(true))
+        let id = UUID()
+        let arguments = try f.restoreArguments(bridge, id: id, resourceID: "extras")
+        var denied = arguments
+        denied["userAuthorized"] = .bool(false)
+        #expect(try await f.call(bridge, WorkflowContract.restoreBuildResources, denied)["code"] == .string("explicitAuthorizationRequired"))
+        #expect(f.model.records.isEmpty)
+
+        async let first = f.call(bridge, WorkflowContract.restoreBuildResources, arguments)
+        async let repeatCall = f.call(bridge, WorkflowContract.restoreBuildResources, arguments)
+        let replies = try await [first, repeatCall]
+        #expect(replies.allSatisfy { $0["id"] == .string(id.uuidString) })
+        #expect(try await f.wait(id).resourceRecovery?.verified == true)
+        #expect(f.model.records.count == 1)
+        let task = ["taskID": .string(id.uuidString)] as [String: BridgeValue]
+        let reopened = MimicIntegration(model: f.model, defaults: f.defaults)
+        #expect(try await f.call(reopened, "get_task", task)["status"] == .string("succeeded"))
+        #expect(try await f.call(reopened, WorkflowContract.restoreBuildResources, arguments)["resourceID"] == .string("extras"))
+        await #expect(throws: (any Error).self) { try await f.call(bridge, "cancel_local_task", task, owner: "other-agent") }
+        await #expect(throws: (any Error).self) { try await f.call(bridge, WorkflowContract.restoreBuildResources, arguments, owner: "other-agent") }
+        let changed = arguments.merging(["resourceID": .string("assets")]) { _, value in value }
+        await #expect(throws: (any Error).self) { try await f.call(bridge, WorkflowContract.restoreBuildResources, changed) }
+        #expect(try await f.readiness(bridge)["blockers"].array?.contains { $0["code"] == .string("resourcesRequired") } == false)
+        #expect(f.builds.records.isEmpty && !FileManager.default.fileExists(atPath: f.root.appendingPathComponent("compiler-marker").path))
+    }
+
+    @Test func agentRejectsWrongVersionAndProfileWithoutPermission() async throws {
+        let allowed = try Fixture()
+        defer { allowed.cleanup() }
+        let allowedBridge = MimicIntegration(model: allowed.model, defaults: allowed.defaults)
+        try await allowed.call(allowedBridge, "bind_project", ["checkout": .string(allowed.root.path)])
+        var stale = try allowed.restoreArguments(allowedBridge, id: UUID())
+        stale["expectedVersion"] = .string("changed")
+        #expect(try await allowed.call(allowedBridge, WorkflowContract.restoreBuildResources, stale)["code"] == .string("context"))
+        #expect(allowed.model.records.isEmpty)
+
+        let privateResource = try Fixture(mcpAllowed: false)
+        defer { privateResource.cleanup() }
+        let privateBridge = MimicIntegration(model: privateResource.model, defaults: privateResource.defaults)
+        try await privateResource.call(privateBridge, "bind_project", ["checkout": .string(privateResource.root.path)])
+        #expect(try await privateResource.readiness(privateBridge)["resources"]["agentRecovery"]["available"] == .bool(false))
+        let arguments = try privateResource.restoreArguments(privateBridge, id: UUID())
+        #expect(try await privateResource.call(privateBridge, WorkflowContract.restoreBuildResources, arguments)["code"] == .string("unsupported"))
+        #expect(privateResource.model.records.isEmpty)
+    }
+
+    @Test func agentDoesNotTurnUnverifiedExitIntoSuccessAcrossRestart() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let bridge = MimicIntegration(model: f.model, defaults: f.defaults)
+        try await f.call(bridge, "bind_project", ["checkout": .string(f.root.path)])
+        let requirement = try #require(f.snapshot.profile.buildResources?.first)
+        let execution = ProfileExecution(snapshot: f.snapshot, actionID: requirement.recoveryActionID, parameters: requirement.recoveryParameters)
+        var record = execution.record(id: UUID(), project: f.project)
+        record.resourceRecovery = .init(resourceID: requirement.id, expectedVersion: nil, owner: "fixture-agent")
+        record.status = .succeeded
+        f.model.records = [record]
+        #expect(try await f.call(bridge, "get_task", ["taskID": .string(record.id.uuidString)])["status"] == .string("verifying"))
+        let history = HistoryStore(directory: f.root.appendingPathComponent("restart-history"))
+        try history.save([record])
+        #expect(try history.load().first?.status == .interrupted)
+    }
+
+    @Test func agentCancelsTheExactRecoveryAndNeverReplaysALostTask() async throws {
+        let f = try Fixture(mode: "slow")
+        defer { f.cleanup() }
+        let bridge = MimicIntegration(model: f.model, defaults: f.defaults)
+        try await f.call(bridge, "bind_project", ["checkout": .string(f.root.path)])
+        #expect(try await f.call(bridge, "get_agent_state")["workflows"] == .null)
+        #expect(try await f.call(bridge, "get_agent_state", ["includeWorkflows": .bool(true)])["workflows"] == AgentWorkflow.workflows)
+        let id = UUID()
+        let arguments = try f.restoreArguments(bridge, id: id)
+        let task = ["taskID": BridgeValue.string(id.uuidString)]
+        try await f.call(bridge, WorkflowContract.restoreBuildResources, arguments)
+        try await f.call(bridge, "cancel_local_task", task)
+        #expect(try await f.wait(id).status == .cancelled)
+        #expect(!FileManager.default.fileExists(atPath: f.root.appendingPathComponent("Generated/asset.txt").path))
+
+        // No task metadata remains. The retained request identity cannot be used for a new execution.
+        f.model.records = []
+        let reopened = MimicIntegration(model: f.model, defaults: f.defaults)
+        #expect(try await f.call(reopened, "get_task", task)["status"] == .string("unknown"))
+        #expect(try await f.call(reopened, WorkflowContract.restoreBuildResources, arguments)["status"] == .string("unknown"))
+        #expect(f.model.records.isEmpty)
     }
 
     @Test func readinessAndAdmissionBlockMissingResourcesWithoutLaunchingCompiler() async throws {

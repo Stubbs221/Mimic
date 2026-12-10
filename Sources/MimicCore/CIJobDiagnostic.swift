@@ -81,7 +81,15 @@ extension GitLabClient: CIJobDiagnosticService {
             let safeLines = cleaned.components(separatedBy: "\n")
             guard safeLines.count == original.count else { result.reason = "lineMappingUnavailable"; return result }
             let pattern = #"(?i)(\berror:|\bfatal error\b|undefined symbols|linker command failed|\*{2,}\s*(?:TEST|BUILD)(?: BUILD)? FAILED|cannot be built dynamically)"#
-            guard let match = safeLines.firstIndex(where: { $0.range(of: pattern, options: .regularExpression) != nil }) else { result.reason = "boundedDiagnosticNotFound"; return result }
+            let testFailure = #"(?i)(Test Case ['"].*['"] failed\b|\.(?:swift|m|mm):\d+(?::\d+)?:\s*error:.*failed -|✘ Test .* (?:failed after|recorded an issue))"#
+            // Once a test fails, framework startup output is less useful than the assertion or test name.
+            let failedTest = safeLines.firstIndex { $0.range(of: testFailure, options: .regularExpression) != nil }
+            let match = failedTest ?? safeLines.firstIndex { line in
+                guard let error = line.range(of: pattern, options: .regularExpression) else { return false }
+                // A tool can describe a recoverable error inside a warning, e.g. SwiftPM cache fallback.
+                return line[..<error.lowerBound].range(of: #"(?i)\bwarning:"#, options: .regularExpression) == nil
+            }
+            guard let match else { result.reason = "boundedDiagnosticNotFound"; return result }
             let lower = max(0, match - 8), upper = min(safeLines.count, match + 17)
             var count = 0
             for index in lower..<upper {

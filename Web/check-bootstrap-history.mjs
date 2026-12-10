@@ -11,14 +11,15 @@ import {build} from 'esbuild';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.MIMIC_PLAYWRIGHT_MODULE??'playwright');
 const hostsOnly=process.argv.includes('--hosts-only');
+const compactOnly=process.argv.includes('--compact-only');
 const packaged=await readFile(new URL('../Sources/MimicMCP/Resources/panel.html',import.meta.url),'utf8');
-const html=hostsOnly?await bootstrapHostHTML(packaged):packaged;
+const html=hostsOnly||compactOnly?await bootstrapHostHTML(packaged):packaged;
 const server=createServer((_,response)=>{response.setHeader('Content-Type','text/html');response.end(html);});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({headless:true,executablePath:process.env.MIMIC_CHROME_EXECUTABLE});
 const output=process.env.MIMIC_BOOTSTRAP_WEB_EVIDENCE??'/private/tmp/Mimic-bootstrap-v2-web-history';await mkdir(output,{recursive:true});
 try{
- if(hostsOnly)await verifyHosts(`http://127.0.0.1:${server.address().port}`);
+ if(hostsOnly||compactOnly)await verifyHosts(`http://127.0.0.1:${server.address().port}`);
  else {
  const page=await browser.newPage({viewport:{width:440,height:1200}}),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
@@ -171,11 +172,12 @@ async function bootstrapHostHTML(packaged){
 
 async function verifyHosts(url){
  const themes=[['light','tileGrid','light'],['dark','tileGrid','dark'],['win95','windows95','light'],['xp','windowsXP','light']];
- for(const host of ['codex','opencode'])for(const [name,appearance,colorScheme] of themes){
-  const page=await browser.newPage({viewport:{width:440,height:760},colorScheme,deviceScaleFactor:1,reducedMotion:'reduce'});
+ for(const host of ['codex','opencode'])for(const [name,appearance,colorScheme] of themes)
+ for(const size of compactOnly?['Mini','Full']:[null]){
+  const page=await browser.newPage({viewport:{width:size?560:440,height:760},colorScheme,deviceScaleFactor:1,reducedMotion:'reduce'});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(6500);
   try{
-   await page.addInitScript(host=>{
+   await page.addInitScript(({host,size})=>{
     let configured=false;
     const calls=[];
     const call=async(name,args)=>{
@@ -191,6 +193,7 @@ async function verifyHosts(url){
        bootstrap:{...base.bootstrap,phase:'failed',canRepeat:true}}];
       data.output.set('running','Fixture bootstrap\r\nContinue? [y/N]\r\n');data.output.set('failed','');
       state.tasks=[];
+      if(size)state.layout={version:1,revision:1,rows:[{id:crypto.randomUUID(),slots:size==='Mini'?['bootstrap','cleanup']:['bootstrap']}]};
      }
      calls.push({name,args});let value;
      if(name==='panel_poll_state')value={changed:true,revision:String(calls.length),state};
@@ -204,9 +207,50 @@ async function verifyHosts(url){
     };
     window.bootstrapHostCalls=calls;window.bootstrapHostCall=call;
     if(host==='opencode')window.mimicOpenCode={call,sendMessage:async()=>'sent',openLink:async()=>{},onVisibility(callback){callback(true);}};
-   },host);
+   },{host,size});
    await page.goto(`${url}/?appearance=${appearance}`);
    const card=page.locator('.panel-block[data-block=bootstrap]');
+   if(size){
+    const title=card.locator('.block-title'),launch=card.getByRole('button',{name:'iOS',exact:true});
+    const collapsed=async()=>{
+     assert.equal(await title.getAttribute('aria-expanded'),'false');
+     assert.equal(Math.round((await card.boundingBox()).height),160);
+    };
+    await launch.waitFor();
+    await collapsed();
+    await launch.focus();
+    assert(await launch.evaluate(el=>el===document.activeElement));
+    await launch.press('Enter');
+    await page.waitForFunction(()=>window.bootstrapHostCalls.some(call=>call.name==='run_local_action'));
+    const request=await page.evaluate(()=>window.bootstrapHostCalls.filter(call=>call.name==='run_local_action'));
+    assert.equal(request.length,1);
+    assert.equal(request[0].args.parameters.platform,'ios');
+    await page.evaluate(id=>{
+     const data=window.bootstrapHostData,running=window.bootstrapHostTasks[0];
+     data.state.tasks=[{...running,id,actionID:'prepare',terminalAvailable:false,needsInput:false}];
+     document.dispatchEvent(new Event('visibilitychange'));
+    },request[0].args.requestID);
+    const track=card.locator('progress.bootstrap-progress:visible');
+    await track.waitFor();
+    assert.equal(await track.getAttribute('value'),'0.4');
+    const stop=card.getByRole('button',{name:'Остановить',exact:true});
+    await stop.press('Space');
+    await page.waitForFunction(id=>window.bootstrapHostCalls.some(call=>call.name==='cancel_local_task'&&call.args.taskID===id),request[0].args.requestID);
+    await stop.waitFor({state:'hidden'});
+    await page.evaluate(()=>{
+     window.bootstrapHostData.state.tasks=[{...window.bootstrapHostTasks[1],actionID:'prepare'}];
+     document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await card.locator('.bootstrap-state').getByText(/ошиб|сбой|не удалось/i).waitFor();
+    await launch.waitFor();
+    await collapsed();
+    await page.setViewportSize({width:320,height:760});
+    assert(await card.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    await collapsed();
+    assert.deepEqual(errors,[]);
+    console.log(`PASS Bootstrap ${host} ${name} ${size} at 100% direct launch, actual 4/10, keyboard cancellation, failed state`);
+    continue;
+   }
    await card.locator('.block-title').click();
    const example=card.locator('.bootstrap-placeholder:visible');
    await example.getByText('Пример вывода',{exact:false}).waitFor();
@@ -275,6 +319,31 @@ async function verifyHosts(url){
    await page.waitForFunction(()=>window.bootstrapHostCalls.some(call=>call.name==='panel_repeat_bootstrap'));
    const requests=await page.evaluate(()=>window.bootstrapHostCalls.filter(call=>call.name==='panel_repeat_bootstrap'));
    assert.equal(requests.length,1);assert.equal(requests[0].args.taskID,'failed');assert.match(requests[0].args.requestID,/^[a-f0-9-]{36}$/);
+   await page.evaluate(()=>{
+    const state=window.bootstrapHostData.state;
+    const failed=window.bootstrapHostTasks[1],context=failed.context;
+    state.builds=[{id:'history-build-fixture',actionKey:'operation.build',createdAt:'2026-11-16T14:31:00Z',
+     context,status:'succeeded',phase:'complete',parameters:{operation:'build',configuration:'Debug',scheme:'DemoApp',destinationID:'fixture-device'},destinationName:'iPhone 17'}];
+    state.runs=[{id:'history-ci-fixture',createdAt:'2026-11-16T14:26:00Z',status:'failed',
+     branch:'feature/infrastructure-and-dependency-registry',plan:'UI Smoke',pipelineID:2841,
+     gitlabURL:'https://gitlab.example.invalid/pipelines/2841',jobs:[{name:'UI Smoke',status:'failed',allowFailure:false,url:''}]}];
+    document.dispatchEvent(new Event('visibilitychange'));
+   });
+   const history=page.locator('.history-card'),viewport=history.locator('.history-viewport');
+   const build=history.locator('[aria-controls="history-build-history-build-fixture"]');
+   const ci=history.locator('[aria-controls="history-run-history-ci-fixture"]');
+   await build.getByText('Debug · iPhone 17',{exact:true}).waitFor();
+   assert(await viewport.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+   await build.press('Enter');
+   await history.getByText('Сборка завершилась',{exact:true}).waitFor();
+   await ci.click();
+   assert.equal(await ci.getAttribute('aria-expanded'),'true');
+   assert.deepEqual(errors,[]);
+   await history.getByRole('link',{name:/^GitLab\b/}).waitFor();
+   assert.equal(await build.getAttribute('aria-expanded'),'false');
+   assert.equal(await history.locator(':scope > .retro-scrollbar').isVisible(),appearance!=='tileGrid');
+   assert.equal(await ci.evaluate(node=>getComputedStyle(node).borderTopLeftRadius),appearance==='tileGrid'?'8px':'0px');
+   await history.screenshot({path:`${output}/${host}-${name}-mixed-history.png`});
    assert.deepEqual(errors,[]);
    console.log(`PASS Bootstrap ${host} ${name} at 100% / 320 and 440 px`);
   }finally{await page.close();}

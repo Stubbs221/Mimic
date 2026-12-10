@@ -5,6 +5,7 @@
 //  Created by Василий Маслов on 09.10.2026.
 import Foundation
 import CryptoKit
+import Darwin
 
 public struct ActivityChanges: Codable, Equatable, Sendable {
     public struct GitStatus: Codable, Equatable, Sendable {
@@ -33,6 +34,22 @@ public struct GitActivitySnapshot: Sendable {
     public let dirtyPaths: [String]
     public let status: [ActivityChanges.GitStatus]
     public static func capture(path: String) throws -> Self {
+        let status = try readStatus(path: path)
+        return .init(entries: try SourceRevisionReader.entries(path: path), dirtyPaths: status.paths, status: status.states)
+    }
+
+    /// Capture a source revision and Git changes from one pass over the file contents.
+    @concurrent package static func observeWithRevision(path: String, exclusions: [String]) async throws -> (revision: SourceRevision, snapshot: Self?) {
+        try Task.checkCancellation()
+        guard let status = try? readStatus(path: path) else {
+            return (try SourceRevisionReader.capture(path: path, exclusions: exclusions), nil)
+        }
+        let observation = try SourceRevisionReader.captureWithEntries(path: path, exclusions: exclusions)
+        let snapshot = observation.entries.map { Self(entries: $0, dirtyPaths: status.paths, status: status.states) }
+        return (observation.revision, snapshot)
+    }
+
+    private static func readStatus(path: String) throws -> (paths: [String], states: [ActivityChanges.GitStatus]) {
         let status = ReadOnlyProcess.capture("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: 15, maximumBytes: 1024 * 1024)
         guard status.0 == 0, status.1.utf8.count < 1024 * 1024 else { throw BuildError.sourceUnavailable }
         var paths: [String] = [], states: [ActivityChanges.GitStatus] = [], skipRenameSource = false
@@ -43,7 +60,7 @@ public struct GitActivitySnapshot: Sendable {
             states.append(.init(path: String(item.dropFirst(3)), index: String(item.prefix(1)), worktree: String(item.dropFirst().prefix(1))))
             skipRenameSource = item.prefix(2).contains("R") || item.prefix(2).contains("C")
         }
-        return .init(entries: try SourceRevisionReader.entries(path: path), dirtyPaths: paths.sorted(), status: states)
+        return (paths.sorted(), states)
     }
     public func changes(after: Self) -> ActivityChanges {
         let before = Dictionary(uniqueKeysWithValues: entries.map { ($0.path, $0) })
@@ -64,25 +81,80 @@ public struct ManagedArtifact: Codable, Equatable, Sendable {
 
 /// Cleanup accepts native-owned artifact identities. Symlinks are never followed and cannot claim ownership.
 public enum ManagedArtifactReader {
+    package struct RemovalSnapshot: Sendable {
+        package let artifact: ManagedArtifact
+        fileprivate let versions: [FileStamp]?
+    }
+
+    fileprivate struct FileStamp: Sendable {
+        let path: String
+        let version: SourceRevisionReader.FileVersion
+    }
+
     public static func inspect(_ url: URL, root: URL) throws -> ManagedArtifact {
+        try scan(url, root: root, collectingVersions: false).artifact
+    }
+
+    @concurrent package static func inspect(_ urls: [URL], root: URL) async throws -> [ManagedArtifact] {
+        try urls.map { try inspect($0, root: root) }
+    }
+
+    /// Hash the entire manifest before any removal and retain file versions for the final check.
+    @concurrent package static func prepareRemoval(_ urls: [URL], root: URL) async throws -> [RemovalSnapshot] {
+        try urls.map { try scan($0, root: root, collectingVersions: true) }
+    }
+
+    /// Compare every entry and check directories after their children to detect new files without another hash pass.
+    @concurrent package static func removeUnchanged(_ snapshot: RemovalSnapshot, root: URL) async throws {
+        let url = URL(fileURLWithPath: snapshot.artifact.path)
         let root = root.resolvingSymlinksInPath().standardizedFileURL
-        guard url.standardizedFileURL.path.hasPrefix(root.path + "/"), url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw BuildError.arguments }
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        try validate(url, in: root)
+        if let versions = snapshot.versions {
+            for stamp in versions.reversed() {
+                try Task.checkCancellation()
+                guard try SourceRevisionReader.FileVersion(stamp.path) == stamp.version else { throw BuildError.sourceChanged }
+            }
+        } else {
+            guard try inspect(url, root: root) == snapshot.artifact else { throw BuildError.sourceChanged }
+        }
+        try Task.checkCancellation()
+        try FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: - Artifact fingerprints
+
+    private static func validate(_ url: URL, in root: URL) throws {
+        guard url.standardizedFileURL.path.hasPrefix(root.path + "/"),
+              url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw BuildError.arguments }
+    }
+
+    private static func scan(_ url: URL, root: URL, collectingVersions: Bool) throws -> RemovalSnapshot {
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        try validate(url, in: root)
+        let device = collectingVersions ? try SourceRevisionReader.cacheableDevice(root.path) : nil
         let deadline = Date().addingTimeInterval(30)
         var entries: [SourceEntry] = [], bytes: UInt64 = 0
-        func append(_ file: URL) throws {
+        var versions: [FileStamp]? = device == nil ? nil : []
+        @discardableResult func append(_ file: URL) throws -> FileAttributeType {
+            try Task.checkCancellation()
             guard Date() < deadline, (file.deletingLastPathComponent().resolvingSymlinksInPath() == root || file.deletingLastPathComponent().resolvingSymlinksInPath().path.hasPrefix(root.path + "/")) else { throw BuildError.arguments }
-            let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
-            guard let kind = attrs[.type] as? FileAttributeType, kind == .typeRegular || kind == .typeDirectory || kind == .typeSymbolicLink else { throw BuildError.arguments }
-            let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-            if kind == .typeRegular { bytes += size }
+            guard let version = try SourceRevisionReader.FileVersion(file.path) else { throw BuildError.sourceChanged }
+            let kind: FileAttributeType
+            switch version.mode & S_IFMT {
+            case S_IFREG: kind = .typeRegular
+            case S_IFDIR: kind = .typeDirectory
+            case S_IFLNK: kind = .typeSymbolicLink
+            default: throw BuildError.arguments
+            }
+            if kind == .typeRegular { bytes += UInt64(version.size) }
             let digest = kind == .typeRegular ? try fileDigest(file, deadline: deadline) : kind == .typeSymbolicLink ? SourceRevisionReader.hash(Data(try FileManager.default.destinationOfSymbolicLink(atPath: file.path).utf8)) : "directory"
-            let after = try FileManager.default.attributesOfItem(atPath: file.path)
-            guard (after[.type] as? FileAttributeType) == kind, (after[.size] as? NSNumber) == (attrs[.size] as? NSNumber), (after[.modificationDate] as? Date) == (attrs[.modificationDate] as? Date), (after[.posixPermissions] as? NSNumber) == (attrs[.posixPermissions] as? NSNumber) else { throw BuildError.sourceChanged }
-            entries.append(.init(path: String(file.path.dropFirst(url.path.count)), kind: kind.rawValue, mode: (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0, digest: digest))
+            guard try SourceRevisionReader.FileVersion(file.path) == version else { throw BuildError.sourceChanged }
+            entries.append(.init(path: String(file.path.dropFirst(url.path.count)), kind: kind.rawValue, mode: Int(version.mode & 0o7777), digest: digest))
+            if version.device == device { versions?.append(FileStamp(path: file.path, version: version)) }
+            else { versions = nil }
+            return kind
         }
-        try append(url)
-        if attributes[.type] as? FileAttributeType == .typeDirectory {
+        if try append(url) == .typeDirectory {
             var enumerationFailed = false
             guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, errorHandler: { _, _ in enumerationFailed = true; return false }) else { throw BuildError.unavailable }
             for case let file as URL in enumerator { guard entries.count < 100_000 else { throw BuildError.capacity }; try append(file) }
@@ -90,13 +162,21 @@ public enum ManagedArtifactReader {
         }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let digest = SourceRevisionReader.hash(try encoder.encode(entries.sorted { $0.path < $1.path }))
-        return .init(id: SourceRevisionReader.hash(Data(url.path.utf8)), path: url.path, bytes: bytes, digest: digest)
+        let artifact = ManagedArtifact(id: SourceRevisionReader.hash(Data(url.path.utf8)), path: url.path, bytes: bytes, digest: digest)
+        return RemovalSnapshot(artifact: artifact, versions: versions)
     }
     private static func fileDigest(_ file: URL, deadline: Date) throws -> String {
         // Streaming hashes avoid materializing large result bundles or video files.
-        let handle = try FileHandle(forReadingFrom: file); defer { try? handle.close() }
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw BuildError.sourceChanged }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
         var hash = CryptoKit.SHA256()
-        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty { guard Date() < deadline else { throw BuildError.unavailable }; hash.update(data: data) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+            try Task.checkCancellation()
+            guard Date() < deadline else { throw BuildError.unavailable }
+            hash.update(data: data)
+        }
+        return SourceRevisionReader.hex(hash.finalize())
     }
 }

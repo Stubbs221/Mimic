@@ -160,18 +160,19 @@ struct MimicFooter: View {
     private var activityRowHeight: CGFloat { chromeRowHeight }
     var hasActivity: Bool { displayedBuild != nil || model.footerActivity != nil }
     var body: some View {
-        MimicChrome {
-            VStack(spacing: 8) {
-                if hasActivity {
-                    self.activityRow.frame(minHeight: activityRowHeight)
-                        .background(theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
-                }
-                if appearance.isRetro { theme.color(.line).frame(height: 1).accessibilityHidden(true) }
-                    tiledBottomRow
-            }.padding(.horizontal, MimicMetrics.documentInset)
-                .padding(.top, appearance == .tileGrid && model.panelPage == .home ? 0 : MimicMetrics.medium)
-                .padding(.bottom, MimicMetrics.medium)
-        }.frame(height: nil).accessibilityIdentifier("mimic.footer")
+        VStack(spacing: 8) {
+            if hasActivity {
+                self.activityRow.frame(minHeight: activityRowHeight)
+                    .background(theme.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
+            }
+            if appearance.isRetro { theme.color(.line).frame(height: 1).accessibilityHidden(true) }
+            tiledBottomRow
+        }.padding(.horizontal, MimicMetrics.documentInset)
+            .padding(.top, appearance == .tileGrid && model.panelPage == .home ? 0 : MimicMetrics.medium)
+            .padding(.bottom, MimicMetrics.medium)
+            .foregroundStyle(theme.color(.ink))
+            .background(theme.color(.paper))
+            .accessibilityIdentifier("mimic.footer")
     }
 
     /// History remains reachable while the independent activity row presents a running or queued operation.
@@ -181,7 +182,7 @@ struct MimicFooter: View {
                 Image(systemName: "clock.arrow.circlepath").font(.system(size: 16 * textScale))
                 Text(text("footer.history")).mimicFont(.body).fixedSize()
             }
-        }.buttonStyle(MimicChromeButtonStyle())
+        }.buttonStyle(FooterNavigationStyle())
             .mimicActionHelp(text("footer.history") + " · ⌘1", describing: true).accessibilityLabel(text("footer.history"))
             .accessibilityValue(disclosureValue(model.panelPage == .home && model.expandedSection == .tasks))
             .accessibilityIdentifier("tasks.toggle")
@@ -195,19 +196,25 @@ struct MimicFooter: View {
             HStack(spacing: 8) {
                 historyButton.fixedSize()
                 FooterCIButton(state: model.ci, settings: model.ciSettings, expanded: model.panelPage == .home && model.expandedSection == .ci,
-                               action: model.toggleFooterCI, compact: ciWidth < 72, showsSymbol: ciWidth < 72)
+                               action: model.toggleFooterCI, compact: ciWidth < 100 * textScale, showsSymbol: true, showsCompactTitle: ciWidth >= 40 * textScale)
                     .frame(width: ciWidth, alignment: .leading)
                 if model.frameDiagnostics.enabled {
                     FrameDiagnosticsView(scale: textScale).frame(width: diagnosticsWidth, height: chromeRowHeight)
                 }
-                MimicChromeIconButton(symbol: "hammer", label: text("open.xcode"), identifier: "footer.xcode") {
+                footerShortcut("hammer", label: text("open.xcode"), identifier: "footer.xcode") {
                     if let project = model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.workspace)) }
                 }.disabled(model.project == nil || !model.canOpenXcode || model.switchingBranch)
-                MimicChromeIconButton(symbol: "folder", label: text("open.finder"), identifier: "footer.finder") {
+                footerShortcut("folder", label: text("open.finder"), identifier: "footer.finder") {
                     if let project = model.project { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) }
                 }.disabled(model.project == nil)
             }
         }.frame(height: chromeRowHeight)
+    }
+
+    private func footerShortcut(_ symbol: String, label: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 16 * textScale)) }
+            .buttonStyle(FooterNavigationStyle(iconOnly: true))
+            .mimicIconHelp(label).accessibilityLabel(label).accessibilityIdentifier(identifier)
     }
 
     private var standardRow: some View {
@@ -304,6 +311,23 @@ struct MimicFooter: View {
 }
 
 /// Observes committed footer inputs; no network lifetime is attached to this view.
+/// Footer shortcuts are quiet on the document band in every theme.
+private struct FooterNavigationStyle: PrimitiveButtonStyle {
+    var iconOnly = false
+    private var theme = MimicTheme()
+    @Environment(\.mimicTextScale) private var textScale
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if theme.retro {
+            Button(configuration)
+                .frame(minWidth: iconOnly ? max(32, 20 * textScale + 12) : nil, minHeight: max(32, 24 * textScale))
+                .buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: 0, leading: iconOnly ? 0 : 8, bottom: 0, trailing: iconOnly ? 0 : 8),
+                                             foreground: theme.color(.ink)))
+        } else {
+            Button(configuration).buttonStyle(MimicChromeButtonStyle(iconOnly: iconOnly))
+        }
+    }
+}
+
 struct FooterCIButton: View {
     let state: CIState
     @ObservedObject var settings: CISettingsModel
@@ -311,6 +335,7 @@ struct FooterCIButton: View {
     let action: () -> Void
     var compact = false
     var showsSymbol = true
+    var showsCompactTitle = false
     @Environment(\.mimicPanelAppearance) private var appearance
     @Environment(\.mimicTextScale) private var textScale
     var presentation: FooterCIStatus {
@@ -324,8 +349,8 @@ struct FooterCIButton: View {
         Button(action: self.action) {
             HStack(spacing: MimicMetrics.small) {
                 if showsSymbol { Image(systemName: status.symbol).mimicStatus(status.symbol).foregroundStyle(status.color).accessibilityHidden(true) }
-                if !compact {
-                    Text(status.title).lineLimit(1).mimicStatus(status.title).mimicFont(.body)
+                if !compact || showsCompactTitle {
+                    Text(compact ? "CI" : status.title).lineLimit(1).mimicStatus(status.title).mimicFont(.body)
                         .foregroundStyle(status.error != nil || status.otherCommit ? status.color : .secondary)
                 }
                 if status.otherCommit {

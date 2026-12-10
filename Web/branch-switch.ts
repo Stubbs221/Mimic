@@ -1,7 +1,7 @@
 // Created by Василий Маслов on 07.10.2026.
 import {setTooltip} from './ui-kit';
 type WorktreeRelease={token:string;path:string;commonDirectory:string;branch:string;head:string;blockers:string[];released?:boolean;archiveThreadID?:string|null;mimicOwned?:boolean;archived?:boolean};
-export type BranchOperation={id:string;checkout:string;sourceBranch:string;targetBranch:string;selectionID?:string;phase:string;holdsCheckout:boolean;delivery:string;ownerThreadID?:string|null;stashName?:string|null;stashSHA?:string|null;completedAt?:number|null;error?:string|null;worktreeRelease?:WorktreeRelease|null};
+export type BranchOperation={id:string;checkout:string;sourceBranch:string;targetBranch:string;selectionID?:string;phase:string;holdsCheckout:boolean;delivery:string;ownerThreadID?:string|null;stashName?:string|null;stashSHA?:string|null;rebaseBackupRef?:string|null;completedAt?:number|null;error?:string|null;worktreeRelease?:WorktreeRelease|null};
 type BranchState={context:{checkoutId:string}|null;branchRebase?:boolean;branchSwitch?:BranchOperation|null;checkoutLocked?:boolean};
 type Dependencies={tool:(name:string,args?:Record<string,unknown>)=>Promise<any>;t:(key:string)=>string;refresh:()=>Promise<void>;open:(url:string)=>Promise<unknown>;error:(error:unknown)=>void};
 
@@ -80,7 +80,13 @@ export class BranchSwitchPanel {
   this.openButton.textContent=this.dependencies.t(op.ownerThreadID?'branch.codex.open':'branch.codex.resolve');
   this.cancelButton.hidden=(!op.holdsCheckout&&!['awaitingWorktreeRelease','rebaseConflict'].includes(op.phase))||!!op.ownerThreadID&&op.phase!=='needsReview';
   this.cancelButton.disabled=busy||this.openingConflict;this.cancelButton.textContent=this.dependencies.t(op.phase==='needsReview'?'branch.review.acknowledge':'branch.picker.cancel');
-  this.backup.hidden=!op.stashSHA;this.backup.textContent=op.stashName?this.dependencies.t('branch.stash.backup')+' '+op.sourceBranch:'';setTooltip(this.backup, op.stashName??'');
+  const savedStash=op.stashSHA?op.stashName:null;
+  this.backup.hidden=!op.stashSHA&&!op.rebaseBackupRef;
+  this.backup.textContent=[
+   savedStash?this.dependencies.t('branch.stash.backup')+' '+op.sourceBranch:'',
+   op.rebaseBackupRef?this.dependencies.t('branch.rebase.backup'):'',
+  ].filter(Boolean).join(' · ');
+  setTooltip(this.backup,[savedStash,op.rebaseBackupRef].filter(Boolean).join('\n'));
   this.updateRelease(op,busy);
  }
 

@@ -11,8 +11,17 @@ public enum WorkflowContract {
     public static let maximumMethods = 10_000
     public static let pendingBudget = 3
     public static let maximumWaitMilliseconds = 25_000
-    public static let tools = ["create_test_selection", "append_test_selection", "finalize_test_selection", "get_test_selection", "cancel_workflow_pending", "get_test_facts", "start_ci_evidence", "get_ci_evidence", "get_ci_job_diagnostic", "list_test_artifacts", "get_test_artifact"] + CIRepairContract.tools
-    public static let mutations: Set<String> = Set(["create_test_selection", "append_test_selection", "finalize_test_selection", "cancel_workflow_pending"]).union(CIRepairContract.mutations)
+    public static let restoreBuildResources = "restore_build_resources"
+    public static let listMacros = "list_macros"
+    public static let getMacro = "get_macro"
+    public static let previewMacro = "preview_macro"
+    public static let startMacro = "start_macro"
+    /// Internal native bridge signal. It carries no checkout or macro contents.
+    public static let macroCatalogueMarker = "macro_catalogue_marker"
+    /// Model reads for a chat checkout; the desktop-selected checkout is not a fallback.
+    public static let macroReads = [listMacros, getMacro, previewMacro]
+    public static let tools = ["create_test_selection", "append_test_selection", "finalize_test_selection", "get_test_selection", "cancel_workflow_pending", "get_test_facts", "start_ci_evidence", "get_ci_evidence", "get_ci_job_diagnostic", "list_test_artifacts", "get_test_artifact", restoreBuildResources] + CIRepairContract.tools
+    public static let mutations: Set<String> = Set(["create_test_selection", "append_test_selection", "finalize_test_selection", "cancel_workflow_pending", restoreBuildResources, startMacro]).union(CIRepairContract.mutations)
 
     public struct ToolRule: Sendable {
         public let fields: [String: BridgeValue]
@@ -23,10 +32,26 @@ public enum WorkflowContract {
         let string: BridgeValue = .object(["type": .string("string"), "maxLength": .number(4096)])
         let uuid: BridgeValue = .object(["type": .string("string"), "format": .string("uuid")])
         let page: BridgeValue = .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(Double(pageSize))])
+        let macroID: BridgeValue = .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(128)])
         let context: BridgeValue = .object(["type": .string("object"), "properties": .object(Dictionary(uniqueKeysWithValues: ["checkoutId", "branch", "sha", "xcode"].map { ($0, string) }).merging(["appleTarget": .object(["type": .array([.string("object"), .string("null")])]), "profileID": .object(["type": .array([.string("string"), .string("null")])]), "profileRevision": .object(["type": .array([.string("string"), .string("null")])])], uniquingKeysWith: { _, value in value })), "required": .array(["checkoutId", "branch", "sha", "xcode", "appleTarget", "profileID", "profileRevision"].map(BridgeValue.string)), "additionalProperties": .bool(false)])
         let identifiers: BridgeValue = .object(["type": .string("array"), "items": .object(["type": .string("string"), "maxLength": .number(1024)]), "minItems": .number(1), "maxItems": .number(Double(pageSize))])
         func rule(_ fields: [String: BridgeValue], _ required: Set<String>, _ description: String) -> ToolRule { .init(fields: fields, required: required, description: description) }
         return [
+            listMacros: rule(["cursor": macroID, "limit": page], [], "List macros available in this chat's bound checkout with their step count and active or most recent run. Use returned macroID with get_macro. Read-only."),
+            getMacro: rule(["macroID": macroID, "runID": uuid], ["macroID"], "Read one macro from this chat's checkout and its active or most recent run. Pass runID to read that exact run. Never starts, continues or cancels a macro."),
+            previewMacro: rule(["macroID": macroID], ["macroID"], "Preview a macro in this chat's bound checkout. Reports ordered steps, local blockers, required launch input and push confirmation points. Does not start or authorize anything, contact remotes or take launch answers."),
+            startMacro: rule(["macroID": macroID, "context": context, "revision": .object([
+                "type": .string("integer"), "minimum": .number(1), "maximum": .number(9_007_199_254_740_991)
+            ]), "requestID": uuid, "userAuthorized": .object(["type": .string("boolean"), "const": .bool(true)])],
+            ["macroID", "context", "revision", "requestID", "userAuthorized"],
+            "Start a saved Mimic macro only upon the user's explicit request. Use list_macros and preview_macro first; pass macroID, context and revision unchanged with a unique requestID. Protected workflows open the native review and return reviewRequired. Never confirm on the user's behalf. A repeated requestID observes the same intent. Use get_macro with its runID to observe the run."),
+            restoreBuildResources: rule([
+                "context": context,
+                "resourceID": .object(["type": .string("string"), "pattern": .string("^[A-Za-z][A-Za-z0-9._-]{0,79}$")]),
+                "expectedVersion": .object(["type": .array([.string("string"), .string("null")]), "pattern": .string("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")]),
+                "requestID": uuid,
+                "userAuthorized": .object(["type": .string("boolean"), "const": .bool(true)])
+            ], ["context", "resourceID", "expectedVersion", "requestID", "userAuthorized"], "Restore the exact missing or stale iOS resource reported by get_build_readiness, only when explicitly requested by the user. Pass its context, resourceID and expectedVersion unchanged. Observe the requestID as taskID with get_task. Does not start builds, tests, Bootstrap or codegen. Never replay an unknown outcome."),
             "create_test_selection": rule(["catalogueID": uuid, "context": context, "requestID": uuid], ["catalogueID", "context", "requestID"], "Create a caller-owned draft pinned to a fresh native catalogue. Does not run tests."),
             "append_test_selection": rule(["selectionID": uuid, "testIdentifiers": identifiers, "requestID": uuid], ["selectionID", "testIdentifiers", "requestID"], "Append up to 100 exact method IDs idempotently. Draft capacity is 10000 unique methods."),
             "finalize_test_selection": rule(["selectionID": uuid, "context": context, "cursor": string, "limit": page], ["selectionID", "context"], "Freeze a fresh exact selection; unknown or disabled IDs prevent finalization. Errors are paginated."),
@@ -53,6 +78,23 @@ public enum WorkflowContract {
             else if key == "userAuthorized" { guard value == .bool(true) else { throw WorkflowFieldError("explicitAuthorizationRequired", field: key) } }
             else if key == "limit" { guard let limit = value.integer, (1...pageSize).contains(limit) else { throw WorkflowFieldError("outOfRange", field: key, limit: pageSize) } }
             else if key == "context" { guard value.object != nil else { throw WorkflowFieldError("invalidContext", field: key) } }
+            else if method == startMacro, key == "revision" {
+                guard let revision = value.integer, (1...9_007_199_254_740_991).contains(revision) else {
+                    throw WorkflowFieldError("outOfRange", field: key)
+                }
+            }
+            else if (macroReads.contains(method) || method == startMacro), key == "macroID" || key == "cursor" {
+                guard let id = value.string, !id.isEmpty, id.utf8.count <= 128,
+                      id.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
+                    throw WorkflowFieldError("invalidString", field: key)
+                }
+            }
+            else if method == restoreBuildResources, key == "resourceID" || key == "expectedVersion" {
+                let pattern = key == "resourceID" ? #"\A[A-Za-z][A-Za-z0-9._-]{0,79}\z"# : #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z"#
+                guard key == "expectedVersion" && value == .null || value.string?.range(of: pattern, options: .regularExpression) != nil else {
+                    throw WorkflowFieldError("invalidString", field: key)
+                }
+            }
             else if key == "testIdentifiers" { guard let ids = value.array, !ids.isEmpty, ids.count <= pageSize, ids.allSatisfy({ $0.string.map(identifier) == true }) else { throw WorkflowFieldError("invalidIdentifiers", field: key, limit: pageSize) } }
             else {
                 guard let text = value.string, text.utf8.count <= 4096, !text.contains("\0") else { throw WorkflowFieldError("invalidString", field: key) }

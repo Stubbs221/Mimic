@@ -5,19 +5,21 @@ import MimicCore
 
 /// An independent Always-on window. Retiring its view doesn't issue a macro command.
 @MainActor final class MacroActivityPanel: NSObject, NSWindowDelegate {
+    static let windowTitle = "Макрос · Всегда сверху"
     let window = PersistentBootstrapPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let defaults: UserDefaults
     private var motion: MimicWindowMotion!
-    private var selection: UUID?
+    private var selection: (presentationID: UUID, preview: MacroPreviewModel, macroID: String, agentLaunch: MacroAgentLaunchReview?)?
     private var observer: NSObjectProtocol?
     private var moving = false
-    private var width: CGFloat = 360
+    private static let preferredWidth: CGFloat = 320
+    private var width: CGFloat = preferredWidth
     private var height: CGFloat = 130
 
     init(model: TaskCoordinator, defaults: UserDefaults = .standard) {
         self.defaults = defaults
         super.init()
-        window.title = "Макрос · Всегда сверху"
+        window.title = Self.windowTitle
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -35,22 +37,24 @@ import MimicCore
         }
     }
 
-    func show(model: TaskCoordinator, preview: MacroPreviewModel, macroID: String, source: ProjectContext?) {
+    func show(model: TaskCoordinator, preview: MacroPreviewModel, macroID: String, source: ProjectContext?,
+              agentLaunch: MacroAgentLaunchReview? = nil) {
         let id = UUID()
-        selection = id
+        if selection?.agentLaunch?.id != agentLaunch?.id { selection?.agentLaunch?.onDismiss() }
+        selection = (id, preview, macroID, agentLaunch)
         let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        width = min(360, visible.width > 0 ? visible.width : 360)
+        width = visible.width > 0 ? min(Self.preferredWidth, visible.width) : Self.preferredWidth
         let width = self.width
         let host = NSHostingView(rootView: MimicWindowRoot(presentation: motion.presentation,
                                                           settings: model.motionSettings, appearance: model.appearance) {
             MacroAlwaysOnCard(model: preview, macroID: macroID, source: source, width: width, close: { [weak self] in self?.hide() },
                               measured: { [weak self] measured in
                 Task { @MainActor in
-                    guard let self, self.selection == id, measured > 0, abs(self.height - measured) > 0.5 else { return }
+                    guard let self, self.selection?.presentationID == id, measured > 0, abs(self.height - measured) > 0.5 else { return }
                     self.height = measured
                     self.place()
                 }
-            })
+            }, agentLaunch: agentLaunch)
         })
         host.sizingOptions = []
         window.contentView = host
@@ -58,7 +62,14 @@ import MimicCore
         motion.setVisible(true)
     }
 
-    func hide() {
+    /// Turning off another macro's preference must leave the visible card alone.
+    func hide(preview: MacroPreviewModel, macroID: String) {
+        guard let selection, selection.preview.sharesPreferences(with: preview), selection.macroID == macroID else { return }
+        hide()
+    }
+
+    private func hide() {
+        selection?.agentLaunch?.onDismiss()
         selection = nil
         motion.setVisible(false)
     }
@@ -87,6 +98,8 @@ import MimicCore
     }
 
     func stop() {
+        selection?.agentLaunch?.onDismiss()
+        selection = nil
         motion.stop()
         window.orderOut(nil)
         window.contentView = nil

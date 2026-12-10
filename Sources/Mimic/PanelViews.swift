@@ -54,6 +54,7 @@ struct MimicPanel: View {
             .modifier(MimicAppearanceRoot(store: model.appearance))
             .environment(\.mimicMotionSettings, self.model.motionSettings)
             .environment(\.mimicPresentationVisible, model.panelVisible)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("toolbox.panel")
             .disabled(self.model.updateReserved)
             .onChange(of: model.panelPage) { _, _ in layout.cancelPresentation() }
@@ -69,14 +70,19 @@ struct MimicPanel: View {
                     Color.black.opacity(0.001).contentShape(Rectangle()).onTapGesture { dismissChromeOverlay() }.accessibilityHidden(true)
                     Group {
                         if layout.catalogVisible {
-                            PanelTileCatalog(model: model, layout: layout).frame(width: min(292 * max(1, textScale), bounds.size.width - 64))
+                            PanelTileCatalog(model: model, layout: layout, maximumHeight: bounds.size.height - top - 48)
+                                .frame(width: min(292 * max(1, textScale), max(1, bounds.size.width - 64)))
                         } else {
                             BranchPicker(model: model, maximumHeight: min(400, max(1, bounds.size.height - top - 16)) - 32)
                                 .frame(width: max(1, bounds.size.width - 64))
                         }
                     }.padding(16).background(theme.color(.raised), in: RoundedRectangle(cornerRadius: theme.retro ? 0 : 18))
                         .modifier(NativeRetroSurface())
-                        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(theme.color(.line), lineWidth: 1).allowsHitTesting(false))
+                        .overlay {
+                            if !theme.retro {
+                                RoundedRectangle(cornerRadius: 18).strokeBorder(theme.color(.line), lineWidth: 1).allowsHitTesting(false)
+                            }
+                        }
                         .shadow(color: .black.opacity(theme.retro ? 0 : 0.16), radius: 24, y: 8)
                         .padding(.horizontal, 16)
                 }.padding(.top, top)
@@ -269,18 +275,21 @@ struct SettingsDocument: View {
             VStack(spacing: 0) {
                 SettingsNavigationBar(model: model)
                 let compact = bounds.size.width < 500 || textScale > 1.2
+                if compact {
+                    SettingsCategoryNavigation(model: model, compact: true)
+                        .padding(.horizontal, 16).padding(.top, 8)
+                }
                 HStack(alignment: .top, spacing: compact ? 0 : 12) {
                     if !compact {
                         ScrollView { SettingsCategoryNavigation(model: model) }.scrollIndicators(.hidden)
-                            .frame(width: 132).padding(.leading, 16).padding(.vertical, 16)
+                            .frame(width: 148).padding(.leading, 16).padding(.top, 8).padding(.bottom, 12)
                     }
                     ScrollViewReader { proxy in
                         ScrollView {
                             VStack(alignment: .leading, spacing: 12) {
                                 Color.clear.frame(height: 0).id("settings.top").accessibilityHidden(true)
-                                if compact { SettingsCategoryNavigation(model: model, compact: true) }
                                 SettingsContent(model: model)
-                            }.padding(.vertical, model.appearance.selection == .tileGrid ? MimicScrollEdge.depth : 16)
+                            }.padding(.top, 8).padding(.bottom, 16)
                                 .padding(.trailing, 16).padding(.leading, compact ? 16 : 0)
                                 .padding(.trailing, theme.retro ? 17 : 0)
                                 .background(MimicDocumentVisibility(page: .settings, visible: visible))
@@ -389,7 +398,11 @@ struct BranchSwitchStatus: View {
                         if (operation.phase.holdsCheckout || [.rebaseConflict, .awaitingWorktreeRelease].contains(operation.phase)) && (operation.ownerThreadID == nil || operation.phase == .needsReview) {
                             Button(text(operation.phase == .needsReview ? "branch.review.acknowledge" : "branch.picker.cancel")) {
                                 self.conflictActionError = nil
-                                Task { do { _ = try await model.branchSwitch.cancel(operation.id) } catch { self.conflictActionError = text("branch.error.review") } }
+                                Task {
+                                    do { _ = try await model.branchSwitch.cancel(operation.id) }
+                                    catch let blocker as BranchSwitchBlocker { self.conflictActionError = blocker.message }
+                                    catch { self.conflictActionError = text("branch.error.review") }
+                                }
                             }.buttonStyle(.plain)
                         }
                     }
@@ -402,6 +415,9 @@ struct BranchSwitchStatus: View {
                         BranchWorktreeReleaseControls(model: model, operation: operation, release: release)
                     }
                     if operation.stashSHA != nil, let stash = operation.stashName { Text(text("branch.stash.backup") + " " + operation.source.branch).lineLimit(1).truncationMode(.middle).mimicHelp(stash) }
+                    if let backup = operation.rebaseBackupRef {
+                        Text(text("branch.rebase.backup")).mimicHelp(backup)
+                    }
                 }.mimicFont(.caption).accessibilityIdentifier("branch.progress")
             }
         }
@@ -410,7 +426,6 @@ struct BranchSwitchStatus: View {
 
 struct BranchPicker: View {
     private var theme = MimicTheme()
-    @Environment(\.mimicTextScale) private var textScale
     @ObservedObject var model: TaskCoordinator
     var maximumHeight: CGFloat = 368
     @FocusState private var searchFocused: Bool
@@ -440,6 +455,7 @@ struct BranchPicker: View {
             .scrollIndicators(theme.retro ? .hidden : .automatic)
             .frame(height: min(documentHeight, max(1, maximumHeight - headerHeight - MimicMetrics.medium)))
             .mimicRetroScrollbars()
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("branch.viewport")
         }
         .task { searchFocused = !model.switchingBranch }
@@ -449,7 +465,7 @@ struct BranchPicker: View {
     private var pickerDocument: some View {
         VStack(alignment: .leading, spacing: MimicMetrics.medium) {
             TextField(text("branch.search"), text: $model.branchSearch)
-                .textFieldStyle(.roundedBorder).mimicInput().mimicFont(.body).mimicImmediate()
+                .mimicRoundedInput().mimicFont(.body).mimicImmediate()
                 .focused($searchFocused).disabled(model.switchingBranch).accessibilityIdentifier("branch.search")
             if let project = model.project {
                 Text(String(format: text("branch.picker.current"), project.branch))
@@ -508,16 +524,9 @@ struct BranchPicker: View {
             ForEach(branches) { branch in
                 let current = !branch.isRemote && branch.name == model.project?.branch
                 Button { select(branch.id) } label: {
-                    HStack {
-                        Circle().fill(theme.color(branch.isRemote ? .branchOrigin : .branchLocal))
-                            .frame(width: 6, height: 6).accessibilityHidden(true)
-                        Text(branch.name).mimicRetrofittedFont(.system(size: MimicTheme.metric(.body) * textScale, design: .monospaced))
-                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(branch.isRemote ? "origin" : "local").mimicFont(.caption).foregroundStyle(.secondary).fixedSize()
-                        Image(systemName: "checkmark").frame(width: 14)
-                            .opacity(current ? 1 : 0).accessibilityHidden(true)
-                    }.padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    BranchSelectionLabel(branch: branch, current: current)
                 }.buttonStyle(BranchSelectionButtonStyle(current: current))
+                    .focusEffectDisabled()
                     .disabled(!model.canSwitchBranch && !current)
                     .mimicActionHelp(self.model.canSwitchBranch ? branch.displayName : self.model.branchSwitchBlocker?.message ?? branch.displayName, describing: true)
                     .accessibilityLabel(branch.displayName)
@@ -528,17 +537,38 @@ struct BranchPicker: View {
     }
 }
 
+struct BranchSelectionLabel: View {
+    let branch: LocalBranch
+    let current: Bool
+    @Environment(\.mimicTextScale) private var textScale
+    private var theme = MimicTheme()
+
+    var body: some View {
+        HStack {
+            Circle().fill(theme.color(branch.isRemote ? .branchOrigin : .branchLocal))
+                .frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(branch.name).mimicRetrofittedFont(.system(size: MimicTheme.metric(.body) * textScale, design: .monospaced))
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            Text(branch.isRemote ? "origin" : "local").mimicFont(.caption).foregroundStyle(.secondary).fixedSize()
+            Image(systemName: "checkmark").frame(width: 14)
+                .opacity(current ? 1 : 0).accessibilityHidden(true)
+        }.padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
 /// Approved B variant: full-row lavender feedback with a reserved trailing
 /// action arrow. Disabled rows retain their geometry and never imply activation.
 struct BranchSelectionButtonStyle: ButtonStyle {
     let current: Bool
+    var keyboardHighlighted = false
     private var theme = MimicTheme()
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
     @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let highlighted = enabled && (hovered || focused || configuration.isPressed)
+        let keyboardFocus = focused || keyboardHighlighted
+        let highlighted = enabled && (hovered || keyboardFocus || configuration.isPressed)
         configuration.label.padding(.horizontal, 10)
             .foregroundStyle(theme.retro && highlighted ? theme.color(.onAccent) : theme.color(.ink))
             .opacity(enabled ? 1 : 0.45)
@@ -551,9 +581,7 @@ struct BranchSelectionButtonStyle: ButtonStyle {
                         .accessibilityHidden(true).allowsHitTesting(false)
                 }
             }
-            .overlay(RoundedRectangle(cornerRadius: theme.retro ? 0 : 8)
-                .strokeBorder(theme.color(.accent).opacity(enabled && (focused || configuration.isPressed) ? 1 : 0), lineWidth: 2)
-                .allowsHitTesting(false))
+            .mimicFocusOutline(enabled && keyboardFocus, cornerRadius: 8, inverted: theme.retro)
             .contentShape(Rectangle()).onHover { hovered = $0 }
     }
 }

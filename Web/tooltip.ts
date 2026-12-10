@@ -169,8 +169,8 @@ export function installTooltips() {
   hovered = null;
   anchor = next;
   source = 'focus';
-  // Native popovers can move focus before their show operation finishes.
-  queueMicrotask(() => show(next, false));
+  // Popover focus can dispatch a microtask before the browser finishes showing the popover.
+  requestAnimationFrame(() => show(next, false));
  }, true);
  document.addEventListener('focusout', () => { if (source === 'focus') cancel(); }, true);
  document.addEventListener('pointerdown', () => { keyboard = false; cancel(); }, true);

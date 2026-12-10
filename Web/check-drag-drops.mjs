@@ -18,12 +18,12 @@ try{
  const snapshot=()=>page.evaluate(()=>window.mimicDragFixture.snapshot());
  const slots=layout=>layout.rows.map(r=>r.slots);
  async function reset(){await page.evaluate(layout=>window.mimicDragFixture.set(layout),original);await page.waitForTimeout(180);}
- async function hold(block){const rect=await card(block).locator('.block-title').boundingBox();await page.mouse.move(rect.x+24,rect.y+12);await page.mouse.down();await page.waitForTimeout(200);assert.equal(await page.locator('[data-drag-active]').count(),1);}
+ async function lift(block){const rect=await card(block).locator(block==='utils'?'.tools-compact-header strong':'.block-title').boundingBox();await page.mouse.move(rect.x+24,rect.y+12);await page.mouse.down();await page.mouse.move(rect.x+29,rect.y+12);assert.equal(await page.locator('[data-drag-active]').count(),1);}
  for(let index=0;index<50;index++){
   const width=[360,440,480,520][index%4];await page.setViewportSize({width,height:1250});
   await page.emulateMedia({colorScheme:index%2?'dark':'light',reducedMotion:index%3?'no-preference':'reduce'});await reset();
   const source=index%2?'ci':'utils',destination=index%2?'builds':'simulators';
-  await hold(source);assert.equal(await page.locator('.drag-zone,.drag-status,.drag-dwell-progress').count(),0);const rect=await card(destination).boundingBox();
+  await lift(source);assert.equal(await page.locator('.drag-zone,.drag-status,.drag-dwell-progress').count(),0);const rect=await card(destination).boundingBox();
   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
   await page.waitForFunction(()=>{const s=window.mimicDragFixture.snapshot();return s.valid&&JSON.stringify(s.shown.rows.map(r=>r.slots))!==JSON.stringify(s.saved.rows.map(r=>r.slots));});
   const shown=(await snapshot()).shown,placeholder=await page.locator('.drag-placeholder').boundingBox();assert(placeholder);
@@ -34,12 +34,19 @@ try{
   assert.equal(await page.locator('[data-drag-active]').count(),0);
  }
  await page.setViewportSize({width:520,height:1250});await page.emulateMedia({reducedMotion:'no-preference'});await reset();
- await hold('builds');await page.waitForTimeout(500);assert.deepEqual(slots((await snapshot()).shown),slots(original),'stationary lift never resizes');
- await page.keyboard.press('Escape');await page.mouse.up();await reset();await hold('bootstrap');
- const grid=await page.locator('.panel-grid').boundingBox();await page.mouse.move(grid.x+grid.width*.95,grid.y+28);
- await page.waitForTimeout(190);assert(!await card('bootstrap').evaluate(n=>n.classList.contains('mini')),'resize waits 250ms');
- await page.waitForTimeout(100);assert(await card('bootstrap').evaluate(n=>n.classList.contains('mini')),'resize confirms after movement and dwell');
- const pinned=await page.locator('.drag-placeholder').boundingBox();await page.mouse.move(pinned.x+2,pinned.y+pinned.height/2);await page.mouse.up();await page.waitForTimeout(180);assert((await snapshot()).saved.rows.some(r=>r.slots[1]==='bootstrap'),'chosen right half persists');
- await reset();await hold('utils');await page.mouse.move(0,500);await page.mouse.up();await page.waitForTimeout(180);assert.deepEqual(slots((await snapshot()).saved),slots(original),'outside drop rolls back');
- assert.deepEqual(errors,[]);console.log('PASS: 50/50 browser drops match preview at 360/440/480/520, themes/Reduce Motion, edges/animation, no loss; stationary hold, 250ms resize/right pin, outside rollback');
+ const title=await card('builds').locator('.block-title').boundingBox();
+ await page.mouse.move(title.x+24,title.y+12);await page.mouse.down();await page.waitForTimeout(250);
+ assert.equal(await page.locator('[data-drag-active]').count(),0,'stationary press never lifts');
+ await page.keyboard.press('Escape');await page.mouse.up();await reset();
+ const bootstrap=await card('bootstrap').boundingBox(),grid=await page.locator('.panel-grid').boundingBox();
+ await lift('bootstrap');
+ await page.mouse.move(grid.x+grid.width*.95,bootstrap.y+bootstrap.height+6);
+ await page.waitForFunction(()=>document.querySelector('[data-block=bootstrap]').classList.contains('mini'));
+ const pinned=await page.locator('.drag-placeholder').boundingBox();
+ assert(pinned);
+ await page.mouse.move(pinned.x+2,pinned.y+pinned.height/2);
+ await page.mouse.up();await page.waitForTimeout(180);
+ assert((await snapshot()).saved.rows.some(r=>r.slots[1]==='bootstrap'),'chosen right half persists');
+ await reset();await lift('utils');await page.mouse.move(0,500);await page.mouse.up();await page.waitForTimeout(180);assert.deepEqual(slots((await snapshot()).saved),slots(original),'outside drop rolls back');
+ assert.deepEqual(errors,[]);console.log('PASS: 50/50 browser drops match preview at 360/440/480/520, themes/Reduce Motion, edges/animation, no loss; stationary press, immediate resize/right pin, outside rollback');
 }finally{await browser.close();server.close();}

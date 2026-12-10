@@ -78,10 +78,13 @@ final class AIUsageCoordinator: @MainActor ObservableObject {
     }
     func panelDidClose() { self.expansionOverrides.removeAll() }
     func refreshVisible() {
-        Task { await self.tick(forceScan: true) }
-        for provider in AIProvider.allCases where self.isExpanded(provider) { self.refresh(provider: provider, manual: true) }
+        self.refreshUsage(providers: AIProvider.allCases.filter(self.isExpanded))
     }
-    private func refreshIfNeeded(_ provider: AIProvider) {
+    func refreshUsage(providers: [AIProvider]) {
+        Task { await self.tick(forceScan: true) }
+        for provider in providers { self.refresh(provider: provider, manual: true) }
+    }
+    func refreshIfNeeded(_ provider: AIProvider) {
         let snapshot = self.snapshots[provider]
         if snapshot == nil || snapshot?.isStale(at: self.currentDate) == true || snapshot?.windows.contains(where: { $0.hasReset(at: self.currentDate) }) == true {
             self.refresh(provider: provider)
@@ -141,10 +144,16 @@ final class AIUsageCoordinator: @MainActor ObservableObject {
         if let sleepObserver { center.removeObserver(sleepObserver) }
         self.wakeObserver = nil; self.sleepObserver = nil
     }
-    func sleep() { self.sleeping = true; self.cancelOperations() }
+    func sleep() {
+        self.sleeping = true
+        // An interrupted read is due on wake even if the previous successful read set a later deadline.
+        for provider in self.operations.keys { self.nextRefresh[provider] = nil }
+        self.cancelOperations()
+    }
     func wake() {
         self.sleeping = false; self.currentDate = self.clock()
         self.checkRevisions()
+        if self.errors[self.activeProvider] == nil { self.nextRefresh[self.activeProvider] = nil }
         Task { @MainActor [weak self] in await self?.tick() }
     }
     func tick(forceScan: Bool = false) async {
@@ -229,4 +238,66 @@ final class AIUsageCoordinator: @MainActor ObservableObject {
         // Operation IDs reject late callbacks; retain login revisions to detect account changes during sleep.
     }
     private func persist() { if let data = try? JSONEncoder().encode(self.settings) { self.defaults.set(data, forKey: "ai.usage.settings") } }
+}
+
+// MARK: - Panel presentation
+
+extension AIUsageCoordinator {
+    func compactSummary(for provider: AIProvider) -> AICompactProviderSummary {
+        AICompactProviderSummary(provider: provider, snapshot: self.snapshots[provider], error: self.errors[provider],
+                                 refreshing: self.refreshing.contains(provider), now: self.currentDate,
+                                 points: self.histories[provider] ?? [], unknownModels: self.unknownModels[provider] ?? [])
+    }
+
+    /// Only display values cross the private panel bridge. Account identities and raw logs stay native.
+    var panelUsage: BridgeValue {
+        let providers = AIProvider.allCases.map { provider -> BridgeValue in
+            let summary = self.compactSummary(for: provider)
+            let snapshot = self.snapshots[provider]
+            let windows = summary.windows.map { window -> BridgeValue in
+                let reset = window.window.resetsAt.map { _ in text("usage.reset") + " " + window.resetText(now: self.currentDate) }
+                    ?? text("usage.reset.unknown")
+                let resetDetail = window.window.resetsAt.map {
+                    text("usage.reset") + " " + $0.formatted(date: .abbreviated, time: .shortened)
+                } ?? reset
+                let tone: String
+                switch window.pace.severity {
+                case .normal: tone = "normal"
+                case .warning: tone = "warning"
+                case .critical: tone = "error"
+                case nil: tone = "muted"
+                }
+                return .object([
+                    "period": .string(window.id.rawValue), "fraction": .number(window.fraction),
+                    "percent": .number(Double(window.percent)),
+                    "reset": .string(reset), "resetDetail": .string(resetDetail),
+                    "forecast": .string(window.forecast), "tone": .string(tone),
+                    "stale": .bool(window.stale), "tick": window.pace.tick.map(BridgeValue.number) ?? .null,
+                    "symbol": window.warningSymbol.map(BridgeValue.string) ?? .null
+                ])
+            }
+            let points = summary.points.map { point in
+                BridgeValue.object(["date": .number(point.date.timeIntervalSince1970 * 1000),
+                                    "tokens": .number(Double(point.tokens))])
+            }
+            return .object([
+                "id": .string(provider.rawValue), "name": .string(summary.name),
+                "percentage": .string(self.percentage(for: provider)),
+                "plan": .string(snapshot?.plan ?? text("usage.plan.unknown")),
+                "updated": snapshot.map { .string(text("usage.updated") + " " + $0.fetchedAt.formatted(date: .omitted, time: .shortened)) } ?? .null,
+                "retry": self.errors[provider].flatMap { error -> Date? in
+                    if case .rateLimited = error { return self.nextRefresh[provider] }
+                    return nil
+                }.map { .string(text("usage.retry") + " " + $0.formatted(date: .omitted, time: .shortened)) } ?? .null,
+                "emptyStatus": .string(summary.emptyStatus),
+                "status": summary.visibleStatus.map(BridgeValue.string) ?? .null,
+                "error": self.errors[provider].map { .string(text($0.localizationKey)) } ?? .null,
+                "refreshing": .bool(summary.refreshing), "windows": .array(windows),
+                "dashboard": .bool(provider == .glm && snapshot == nil),
+                "showsTrend": .bool(summary.showsTrend), "points": .array(points),
+                "today": summary.todayTokens(now: self.currentDate).map { .number(Double($0)) } ?? .null
+            ])
+        }
+        return .object(["activeProvider": .string(self.activeProvider.rawValue), "providers": .array(providers)])
+    }
 }

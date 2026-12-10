@@ -38,60 +38,73 @@ private struct AnalysisEditor: View {
     private var session: AnalysisSession? { self.coordinator.sessions[self.id] }
     private var active: Bool { self.coordinator.activeTaskID == self.id }
     private var providerName: String { self.session?.provider.displayName ?? AIProvider.codex.displayName }
+    private var fieldShape: RoundedRectangle { RoundedRectangle(cornerRadius: theme.retro ? 0 : MimicTheme.metric(.controlRadius)) }
 
     var body: some View {
         if let session {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 if !session.result.isEmpty {
-                    Text(text("ai.result.title")).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                    Text(session.result).font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).mimicImmediate().accessibilityIdentifier("ai.analysis.result")
+                    Text(text("ai.result.title")).mimicFont(.heading, weight: .semibold).accessibilityAddTraits(.isHeader)
+                    Text(session.result).mimicFont(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .mimicImmediate().accessibilityIdentifier("ai.analysis.result")
                 }
                 if !session.requestExpanded {
-                    Button(text("ai.request.show")) { self.requestSource = .current; self.coordinator.setRequestExpanded(id: self.id, expanded: true) }.buttonStyle(BootstrapControlStyle())
+                    Button { self.requestSource = .current; self.coordinator.setRequestExpanded(id: self.id, expanded: true) } label: {
+                        Text(text("ai.request.show")).frame(maxWidth: .infinity)
+                    }.buttonStyle(BootstrapControlStyle())
                 }
                 MimicCollapse(expanded: session.requestExpanded, source: self.requestSource) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text(text("ai.analysis.provider.label")).foregroundStyle(.secondary)
-                            HStack(spacing: 4) {
-                                ForEach(AIProvider.allCases, id: \.self) { provider in
-                                    Button(provider.displayName) { self.coordinator.edit(id: self.id, provider: provider) }
-                                        .buttonStyle(BootstrapControlStyle(selected: session.provider == provider)).disabled(self.active)
-                                        .accessibilityValue(text(session.provider == provider ? "bootstrap.platform.selected" : "bootstrap.platform.unselected"))
-                                        .accessibilityIdentifier("ai.analysis.provider." + provider.rawValue)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(text("ai.analysis.provider.label")).mimicFont(.caption).mimicForeground(.muted)
+                        HStack(spacing: 6) {
+                            ForEach(AIProvider.allCases, id: \.self) { provider in
+                                Button { self.coordinator.edit(id: self.id, provider: provider) } label: {
+                                    Text(provider.displayName).lineLimit(1).frame(maxWidth: .infinity)
                                 }
+                                .buttonStyle(BootstrapControlStyle(primary: session.provider == provider, selected: session.provider == provider))
+                                .disabled(self.active)
+                                .accessibilityAddTraits(session.provider == provider ? .isSelected : [])
+                                .accessibilityValue(text(session.provider == provider ? "bootstrap.platform.selected" : "bootstrap.platform.unselected"))
+                                .accessibilityIdentifier("ai.analysis.provider." + provider.rawValue)
                             }
-                            Spacer(minLength: 0)
-                            if !session.result.isEmpty { Button(text("ai.request.hide")) { self.requestSource = .current; self.coordinator.setRequestExpanded(id: self.id, expanded: false) }.buttonStyle(.plain) }
                         }
-                        if session.snapshot.outputUnavailable { Text(text("ai.fragment.unavailable")).foregroundStyle(.secondary) }
-                        if session.snapshot.truncated { Text(text("ai.fragment.truncated")).foregroundStyle(.secondary) }
-                        Text(text("ai.fragment")).fontWeight(.medium)
+                        if session.snapshot.outputUnavailable { Text(text("ai.fragment.unavailable")).mimicFont(.caption).mimicForeground(.muted) }
+                        if session.snapshot.truncated { Text(text("ai.fragment.truncated")).mimicFont(.caption).mimicForeground(.warning) }
+                        Text(text("ai.fragment")).mimicFont(.caption).mimicForeground(.muted)
                         TextEditor(text: Binding(get: { self.session?.fragment ?? "" }, set: { self.coordinator.edit(id: self.id, fragment: $0) }))
-                            .font(.system(size: 11, design: .monospaced)).frame(height: 150).padding(4).mimicInput()
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(theme.retro ? 0 : 0.18)))
+                            .font(.system(size: 11, design: .monospaced)).scrollContentBackground(.hidden)
+                            .padding(6).frame(height: 150).mimicInput()
+                            .background(theme.color(.raised), in: fieldShape)
+                            .overlay(fieldShape.strokeBorder(theme.retro ? .clear : theme.color(editorFocused ? .accent : .line), lineWidth: editorFocused ? 2 : 1).allowsHitTesting(false))
                             .disabled(self.active).focused(self.$editorFocused).accessibilityFocused(self.$accessibilityFocused)
                             .accessibilityLabel(text("ai.fragment")).mimicImmediate().accessibilityIdentifier("ai.analysis.fragment")
-                        Text(text("ai.comment")).foregroundStyle(.secondary)
+                        Text(text("ai.comment")).mimicFont(.caption).mimicForeground(.muted)
                         TextField(text("ai.comment.placeholder"), text: Binding(get: { self.session?.comment ?? "" }, set: { self.coordinator.edit(id: self.id, comment: $0) }), axis: .vertical)
                             .textFieldStyle(.plain).lineLimit(1 ... 3).padding(8).frame(minHeight: 32).mimicInput()
-                            .background(Color.primary.opacity(theme.retro ? 0 : 0.035), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(theme.retro ? 0 : 0.18)))
+                            .background(theme.color(.raised), in: fieldShape)
+                            .overlay(fieldShape.strokeBorder(theme.retro ? .clear : theme.color(.line)).allowsHitTesting(false))
                             .disabled(self.active).accessibilityLabel(text("ai.comment")).mimicImmediate().accessibilityIdentifier("ai.analysis.comment")
                         MimicDisclosure(text("ai.request.full"), isExpanded: self.$previewExpanded) {
                             Text(session.prompt).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8).accessibilityIdentifier("ai.analysis.preview")
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                                .background(theme.color(.raised), in: fieldShape)
+                                .overlay(fieldShape.strokeBorder(theme.color(.line)).allowsHitTesting(false))
+                                .accessibilityIdentifier("ai.analysis.preview")
                         }
-                        Text(String(format: text("ai.transmission.provider.format"), self.providerName)).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(String(format: text("ai.transmission.provider.format"), self.providerName))
+                            .mimicFont(.caption).mimicForeground(.muted).fixedSize(horizontal: false, vertical: true)
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { self.sendAction(session); self.copyAction; Spacer(minLength: 0) }
-                            VStack(alignment: .leading, spacing: 8) { self.sendAction(session); self.copyAction }
+                            HStack(spacing: 8) {
+                                self.sendAction(session).frame(minWidth: 160)
+                                self.copyAction.frame(minWidth: 160)
+                            }
+                            VStack(spacing: 6) { self.sendAction(session); self.copyAction }
                         }
-                        if self.copied { Text(text("ai.copied")).font(.system(size: 11)).foregroundStyle(.secondary).accessibilityIdentifier("ai.analysis.copied") }
+                        if self.copied { Text(text("ai.copied")).mimicFont(.caption).mimicForeground(.success).accessibilityIdentifier("ai.analysis.copied") }
                         if self.active {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small)
-                                Text(text("ai.state." + session.state.rawValue))
+                                Text(text("ai.state." + session.state.rawValue)).mimicStatus(session.state)
                                 MimicActivityClock(running: true) { now in
                                     Text(String(format: text("ai.elapsed.format"), Int(max(0, (session.finishedAt ?? now).timeIntervalSince(session.startedAt ?? now))))).monospacedDigit()
                                 }
@@ -99,13 +112,17 @@ private struct AnalysisEditor: View {
                         } else if session.state == .cancelled { Text(text("ai.state.cancelled")).foregroundStyle(.secondary) }
                         if self.coordinator.isActive, !self.active { Text(text("ai.error.busy")).foregroundStyle(.secondary) }
                         if let error = session.error, error != .cancelled {
-                            Text(text(error.localizationKey)).mimicForeground(.warning).textSelection(.enabled).accessibilityIdentifier("ai.analysis.error")
+                            Text(text(error.localizationKey)).mimicForeground(.error).textSelection(.enabled).accessibilityIdentifier("ai.analysis.error")
                         } else if let error = self.settings.errors[session.provider] {
                             Text(text(error.localizationKey)).mimicForeground(.warning)
                         }
+                        if !session.result.isEmpty {
+                            Button(text("ai.request.hide")) { self.requestSource = .current; self.coordinator.setRequestExpanded(id: self.id, expanded: false) }
+                                .buttonStyle(.plain)
+                        }
                     }
                 }
-            }.font(.system(size: 12)).padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading)
+            }.mimicFont(.body).padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading)
                 .onAppear { self.focusEditor() }.onChange(of: self.model.analysisFocusRequest) { _, _ in self.focusEditor() }
                 .onChange(of: session.requestExpanded) { _, expanded in
                     if expanded { self.focusEditor() }
@@ -125,15 +142,19 @@ private struct AnalysisEditor: View {
         if self.active {
             Button(text("ai.stop")) { self.coordinator.cancel() }.buttonStyle(BootstrapControlStyle()).accessibilityIdentifier("ai.analysis.stop")
         } else {
-            Button(String(format: text(session.requestID == nil ? "ai.send.provider.format" : "ai.retry.provider.format"), self.providerName)) {
+            Button {
                 self.coordinator.submit(id: self.id, settings: self.settings.settings)
-            }.buttonStyle(BootstrapControlStyle(primary: true)).disabled(self.coordinator.isActive || self.settings.checking != nil).accessibilityIdentifier("ai.analysis.send")
+            } label: {
+                Text(String(format: text(session.requestID == nil ? "ai.send.provider.format" : "ai.retry.provider.format"), self.providerName))
+                    .fixedSize().frame(maxWidth: .infinity)
+            }.buttonStyle(MimicAuxiliaryButtonStyle(primary: true)).disabled(self.coordinator.isActive || self.settings.checking != nil).accessibilityIdentifier("ai.analysis.send")
         }
     }
 
     private var copyAction: some View {
-        Button(text("ai.copy.request")) { self.copied = self.model.copyAnalysisRequest(id: self.id) }
-            .buttonStyle(BootstrapControlStyle()).accessibilityIdentifier("ai.analysis.copy")
+        Button { self.copied = self.model.copyAnalysisRequest(id: self.id) } label: {
+            Text(text("ai.copy.request")).fixedSize().frame(maxWidth: .infinity)
+        }.buttonStyle(MimicAuxiliaryButtonStyle()).accessibilityIdentifier("ai.analysis.copy")
     }
 
     private func focusEditor() {
@@ -189,24 +210,35 @@ struct AIIntegrationsSettingsView: View {
     }
 }
 
-private struct AIProviderSettingsView: View {
+/// Native settings and onboarding share the saved CLI fields and check state.
+struct AIProviderSettingsView: View {
     let provider: AIProvider
     @ObservedObject var settings: AISettingsModel
     @ObservedObject var analysis: AnalysisCoordinator
 
+    var inSetup = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: MimicMetrics.medium) {
-            Text(text("settings.ai.analysis")).mimicFont(.body, weight: .medium)
-            Text(text("settings.ai.analysis.detail")).mimicFont(.caption).foregroundStyle(.secondary)
-            SettingsField(title: text("settings.ai.path")) {
-                HStack {
-                    TextField(text("settings.ai.path.placeholder"), text: self.path).mimicInput().accessibilityIdentifier("ai.settings.path." + self.provider.rawValue)
-                    Button { self.choose() } label: { Image(systemName: "folder") }
-                        .mimicIconHelp(text("ai.cli.choose")).accessibilityLabel(text("ai.cli.choose"))
-                        .accessibilityIdentifier("ai.settings.choose." + self.provider.rawValue)
+            if inSetup {
+                HStack(alignment: .bottom, spacing: 8) {
+                    SettingsField(title: text("settings.ai.path"), connectionControl: true) { pathField }
+                    Button(text("ai.cli.choose")) { choose() }.fixedSize()
+                        .accessibilityIdentifier("ai.settings.choose." + provider.rawValue)
+                }
+            } else {
+                Text(text("settings.ai.analysis")).mimicFont(.body, weight: .medium)
+                Text(text("settings.ai.analysis.detail")).mimicFont(.caption).foregroundStyle(.secondary)
+                SettingsField(title: text("settings.ai.path")) {
+                    HStack {
+                        pathField
+                        Button { choose() } label: { Image(systemName: "folder") }
+                            .mimicIconHelp(text("ai.cli.choose")).accessibilityLabel(text("ai.cli.choose"))
+                            .accessibilityIdentifier("ai.settings.choose." + provider.rawValue)
+                    }
                 }
             }
-            SettingsField(title: text("settings.ai.model")) {
+            SettingsField(title: text("settings.ai.model"), connectionControl: inSetup) {
                 TextField(text("settings.ai.model.placeholder"), text: self.model).mimicInput().accessibilityIdentifier("ai.settings.model." + self.provider.rawValue)
             }
             HStack {
@@ -215,13 +247,18 @@ private struct AIProviderSettingsView: View {
                 if self.settings.checking == self.provider { ProgressView().controlSize(.small) }
             }
             if let capability = self.settings.capabilities[self.provider] {
-                Text(capability.version).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(capability.version).mimicForeground(inSetup ? .success : .muted).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let error = self.settings.errors[self.provider] {
                 Text(text(error.localizationKey)).mimicForeground(.warning).fixedSize(horizontal: false, vertical: true)
             }
         }.disabled(self.settings.checking != nil || self.analysis.isActive)
+    }
+
+    private var pathField: some View {
+        TextField(text("settings.ai.path.placeholder"), text: self.path).mimicInput()
+            .accessibilityIdentifier("ai.settings.path." + provider.rawValue)
     }
 
     private var path: Binding<String> {

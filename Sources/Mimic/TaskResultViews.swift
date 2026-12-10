@@ -88,7 +88,7 @@ struct DiagnosticOutputView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(text("task.error.output")).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(text("task.error.output")).mimicFont(.heading, weight: .semibold).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 if !self.snapshot.outputUnavailable {
                     Button(text(self.copied ? "ai.copied" : "task.output.copy")) {
@@ -99,8 +99,8 @@ struct DiagnosticOutputView: View {
             if self.snapshot.truncated { Text(text("ai.fragment.truncated")).foregroundStyle(.secondary) }
             if self.sensitive { Text(text("task.output.memory")).foregroundStyle(.secondary) }
             if self.snapshot.outputUnavailable {
-                Text(text("task.output.unavailable")).foregroundStyle(.secondary).accessibilityIdentifier("task.output.unavailable")
-                if !self.snapshot.error.isEmpty { Text(self.snapshot.error).textSelection(.enabled) }
+                if !self.snapshot.error.isEmpty { Text(self.snapshot.error).mimicForeground(.error).textSelection(.enabled) }
+                Text(text("task.output.unavailable")).mimicFont(.caption).mimicForeground(.muted).accessibilityIdentifier("task.output.unavailable")
             } else {
                 if self.groups.count > 12 {
                     Button(text(self.showAll ? "task.output.less" : "task.output.more")) { self.source = .current; self.showAll.toggle() }.buttonStyle(.plain).mimicForeground(.accent)

@@ -92,6 +92,8 @@ public final class AnalysisCoordinator: ObservableObject {
     private var cancelRequested = false
     private var stopError: AIError?
     private var clearedForExit = false
+    private var backgroundIDs: Set<UUID> = []
+    private var cancelledBackgroundID: UUID?
     public var onIdle: (() -> Void)?
     /// The native lifecycle owner closes admission while preparing an app replacement.
     public var mayAdmit: () -> Bool = { true }
@@ -106,7 +108,9 @@ public final class AnalysisCoordinator: ObservableObject {
 
     public func prepare(snapshot: any AnalysisSnapshot, provider: AIProvider) {
         guard self.sessions[snapshot.taskID] == nil else { return }
-        if self.sessions.count >= 8, let oldest = self.sessions.filter({ $0.key != self.activeTaskID }).min(by: { $0.value.snapshot.createdAt < $1.value.snapshot.createdAt }) {
+        if self.sessions.count >= 8,
+           let oldest = self.sessions.filter({ $0.key != self.activeTaskID && !self.backgroundIDs.contains($0.key) })
+            .min(by: { $0.value.snapshot.createdAt < $1.value.snapshot.createdAt }) {
             self.sessions.removeValue(forKey: oldest.key)
         }
         self.sessions[snapshot.taskID] = AnalysisSession(snapshot: snapshot, provider: provider)
@@ -174,6 +178,35 @@ public final class AnalysisCoordinator: ObservableObject {
         if let id = self.activeTaskID, self.sessions[id]?.provider == .glm { self.operation?.cancel() }
     }
 
+    /// Runs a transient macro pass through the same admission, CLI checks and cancellation as manual analysis.
+    package func runInBackground(_ snapshot: any AnalysisSnapshot, provider: AIProvider, settings: AISettings) async throws -> String {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeLimit))
+        while isActive {
+            guard mayAdmit(), ContinuousClock.now < deadline else { throw AIError.busy }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try Task.checkCancellation()
+        let id = snapshot.taskID
+        backgroundIDs.insert(id)
+        prepare(snapshot: snapshot, provider: provider)
+        defer {
+            backgroundIDs.remove(id)
+            if activeTaskID == id {
+                cancelledBackgroundID = id
+                cancel()
+            } else {
+                sessions.removeValue(forKey: id)
+            }
+        }
+        submit(id: id, settings: settings)
+        guard activeTaskID == id else { throw AIError.busy }
+        while activeTaskID == id { try await Task.sleep(for: .milliseconds(100)) }
+        try Task.checkCancellation()
+        guard let session = sessions[id] else { throw AIError.cancelled }
+        guard session.state == .succeeded else { throw session.error ?? AIError.processFailed }
+        return session.result
+    }
+
     public func retain(ids: Set<UUID>) {
         if let activeTaskID = self.activeTaskID, let localID = self.sessions[activeTaskID]?.snapshot.localTaskID, !ids.contains(localID) { self.cancel() }
         self.sessions = self.sessions.filter { $0.value.snapshot.localTaskID == nil || ids.contains($0.key) || $0.key == self.activeTaskID }
@@ -198,6 +231,10 @@ public final class AnalysisCoordinator: ObservableObject {
         }
         self.activeTaskID = nil; self.runner = nil; self.operation = nil
         self.deadline?.cancel(); self.deadline = nil
+        if self.cancelledBackgroundID == id {
+            self.sessions.removeValue(forKey: id)
+            self.cancelledBackgroundID = nil
+        }
         if self.clearedForExit { self.sessions.removeAll() }
         self.onIdle?()
     }

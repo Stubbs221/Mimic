@@ -99,6 +99,10 @@ try{
  await refresh();
  assert.equal(await page.locator('.branch-backup').isVisible(),false,'A planned stash is not a saved backup');
  assert((await page.locator('.branch-progress').innerText()).includes('В Git не указаны имя и рабочая почта.'));
+ await page.evaluate(()=>{Object.assign(window.fixtureState.branchSwitch,{phase:'cancelled',error:null,rebaseBackupRef:'refs/mimic/rebase-recovery/fixture'});});
+ await refresh();
+ assert.equal(await page.locator('.branch-backup').textContent(),'Результат rebase сохранён');
+ assert.equal(await page.locator('.branch-backup').getAttribute('data-mimic-tooltip'),'refs/mimic/rebase-recovery/fixture');
  // Release is a human app action; polling and Escape never acknowledge external activity.
  await page.evaluate(()=>{window.fixtureState.checkoutLocked=false;window.fixtureState.branchSwitch={id:crypto.randomUUID(),checkout:'/fixture/project',sourceBranch:'source',targetBranch:'feature/vmaslov/IOS-21329-webview-loader',phase:'awaitingWorktreeRelease',holdsCheckout:false,delivery:'pending',worktreeRelease:{token:crypto.randomUUID(),path:'/Users/fixture/Documents/Разработка мобильных приложений/ivi-ios-IOS-21329-webview-loader',commonDirectory:'/fixture/.git',branch:'feature/vmaslov/IOS-21329-webview-loader',head:'pinned',blockers:[]}};});
  await refresh();
@@ -141,7 +145,7 @@ async function checkPicker(browser,url){
  const themes=[['light','tileGrid','light'],['dark','tileGrid','dark'],['win95','windows95','light'],['xp','windowsXP','light']];
  for(const host of ['codex','opencode']){
   for(const [name,appearance,colorScheme] of themes){
-   const page=await browser.newPage({viewport:{width:360,height:400},colorScheme,deviceScaleFactor:1});
+   const page=await browser.newPage({viewport:{width:360,height:400},colorScheme,deviceScaleFactor:1,reducedMotion:'reduce'});
    const errors=[];page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(5000);
    try{
     await page.addInitScript(host=>{
@@ -164,6 +168,10 @@ async function checkPicker(browser,url){
     await trigger.click();
     await picker.getByText('Загружаем список веток с origin…').waitFor();
     assert.equal(await picker.getByRole('option').count(),11);
+    const rebaseAction=picker.locator('[data-action=branch-switch]');
+    assert(await rebaseAction.isDisabled());
+    await rebaseAction.evaluate(button=>button.click());
+    assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(call=>call.name==='panel_switch_branch').length),0);
     const local=picker.getByRole('option',{name:'develop local',exact:true});
     await local.focus();await page.keyboard.press('Enter');
     assert.equal(await picker.locator('[data-action=branch-switch]').isEnabled(),true);
@@ -172,6 +180,27 @@ async function checkPicker(browser,url){
     await picker.getByRole('option',{name:'feature/target origin',exact:true}).waitFor();
     assert.equal(await picker.getByRole('option').count(),12);
     assert.equal(await local.evaluate(el=>el===document.activeElement&&el.getAttribute('aria-selected')==='true'),true);
+    const rowSelector='.chrome-branch-option[data-branch="feature/checkout/payment-summary-0"]';
+    const otherRow=picker.locator(rowSelector);
+    const background=()=>otherRow.evaluate(node=>{
+     const style=getComputedStyle(node);
+     return [style.backgroundColor,style.backgroundImage,style.borderColor,style.boxShadow];
+    });
+    const idle=await background();
+    // Freeze the pointer pseudo-state so the short-lived tooltip cannot change what the snapshot samples.
+    const devtools=await page.context().newCDPSession(page);
+    await devtools.send('DOM.enable');
+    await devtools.send('CSS.enable');
+    const {root}=await devtools.send('DOM.getDocument');
+    const {nodeId}=await devtools.send('DOM.querySelector',{nodeId:root.nodeId,selector:rowSelector});
+    assert(nodeId);
+    await devtools.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:['hover']});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.notDeepEqual(await background(),idle);
+    await devtools.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:[]});
+    await otherRow.click();
+    assert.equal(await otherRow.getAttribute('aria-selected'),'true');
+    assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(call=>call.name==='panel_switch_branch').length),0);
     await search.focus();
     assert.equal(await page.locator('.chrome-rebase-button').isVisible(),false);
     assert.equal(await search.evaluate(el=>el===document.activeElement),true);
@@ -255,7 +284,7 @@ async function checkPicker(browser,url){
     await close.click();await picker.waitFor({state:'hidden'});
     assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
     assert.deepEqual(errors,[]);
-    console.log('PASS W2 '+host+' '+name+' 360×400 / 320×400 at 100%');
+    console.log('PASS W2 '+host+' '+name+' 360×400 / 320×400 at 100% ready focus hover pressed disabled loading empty error');
    }finally{await page.close();}
   }
  }

@@ -44,7 +44,7 @@ public enum MimicPluginExporter {
             interface["logo"] = "./assets/icon.png"
         }
         try save(["name": "mimic", "version": MimicVersion.version, "description": description, "author": ["name": "Василий Маслов"], "mcpServers": "./.mcp.json", "interface": interface], to: manifest.appendingPathComponent("plugin.json"))
-        try save(["mcpServers": ["mimic": ["command": helper.path, "args": [], "tool_timeout_sec": 120]]], to: plugin.appendingPathComponent(".mcp.json"))
+        try save(["mcpServers": ["mimic": ["command": helper.path, "args": ["--codex-stdio"], "tool_timeout_sec": 120]]], to: plugin.appendingPathComponent(".mcp.json"))
         try save(["name": "mimic-desktop", "interface": ["displayName": "Mimic Desktop"], "plugins": [["name": "mimic", "source": ["source": "local", "path": "./plugins/mimic"], "policy": ["installation": "AVAILABLE", "authentication": "ON_INSTALL"], "category": "Developer Tools"]]], to: market.appendingPathComponent("marketplace.json"))
         try readme.write(to: root.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
         return root

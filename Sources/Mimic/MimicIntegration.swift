@@ -36,6 +36,7 @@ import MimicCore
     var credentialSettings: CISettingsModel?
     var credentialCheckout: String?
     let notifications: PanelNotifications
+    var activeAgentMacroReviewID: UUID?
     private var admissions: [UUID: Task<BridgeValue, Error>] = [:]
     private var ledger: [String: BridgeValue] = [:]
     private struct CatalogueQuery {
@@ -49,13 +50,17 @@ import MimicCore
         var result: Result<BuildCatalogue, BuildError>?
     }
     private var catalogueQueries: [UUID: CatalogueQuery] = [:]
+    let sourceObservations = SourceRevisionObservations()
+    private let pinBuildProject: @Sendable (ProjectContext) async throws -> ProjectContext
     /// Connection bindings never enter the durable Codex workspace store.
     var clientCheckouts: [String: String] = [:]
     var ciEvidenceQueries: [UUID: (owner: String?, snapshot: CIAnalysisSnapshot, task: Task<CIEvidence, Error>)] = [:]
     var ciEvidenceResults: [UUID: Result<CIEvidence, Error>] = [:]
     var artifactQueries: [String: Task<TestArtifactCatalogue, Error>] = [:]
     var agentSelections: [UUID: VerifiedTestSelection] = [:]
-    var cleanupPreviews: [UUID: AgentCleanupPreview] = [:]
+    var cleanupPreviews = AgentCleanupPreviews()
+    let cleanupPreviewScans: AgentCleanupPreviewScans
+    var cleanupAdmissions: [UUID: AgentCleanupAdmission] = [:]
     var cleanupLedger: [String: BridgeValue] = [:]
     var simulatorChecks: [UUID: SimulatorCheckRecord] = [:]
     var pendingSimulatorBindings: [UUID: SimulatorBuildBinding] = [:]
@@ -64,11 +69,19 @@ import MimicCore
     /// Private development hook; deliberately absent from the public MCP tool catalog.
     private let developmentUpdateID = UUID()
     /// Retain the prepared reservation so installer polling can retry an idle exit without another backup.
-    private var updatePreparation: (owner: UUID, task: Task<Void, Error>)?
+    private var updatePreparation: (id: UUID, owner: UUID, task: Task<Void, Error>, finished: Bool)?
     var developmentExit: (() -> Void)?
     var prepareUpdateBackup: (() async throws -> Void)?
     var developmentUpdateReady: Bool {
         self.developmentUpdateBlockers.isEmpty
+    }
+    var isPreparingUpdate: Bool {
+        guard let preparation = self.updatePreparation, preparation.owner == self.model.updateOwner else { return false }
+        return !preparation.finished
+    }
+    var canTerminateForUpdate: Bool {
+        guard let preparation = self.updatePreparation, preparation.owner == self.model.updateOwner else { return false }
+        return preparation.finished && self.developmentUpdateReady && !self.model.hasUnflushedHistory
     }
     var developmentUpdateBlockers: [String] {
         var blockers = self.model.developmentUpdateBlockers
@@ -82,27 +95,44 @@ import MimicCore
     }
     /// A single reservation covers native, CLI and MCP admission throughout backup and replacement.
     func prepareUpdate(owner: UUID) async throws -> Bool {
+        let preparationID: UUID
         let preparation: Task<Void, Error>
         if let existing = updatePreparation {
             guard existing.owner == owner, model.updateOwner == owner else { return false }
+            preparationID = existing.id
             preparation = existing.task
         } else {
             guard self.developmentUpdateReady, self.model.reserveUpdate(owner: owner) else { return false }
-            preparation = Task { try await self.prepareUpdateBackup?() }
-            updatePreparation = (owner, preparation)
+            preparationID = UUID()
+            preparation = Task {
+                try await self.model.flushHistoryForUpdate()
+                try await self.prepareUpdateBackup?()
+            }
+            updatePreparation = (preparationID, owner, preparation, false)
         }
         do {
             try await preparation.value
-            guard self.developmentUpdateReady, model.updateOwner == owner else { self.releaseUpdate(owner: owner); return false }
+            guard self.updatePreparation?.id == preparationID else { return false }
+            guard self.developmentUpdateReady, model.updateOwner == owner, !model.hasUnflushedHistory else {
+                self.releaseUpdate(owner: owner); return false
+            }
+            self.updatePreparation?.finished = true
             return true
-        } catch { self.releaseUpdate(owner: owner); throw error }
+        } catch {
+            if self.updatePreparation?.id == preparationID { self.releaseUpdate(owner: owner) }
+            throw error
+        }
     }
     func releaseUpdate(owner: UUID) {
         if updatePreparation?.owner == owner { updatePreparation?.task.cancel(); updatePreparation = nil }
         self.model.releaseUpdate(owner: owner)
     }
-    init(model: TaskCoordinator, defaults: UserDefaults = .standard, discovery: BuildDiscovery = .shared) {
+    init(model: TaskCoordinator, defaults: UserDefaults = .standard, discovery: BuildDiscovery = .shared,
+         pinBuildProject: @escaping @Sendable (ProjectContext) async throws -> ProjectContext = BuildDiscovery.pinned,
+         cleanupPreviewScans: AgentCleanupPreviewScans = AgentCleanupPreviewScans()) {
         self.model = model; self.defaults = defaults; self.discovery = discovery
+        self.pinBuildProject = pinBuildProject
+        self.cleanupPreviewScans = cleanupPreviewScans
         self.notifications = PanelNotifications(model: model, defaults: defaults)
         self.workspaceStore = PanelWorkspaceStore(defaults: defaults, compatibility: model.activeProfile?.profile.compatibility); self.layoutStore = PanelLayoutStore(defaults: defaults, compatibility: model.activeProfile?.profile.compatibility)
         model.branchSwitch.worktreeOwner = { [weak self] path in
@@ -145,6 +175,7 @@ import MimicCore
         } } catch { self.connectionMessage = text("mcp.error.unavailable") }
     }
     func stop() {
+        cleanupPreviewScans.cancel()
         self.terminalExpiryTask?.cancel(); self.terminalExpiryTask = nil; self.terminalExpiryDeadline = nil
         for subscription in self.terminalChannels.values { subscription.stop() }
         self.terminalChannels.removeAll(); self.listener.stop()
@@ -165,6 +196,14 @@ import MimicCore
         result["terminalAvailable"] = .bool(model.terminalAvailable(for: record))
         result["startedAt"] = record.startedAt.map { .string($0.ISO8601Format()) } ?? .null
         result["finishedAt"] = record.finishedAt.map { .string($0.ISO8601Format()) } ?? .null
+        if let recovery = record.resourceRecovery, recovery.owner != nil {
+            result["resourceID"] = .string(recovery.resourceID)
+            result["error"] = record.error.map(BridgeValue.string) ?? .null
+            if record.status == .succeeded, !recovery.verified {
+                result["status"] = .string("verifying")
+                result["finishedAt"] = .null
+            }
+        }
         if record.cleanupTool != nil { result["cleanupPhase"] = .string(model.cleanupPhase(record)) }
         if record.action == .bootstrap {
             let phase: String
@@ -291,15 +330,15 @@ import MimicCore
         fields.merge(profileFields()) { _, newValue in newValue }
         fields["lifecycle"] = model.lifecycleMetadata
         if includeCodexAppearance, surface == .codex {
-            if let preview = model.macroPilotPreview(for: current), let profile = model.activeProfile, let current {
+            if let preview = model.macroPilotPreview(for: current), let owner = preview.pilotProfileID, let current {
                 fields["macroPilot"] = .object([
-                    "profileID": .string(profile.id),
+                    "profileID": .string(owner),
                     "checkout": .string(current.path),
                     "branch": .string(current.branch),
-                    "snapshot": (try? BridgeValue.encode(preview.state)) ?? .null
+                    "snapshot": (try? preview.state.panelPayload()) ?? .null
                 ])
             } else if let preview = model.macroPreview {
-                fields["macroPreview"] = try? BridgeValue.encode(preview.state)
+                fields["macroPreview"] = try? preview.state.panelPayload()
             }
         }
         fields["cleanup"] = cleanupState(for: current)
@@ -338,6 +377,10 @@ import MimicCore
             var appearance = (try? BridgeValue.encode(model.codexAppearance.value).object) ?? [:]
             appearance["persistenceFailed"] = .bool(model.codexAppearance.persistenceFailed)
             fields["codexAppearance"] = .object(appearance)
+            fields["profileImport"] = .object([
+                "importing": .bool(model.importingProfile),
+                "failed": .bool(model.profileImportFailed)
+            ])
         }
         fields["work"] = (try? workPayload(workOwner)) ?? .null
         fields["capabilities"] = AgentWorkflow.capabilities
@@ -367,12 +410,16 @@ import MimicCore
         return current
     }
     func profileRemoteSummary(_ run: ProfileRemoteRun) -> BridgeValue {
-        .object(["id": .string(run.id.uuidString), "actionID": .string(run.execution.actionID), "title": .string(run.execution.action?.title ?? run.execution.actionID), "branch": .string(run.branch), "plan": .string(run.execution.action?.title ?? ""), "status": .string(run.status), "createdAt": .string(run.createdAt.ISO8601Format()), "error": run.error.map(BridgeValue.string) ?? .null, "jenkinsURL": (run.buildURL ?? run.queueURL).map { .string($0.absoluteString) } ?? .null, "gitlabURL": run.pipelineURL.map { .string($0.absoluteString) } ?? .null, "allureURL": run.reportURL.map { .string($0.absoluteString) } ?? .null, "jobs": (try? BridgeValue.encode(run.jobs)) ?? .array([])])
+        .object(["id": .string(run.id.uuidString), "actionID": .string(run.execution.actionID), "title": .string(run.execution.action?.title ?? run.execution.actionID), "branch": .string(run.branch), "plan": .string(run.execution.action?.title ?? ""), "status": .string(run.status), "createdAt": .string(run.createdAt.ISO8601Format()), "error": run.error.map(BridgeValue.string) ?? .null, "jenkinsURL": (run.buildURL ?? run.queueURL).map { .string($0.absoluteString) } ?? .null, "jenkinsQueueURL": .string(run.jenkins.baseURL.appendingPathComponent("queue").absoluteString), "gitlabURL": run.pipelineURL.map { .string($0.absoluteString) } ?? .null, "allureURL": run.reportURL.map { .string($0.absoluteString) } ?? .null, "jobs": (try? BridgeValue.encode(run.jobs)) ?? .array([])])
     }
     // MARK: - Constrained tools
 
     /// Every method is checked again here: MCP schemas are advisory, not an authorization boundary.
     func handle(_ request: MimicBridgeRequest) async throws -> BridgeValue {
+        if request.method == WorkflowContract.macroCatalogueMarker {
+            guard request.parameters.isEmpty else { throw failure("arguments") }
+            return .object(["marker": .string(model.macroCatalogueMarker)])
+        }
         if request.method == "opencode_attach" {
             guard let thread = request.threadID, OpenCodeMimic.panelSurface(threadID: thread) == .openCode,
                   request.clientName == OpenCodeMimic.clientName,
@@ -397,6 +444,7 @@ import MimicCore
                 guard request.parameters.isEmpty else { throw failure("arguments") }
                 model.work.contexts.release(identity)
                 clientCheckouts[identity] = nil
+                cleanupPreviews.remove(owner: identity)
                 agentSelections = agentSelections.filter { $0.value.owner != identity }
                 catalogueQueries = catalogueQueries.filter { $0.value.thread != identity }
                 return .object([:])
@@ -425,11 +473,11 @@ import MimicCore
         if ["prepare_development_update", "get_development_update_state"].contains(request.method) {
             guard request.parameters.isEmpty else { throw self.failure("arguments") }
             let ready = request.method == "prepare_development_update" ? try await self.prepareUpdate(owner: self.developmentUpdateID) : self.developmentUpdateReady
-            if ready && request.method == "prepare_development_update" {
+            if ready, request.method == "prepare_development_update", let preparationID = self.updatePreparation?.id {
                 // Recheck on the exit turn: another request may have arrived while the reply was sent.
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    guard self.developmentUpdateReady else { self.releaseUpdate(owner: self.developmentUpdateID); return }
+                    guard let self, self.updatePreparation?.id == preparationID else { return }
+                    guard self.canTerminateForUpdate else { self.releaseUpdate(owner: self.developmentUpdateID); return }
                     self.developmentExit?()
                 }
             }
@@ -454,6 +502,8 @@ import MimicCore
             let interval = ResourceTrace.begin("Panel snapshot", cause: "revision changed")
             defer { ResourceTrace.end("Panel snapshot", interval) }
             var snapshot = state(threadID: owner, includeAppearance: true, includeCodexAppearance: true).object ?? [:]
+            let surface = OpenCodeMimic.panelSurface(threadID: owner)
+            snapshot["aiUsage"] = layoutStore.load(surface).blocks.contains(.ai) ? model.aiUsage.panelUsage : .null
             snapshot["delivery"] = AgentWorkflow.delivery(request.helperIdentity)
             return .object(["revision": .string(token), "changed": .bool(true), "state": .object(snapshot)])
         }
@@ -502,6 +552,9 @@ import MimicCore
             return .object(fields)
         case "get_task", "get_task_diagnostic", "cancel_local_task", "open_native_task":
             guard let id = p["taskID"]?.string.flatMap(UUID.init(uuidString:)) else { throw self.failure("notFound") }
+            if let recovery = try agentResourceTask(id, owner: request.threadID, cancel: request.method == "cancel_local_task") {
+                if request.method == "get_task" || request.method == "cancel_local_task" { return recovery }
+            }
             if request.method == "cancel_local_task" {
                 await model.simulatorScreen.prepareViewerMetadata(for: project(request.threadID))
             }
@@ -537,6 +590,97 @@ import MimicCore
         default: throw self.failure("arguments")
         }
     }
+
+    // MARK: - Agent resource recovery
+
+    /// Reserves the caller's task ID before awaiting native admission so a lost MCP reply cannot trigger another run.
+    func restoreAgentBuildResources(_ request: MimicBridgeRequest) async throws -> BridgeValue {
+        let method = WorkflowContract.restoreBuildResources
+        let p = request.parameters
+        try WorkflowContract.validate(p, method: method)
+        guard let owner = request.threadID, let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)),
+              let context = p["context"], let resourceID = p["resourceID"]?.string,
+              context["checkoutId"].string == self.project(owner)?.path else { throw failure("context") }
+
+        let recovery = BuildResourceRecovery(resourceID: resourceID, expectedVersion: p["expectedVersion"]?.string, owner: owner)
+        let key = id.uuidString
+        let fingerprint = BridgeValue.object([
+            "owner": .string(owner), "context": context, "resourceID": .string(resourceID),
+            "expectedVersion": p["expectedVersion"] ?? .null
+        ])
+        if let entry = ledger[key] {
+            guard entry["resourceRecovery"] == fingerprint else { throw failure("duplicate") }
+            if let pending = admissions[id] { return try await pending.value }
+            return resourceTaskResult(id, entry: entry)
+        }
+        guard ledger["remote:" + key] == nil, admissions[id] == nil else { throw failure("duplicate") }
+        if let record = model.records.first(where: { $0.id == id }) {
+            guard record.resourceRecovery?.owner == owner, record.resourceRecovery?.resourceID == resourceID,
+                  record.resourceRecovery?.expectedVersion == recovery.expectedVersion,
+                  context == Self.context(record.project, profile: record.profileExecution?.snapshot) else { throw failure("duplicate") }
+            return task(record)
+        }
+
+        let project = try expected(context, threadID: owner)
+        guard ledger.count < 10_000 else { throw failure("capacity") }
+        ledger[key] = .object(["resourceRecovery": fingerprint])
+        defaults.set(try JSONEncoder().encode(ledger), forKey: "mcpLocalRequests")
+        let operation = Task<BridgeValue, Error> {
+            do {
+                try Task.checkCancellation()
+                _ = try await model.restoreBuildResources(project: project, platform: .ios, resourceID: resourceID, requestID: id, agent: recovery) {
+                    (try? self.expected(context, threadID: owner)) == project
+                }
+            } catch {
+                if !model.records.contains(where: { $0.id == id }) {
+                    let cancelled = Task.isCancelled || (error as? BuildError) == .stopped
+                    let status = cancelled ? "cancelled" : "blocked"
+                    let code = cancelled ? "cancelled" : (error as? BuildError)?.rawValue ?? "unavailable"
+                    ledger[key] = .object(["resourceRecovery": fingerprint, "status": .string(status), "code": .string(code)])
+                    defaults.set(try JSONEncoder().encode(ledger), forKey: "mcpLocalRequests")
+                }
+            }
+            return resourceTaskResult(id, entry: ledger[key] ?? .null)
+        }
+        admissions[id] = operation
+        defer { admissions[id] = nil }
+        return try await operation.value
+    }
+
+    /// Authorize access to the exact recovery, including the interval before a task record exists.
+    private func agentResourceTask(_ id: UUID, owner: String?, cancel: Bool) throws -> BridgeValue? {
+        let entry = ledger[id.uuidString] ?? .null
+        let identity = entry["resourceRecovery"]
+        let record = model.records.first(where: { $0.id == id })
+        guard let caller = identity["owner"].string ?? record?.resourceRecovery?.owner else { return nil }
+        let checkout = identity["context"]["checkoutId"].string ?? record?.project.path
+        guard caller == owner, checkout == project(owner)?.path else { throw failure("notFound") }
+        if cancel {
+            if record != nil {
+                model.cancel(id: id)
+            } else {
+                admissions[id]?.cancel()
+                model.resourceRecoveryRequests[id]?.task.cancel()
+            }
+        }
+        if record == nil, entry["status"].string == nil, admissions[id] != nil {
+            return .object(["id": .string(id.uuidString), "status": .string(cancel ? "cancelling" : "admitting"), "canCancel": .bool(!cancel)])
+        }
+        return resourceTaskResult(id, entry: entry)
+    }
+
+    private func resourceTaskResult(_ id: UUID, entry: BridgeValue) -> BridgeValue {
+        if let record = model.records.first(where: { $0.id == id }) { return task(record) }
+        var fields: [String: BridgeValue] = [
+            "id": .string(id.uuidString), "resourceID": entry["resourceRecovery"]["resourceID"],
+            "status": entry["status"].string.map(BridgeValue.string) ?? .string("unknown"), "canCancel": .bool(false)
+        ]
+        if let code = entry["code"].string { fields["code"] = .string(code) }
+        return .object(fields)
+    }
+
+    // MARK: - Profile actions
+
     func local(_ p: [String: BridgeValue], threadID: String? = nil, preview: Bool = false, allowGenerator: Bool = false, preventToolRepeat: Bool = false, repeatedBootstrap: TaskRecord? = nil) async throws -> BridgeValue {
         guard let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)), let actionName = p["actionID"]?.string, let values = p["parameters"]?.object, values.values.allSatisfy({ $0.string != nil }) else { throw self.failure("arguments") }
         var fingerprintFields = p; fingerprintFields["threadID"] = threadID.map(BridgeValue.string) ?? .null; fingerprintFields["preview"] = .bool(preview)
@@ -549,6 +693,7 @@ import MimicCore
             if let error = entry["error"].string { throw self.failure(error) }
             throw self.failure("unknown")
         }
+        guard !model.records.contains(where: { $0.id == id && $0.resourceRecovery?.owner != nil }) else { throw failure("duplicate") }
         let context = try self.expected(p["context"] ?? .null, threadID: threadID)
         let execution: ProfileExecution
         if let repeatedBootstrap {
@@ -604,6 +749,7 @@ import MimicCore
 
     private func remoteProfile(_ p: [String: BridgeValue], threadID: String? = nil) async throws -> BridgeValue {
         guard let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)) else { throw self.failure("arguments") }
+        guard ledger[id.uuidString]?["resourceRecovery"].object == nil else { throw failure("duplicate") }
         var fingerprintFields = p; fingerprintFields["threadID"] = threadID.map(BridgeValue.string) ?? .null
         let fingerprint = BridgeValue.object(fingerprintFields)
         let key = "remote:" + id.uuidString
@@ -721,7 +867,7 @@ extension MimicIntegration {
         _ = try expected(p["context"] ?? .null, threadID: threadID)
         if resources.blocking {
             var fields = response("blocked", "resourcesRequired").object ?? [:]
-            fields["resources"] = model.buildResourceMetadata(project: project, platform: parameters.platform ?? .ios, state: resources)
+            fields["resources"] = model.buildResourceMetadata(project: project, platform: parameters.platform ?? .ios, state: resources, includeAgentRecovery: true)
             return .object(fields)
         }
         let preparation = await model.preparationState(project: project, platform: parameters.platform ?? .ios)
@@ -793,12 +939,12 @@ extension MimicIntegration {
             if method == "start_build_configuration" {
                 guard case let .bool(value) = p["includeTestPlans"] else { throw BuildError.arguments }; tests = value
             } else { tests = false }
-            let pinned = try await BuildDiscovery.pinned(project)
+            let pinned = try await pinBuildProject(project)
             _ = try self.expected(context, threadID: threadID)
             if method == "get_build_configuration" {
                 let catalogue = try await self.discovery.catalogue(project: pinned, scheme: scheme, includeTestPlans: tests, profileID: context["profileID"].string, profileRevision: context["profileRevision"].string, useCache: true)
+                guard try await pinBuildProject(project) == pinned else { throw BuildError.context }
                 _ = try self.expected(context, threadID: threadID)
-                guard try await BuildDiscovery.pinned(project) == pinned else { throw BuildError.context }
                 return try cataloguePayload(catalogue, context: context, project: project)
             }
             // Bounded handles belong to this chat and full profile context; polling never waits for xcodebuild.
@@ -817,12 +963,16 @@ extension MimicIntegration {
         case "get_build_configuration_state":
             guard let id = p["queryID"]?.string.flatMap(UUID.init(uuidString:)), let query = catalogueQueries[id], query.thread == threadID else { throw BuildError.notFound }
             _ = try expected(query.context, threadID: threadID)
-            guard try await BuildDiscovery.pinned(query.project) == query.pinned else { throw BuildError.context }
             var payload: [String: BridgeValue] = ["queryID": .string(id.uuidString), "status": .string("pending")]
             let progress = await discovery.progress(project: query.pinned, scheme: query.scheme, includeTestPlans: query.includeTestPlans, profileID: query.context["profileID"].string, profileRevision: query.context["profileRevision"].string)
             _ = try expected(query.context, threadID: threadID)
+            guard let latest = catalogueQueries[id] else { throw BuildError.notFound }
             payload["progress"] = catalogueProgressPayload(progress ?? BuildCatalogueProgress(startedAt: query.startedAt))
-            if let result = query.result {
+            if let result = latest.result {
+                // Pending polls observe only shared state; exposing a completed result revalidates system Xcode.
+                guard try await pinBuildProject(query.project) == query.pinned else { throw BuildError.context }
+                _ = try expected(query.context, threadID: threadID)
+                guard catalogueQueries[id] != nil else { throw BuildError.notFound }
                 switch result {
                 case let .success(catalogue): payload["status"] = .string("ready"); payload["result"] = try cataloguePayload(catalogue, context: query.context, project: query.project)
                 case let .failure(error): payload["status"] = .string("failed"); payload["errorCode"] = .string(error.rawValue); payload["message"] = .string(text("build.error." + error.rawValue))
@@ -833,17 +983,17 @@ extension MimicIntegration {
         case "build_project", "build_for_testing", "run_selected_tests":
             guard p["enqueue"] == nil || p["enqueue"] == .bool(true) || p["enqueue"] == .bool(false) else { throw WorkflowFieldError("invalidBoolean", field: "enqueue") }
             guard let id = p["requestID"]?.string.flatMap(UUID.init(uuidString:)), case let .bool(confirmed) = p["simulatorConfirmed"] else { throw BuildError.arguments }
-            let project = try self.expected(p["context"] ?? .null, threadID: threadID)
+            let context = p["context"] ?? .null
+            let project = try self.expected(context, threadID: threadID)
             let parameters = try BuildBridge.parameters(p["parameters"] ?? .null, operation: method == "build_project" ? .build : method == "build_for_testing" ? .buildForTesting : .test)
-            if let workflow = p["workflowID"]?.string.flatMap(UUID.init(uuidString:)), let session = try? model.ciRepair.store.load(workflow) {
-                guard session.owner == threadID, session.worktree == project.path, parameters.platform != .tvos,
-                      !["interrupted", "blocked", "cancelled", "pushed", "noChanges"].contains(session.stage),
-                      session.mappings.contains(where: { $0.platform == .ios && $0.scheme == parameters.scheme && $0.configuration == parameters.configuration && $0.planName == parameters.testPlan }) else { throw BuildError.context }
-            }
-            let record = try await model.builds.submit(id: id, project: project, parameters: parameters, source: request.method.hasPrefix("cli_") ? "Terminal" : request.clientName == "Claude Code" ? "Claude Code" : request.clientName == "MCP" ? "MCP" : "Codex", simulatorConfirmed: confirmed, workflowID: try workflowID(p["workflowID"]), owner: threadID ?? (request.clientName == "Terminal" ? "terminal" : "desktop"), enqueue: p["enqueue"] == .bool(true))
+            let workflow = try workflowID(p["workflowID"])
+            let authorize = buildAdmissionAuthorization(context, project: project, thread: threadID, workflow: workflow, mappedBuild: parameters)
+            let record = try await model.builds.submit(id: id, project: project, parameters: parameters, source: request.method.hasPrefix("cli_") ? "Terminal" : request.clientName == "Claude Code" ? "Claude Code" : request.clientName == "MCP" ? "MCP" : "Codex", simulatorConfirmed: confirmed, workflowID: workflow, owner: threadID ?? (request.clientName == "Terminal" ? "terminal" : "desktop"), enqueue: p["enqueue"] == .bool(true), authorize: authorize)
             return BuildBridge.metadata(model.builds.presentation(record))
         default:
-            guard let id = p["activityID"]?.string.flatMap(UUID.init(uuidString:)), let record = model.builds.activity(id), canAccess(record.project, threadID: request.threadID) else { throw BuildError.notFound }
+            guard let id = p["activityID"]?.string.flatMap(UUID.init(uuidString:)) else { throw BuildError.notFound }
+            let cached = model.builds.activity(id)
+            if let cached, !canAccess(cached.project, threadID: threadID) { throw BuildError.notFound }
             if method == "wait_build_activity" {
                 guard p["afterRevision"] == nil || p["afterRevision"]?.integer != nil,
                       p["timeoutMs"] == nil || p["timeoutMs"]?.integer != nil else { throw BuildError.arguments }
@@ -851,25 +1001,44 @@ extension MimicIntegration {
                 guard canAccess(result.activity.project, threadID: threadID) else { throw BuildError.notFound }
                 return .object(["activity": BuildBridge.summary(model.builds.presentation(result.activity)), "timedOut": .bool(result.timedOut)])
             }
+            let observation = method == "get_build_result" || method == "get_build_activity"
+            let selected = observation ? try await model.builds.observedActivity(id) : cached
+            guard let record = selected, canAccess(record.project, threadID: threadID) else { throw BuildError.notFound }
             if method == "get_build_result" {
-                var result = try await model.builds.result(id)
-                let revision = try? await Task.detached { try SourceRevisionReader.capture(path: record.project.path, exclusions: record.sourceExclusions ?? []) }.value
-                result.sourceFreshness = revision == nil || record.sourceProvenance?.finished == nil ? "unknown" : revision == record.sourceProvenance?.finished ? "current" : "stale"
-                guard let current = model.builds.activity(id), canAccess(current.project, threadID: threadID), current.stateRevision == record.stateRevision else { throw BuildError.context }
+                let snapshot = try await model.builds.result(record)
+                guard canAccess(record.project, threadID: threadID) else { throw BuildError.context }
+                let freshness: String
+                if let recorded = record.sourceProvenance?.finished,
+                   let revision = try? await sourceObservations.observe(path: record.project.path, exclusions: record.sourceExclusions ?? []) {
+                    freshness = revision == recorded ? "current" : "stale"
+                } else { freshness = "unknown" }
+                try Task.checkCancellation()
+                guard let current = model.builds.activity(id), canAccess(current.project, threadID: threadID),
+                      current.stateRevision == record.stateRevision, current.status == record.status else { throw BuildError.context }
+                var result = try model.builds.resultForDelivery(snapshot, activity: current)
+                result.sourceFreshness = freshness
+                let verification = result.verification?.compactMetadata ?? .null
+                // Executions and diagnostics have their own bounded tools. Omit them before encoding this summary.
+                result.diagnosticText = ""; result.executions = nil; result.verification = nil
                 var payload = try BridgeValue.encode(result).object ?? [:]
                 payload["diagnosticText"] = nil
-                payload["executions"] = nil
-                payload["verification"] = result.verification?.compactMetadata ?? .null
+                payload["verification"] = verification
                 payload["activity"] = BuildBridge.summary(model.builds.presentation(current))
                 return .object(payload)
             }
             if method == "cancel_build_activity" {
-                guard record.canCancel else { throw BuildError.unsupported }; model.builds.cancel(id)
-                return model.builds.records.first(where: { $0.id == id }).map(BuildBridge.metadata) ?? BuildBridge.metadata(model.builds.presentation(record))
+                let alreadyCancelled = record.status == .cancelled && record.cancellationOutcome == "cancelledBeforeStart"
+                guard record.canCancel || alreadyCancelled else { throw BuildError.unsupported }
+                if !alreadyCancelled { model.builds.cancel(id) }
+                if record.status == .queued || alreadyCancelled { try await model.builds.flushHistory() }
+                guard let current = model.builds.activity(id), canAccess(current.project, threadID: threadID) else { throw BuildError.notFound }
+                return BuildBridge.metadata(current)
             }
             if method == "get_build_diagnostic" {
-                let diagnostic = try model.builds.diagnosticPayload(id)
-                return .object(["task": BuildBridge.summary(record), "analysisPrompt": .string(diagnostic.prompt), "truncated": .bool(record.truncated || diagnostic.truncated)])
+                let diagnostic = try await model.builds.diagnosticPayload(id)
+                guard let current = model.builds.activity(id), canAccess(current.project, threadID: threadID),
+                      current.diagnosticAvailable, current.stateRevision == record.stateRevision else { throw BuildError.context }
+                return .object(["task": BuildBridge.summary(current), "analysisPrompt": .string(diagnostic.prompt), "truncated": .bool(current.truncated || diagnostic.truncated)])
             }
             if method == "get_build_log" {
                 guard let cursor = p["cursor"]?.integer else { throw BuildError.arguments }
@@ -939,11 +1108,16 @@ extension MimicIntegration {
             return try await owner.submit(id: requestID, kind: .start, project: project, device: device).metadata
         }
         guard let sessionID = p["sessionID"]?.string.flatMap(UUID.init(uuidString:)) else { throw AppleSimulatorError.arguments }
-        guard owner.sessionAllowed(sessionID, thread: threadID, project: project) else { throw BuildError.context }
-        let device = owner.sessionOwner(sessionID)?.descriptor?.deviceID ?? owner.records.first(where: { $0.id == requestID })?.deviceID
+        let previous = owner.activity(requestID)
+        if let previous {
+            guard previous.project == project, previous.sessionID == sessionID else { throw BuildError.duplicate }
+        } else {
+            guard owner.sessionAllowed(sessionID, thread: threadID, project: project) else { throw BuildError.context }
+        }
+        let device = previous?.deviceID ?? owner.sessionOwner(sessionID)?.descriptor?.deviceID
         guard let device else { throw AppleSimulatorError.noSession }
         let kind: SimulatorActivity.Kind = method == "install_simulator_app" ? .install : method == "perform_simulator_action" ? .action : method == "refresh_simulator_screen" ? .refresh : .close
-        if request.method == "simulator_ui_action", model.busy || owner.records.contains(where: { $0.status.isPending }) { throw AppleSimulatorError.occupied }
+        if request.method == "simulator_ui_action", previous == nil, model.busy || owner.records.contains(where: { $0.status.isPending }) { throw AppleSimulatorError.occupied }
         let action = kind == .action ? try SimulatorBridge.action(p["action"] ?? .null) : nil
         let revision = kind == .action ? p["revision"]?.integer.flatMap { $0 > 0 ? UInt64($0) : nil } : nil
         if kind == .action, revision == nil { throw AppleSimulatorError.arguments }
@@ -996,8 +1170,9 @@ extension MimicIntegration {
             guard let device = p["deviceID"]?.string.flatMap(UUID.init(uuidString:)), let requestID = p["requestID"]?.string.flatMap(UUID.init(uuidString:)) else { throw AppleSimulatorError.arguments }
             return try await owner.attachViewer(viewer, thread: thread, project: project, device: device, request: requestID, isCurrent: { [weak self] in self?.project(request.threadID) == project })
         case "simulator_ui_viewer_action":
-            guard !model.busy, !owner.records.contains(where: { $0.status.isPending }), let request = p["requestID"]?.string.flatMap(UUID.init(uuidString:)), let revision = p["revision"]?.integer, revision > 0 else { throw AppleSimulatorError.occupied }
-            return try owner.viewerAction(viewer, thread: thread, request: request, action: SimulatorBridge.action(p["action"] ?? .null), revision: UInt64(revision))
+            guard let request = p["requestID"]?.string.flatMap(UUID.init(uuidString:)), let revision = p["revision"]?.integer, revision > 0 else { throw AppleSimulatorError.occupied }
+            let allowsAdmission = !model.busy && !owner.records.contains(where: { $0.status.isPending })
+            return try owner.viewerAction(viewer, thread: thread, request: request, action: SimulatorBridge.action(p["action"] ?? .null), revision: UInt64(revision), allowsAdmission: allowsAdmission)
         case "simulator_ui_detach": owner.detachViewer(viewer, thread: thread); return .null
         case "simulator_ui_viewer_heartbeat":
             guard case let .bool(visible) = p["visible"] else { throw AppleSimulatorError.arguments }

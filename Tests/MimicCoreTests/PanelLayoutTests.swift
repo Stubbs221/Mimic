@@ -101,14 +101,17 @@ struct PanelLayoutTests {
         #expect(mini.size(of: .bootstrap) == .mini)
         var full = original
         try full.insert(.builds, at: .boundary(before: original.rows[1].id), size: .full, generatedRowIDs: ids)
-        #expect(full.rows[1].slots == [.builds]); #expect(full.rows[2].slots == [.utils, nil])
+        #expect(full.rows[1].slots == [.builds])
+        #expect(full.rows[2].slots == [.utils, nil] && full.rows[2].id == original.rows[1].id)
         #expect(Set(full.blocks) == Set(original.blocks))
         var repeated = original
         try repeated.insert(.builds, at: .boundary(before: original.rows[1].id), size: .full, generatedRowIDs: ids)
         #expect(repeated == full)
         var occupied = original
         try occupied.insert(.bootstrap, at: .slot(row: original.rows[1].id, slot: 1), size: .mini, generatedRowIDs: ids)
-        #expect(occupied.rows[1].slots[1] == .bootstrap); #expect(Set(occupied.blocks) == Set(original.blocks))
+        #expect(occupied.rows.first?.id == original.rows[1].id)
+        #expect(occupied.rows.first?.slots == [.utils, .bootstrap])
+        #expect(Set(occupied.blocks) == Set(original.blocks))
         try occupied.validate(for: .desktop)
         var invalid = original
         #expect(throws: PanelLayoutError.invalid) { try invalid.insert(.bootstrap, at: .slot(row: original.rows[1].id, slot: 0), size: .full) }
@@ -199,6 +202,9 @@ struct PanelLayoutTests {
     }
     @Test func invalidShapesAndUnsupportedSurfaceFailValidation() throws {
         #expect(throws: PanelLayoutError.invalid) { try PanelLayout(rows: [.init(slots: [nil, nil])]).validate(for: .codex) }
-        #expect(throws: PanelLayoutError.invalid) { try PanelLayout.standard(for: .desktop).validate(for: .codex) }
+        #expect(throws: PanelLayoutError.invalid) { try PanelLayout(rows: [.init(slots: [.macros])]).validate(for: .openCode) }
+        for surface in [PanelSurface.codex, .openCode] {
+            try PanelLayout(rows: [.init(slots: [.ai, nil])]).validate(for: surface)
+        }
     }
 }

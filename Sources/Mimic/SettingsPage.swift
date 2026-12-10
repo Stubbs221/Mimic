@@ -89,14 +89,27 @@ struct MimicDocumentVisibility: NSViewRepresentable {
 
 struct SettingsNavigationBar: View {
     @ObservedObject var model: TaskCoordinator
+    private var theme = MimicTheme()
+
     var body: some View {
-        HStack(spacing: MimicMetrics.medium) {
-            Button { self.model.returnHome() } label: { Label(text("settings.back"), systemImage: "chevron.left") }
-                .buttonStyle(RowButtonStyle()).accessibilityIdentifier("settings.back")
+        VStack(alignment: .leading, spacing: 12) {
+            backButton
             Text(text("settings")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-        }.padding(.horizontal, MimicMetrics.documentInset).padding(.vertical, MimicMetrics.small)
-            .accessibilityIdentifier("settings.navigation")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, MimicMetrics.documentInset)
+        .padding(.top, 12).padding(.bottom, 4)
+        .accessibilityIdentifier("settings.navigation")
+    }
+
+    @ViewBuilder private var backButton: some View {
+        let button = Button { model.returnHome() } label: {
+            Label(text("settings.back.home"), systemImage: "chevron.left")
+                .mimicFont(.caption)
+                .frame(maxWidth: theme.retro ? .infinity : nil, alignment: .leading)
+        }.accessibilityIdentifier("settings.back")
+        if theme.retro { button.buttonStyle(NativeRetroPrimitiveButtonStyle(height: 32)) }
+        else { button.buttonStyle(RowButtonStyle()) }
     }
 }
 
@@ -105,6 +118,7 @@ struct SettingsNavigationBar: View {
 /// Category bodies stay mounted, preserving form drafts and asynchronous checks across navigation.
 struct SettingsContent: View {
     @ObservedObject var model: TaskCoordinator
+    private var theme = MimicTheme()
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(SettingsGroup.allCases) { group in
@@ -123,7 +137,7 @@ struct SettingsContent: View {
         switch group {
         case .application:
             SettingsCard { MimicSystemOptionsView(options: model.systemOptions) }
-            if let updater = model.updater { SettingsCard { MimicUpdateSettings(updater: updater) } }
+            if let updater = model.updater { SettingsCard(cornerRadius: .cardRadius) { MimicUpdateSettings(updater: updater) } }
             SettingsCard {
                 Text(text("settings.service")).mimicFont(.heading)
                 serviceAction(text("setup.title"), identifier: "setup.open") { model.showSetup?() }
@@ -134,33 +148,23 @@ struct SettingsContent: View {
         case .appearance:
             AppearanceSettingsContent(model: model)
         case .environment:
-            SettingsCard {
-                Text(text("settings.profile.global")).mimicFont(.heading)
-                SettingsRow(title: model.activeProfile?.profile.title ?? text("profile.empty"),
-                            detail: model.activeProfile.map { $0.profile.version + " · " + String($0.revision.prefix(12)) } ?? text("profile.empty.description")) {
-                    Button(text("profile.import")) { model.importProfile() }.disabled(model.importingProfile)
-                        .accessibilityIdentifier("settings.profile.import")
-                }
-                if model.importingProfile { ProgressView().controlSize(.small) }
-                if model.hasCompatibleProfile {
-                    SettingsRow(title: text("panel.block.macros"), detail: text("profile.macroPilot.description")) {
-                        Button(text(model.macroPilotEnabled ? "profile.macroPilot.disable" : "profile.macroPilot.enable")) {
-                            if !model.setMacroPilotEnabled(!model.macroPilotEnabled) {
-                                model.message = text("profile.macroPilot.error")
-                            }
-                        }
-                        .disabled(model.importingProfile || model.macroPilot?.state.run?.phase.active == true)
-                        .accessibilityIdentifier("settings.profile.macroPilot")
-                    }
-                }
-            }
+            ProfileSection(model: model, inSettings: true)
             SettingsCard {
                 ProjectSelectionSettingsView(model: model)
-                SettingsRow(title: text("settings.workspace"), detail: model.project?.appleTarget?.path ?? text("settings.workspace.empty")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(text("settings.workspace")).mimicFont(.heading)
+                    Text(model.project?.appleTarget?.path ?? text("settings.workspace.empty"))
+                        .mimicFont(.caption).mimicForeground(.muted)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     Button(text("settings.choose")) { model.chooseAppleTarget() }
-                        .disabled(model.project == nil || model.busy).accessibilityIdentifier("settings.workspace.choose")
+                        .disabled(model.project == nil || model.busy || model.pendingCount > 0)
+                        .accessibilityIdentifier("settings.workspace.choose")
                 }
-                SettingsRow(title: text("xcode.selection"), detail: model.project?.developerDirectory ?? text("xcode.system")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(text("xcode.selection")).mimicFont(.heading)
+                    Text(model.project?.developerDirectory ?? text("xcode.system"))
+                        .mimicFont(.caption).mimicForeground(.muted)
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     MimicActionLayout {
                         Button(text("xcode.choose")) { model.chooseXcode() }
                         Button(text("xcode.reset")) { model.resetXcode() }
@@ -170,28 +174,61 @@ struct SettingsContent: View {
         case .aiIntegrations:
             AIIntegrationsSettingsView(model: model, settings: model.aiSettings, usage: model.aiUsage, analysis: model.analysis)
         case .ci:
-            SettingsCard {
-                CIConnectionSettings(gitlab: model.ciSettings, jenkins: model.jenkinsSettings, hasCheckout: model.project != nil)
-            }
+            SettingsCard { CISettingsView(settings: model.ciSettings, hasCheckout: model.project != nil, framed: false) }
+            SettingsCard { JenkinsSettingsView(settings: model.jenkinsSettings, framed: false) }
             SettingsCard { CILaunchPreferencesView(preferences: model.ciLaunchPreferences, framed: false) }
         case .diagnostics:
-            SettingsCard { FrameDiagnosticsSettingsView(settings: model.frameDiagnostics) }
-            SettingsCard {
-                SettingsRow(title: text("settings.environment.diagnostics")) {
-                    Button(text("refresh")) { model.refresh() }.disabled(model.checking || model.switchingBranch)
-                        .accessibilityIdentifier("settings.diagnostics.refresh")
+            SettingsCard(cornerRadius: .cardRadius, background: .paper) { FrameDiagnosticsSettingsView(settings: model.frameDiagnostics) }
+            SettingsCard(cornerRadius: .cardRadius, background: .paper) {
+                Text(text("settings.environment.diagnostics")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+                diagnosticsRefresh
+                    .disabled(model.project == nil || model.checking || model.switchingBranch)
+                    .accessibilityIdentifier("settings.diagnostics.refresh")
+                MimicDisclosure(text("settings.details"), isExpanded: $model.settingsDiagnosticsExpanded, trailingIndicator: true) {
+                    diagnosticDetails
                 }
-                MimicDisclosure(text("settings.details"), isExpanded: $model.settingsDiagnosticsExpanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(model.diagnostic).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let project = model.project {
-                            Text(project.path).mimicFont(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }.mimicFont(.caption)
             }
         }
+    }
+
+    @ViewBuilder private var diagnosticsRefresh: some View {
+        let refresh = {
+            model.settingsDiagnosticsExpanded = true
+            model.refresh()
+        }
+        if theme.retro {
+            Button(text("refresh"), action: refresh).buttonStyle(MimicAuxiliaryButtonStyle())
+        } else {
+            Button(action: refresh) {
+                Text(text("refresh")).mimicFont(.heading)
+                    .frame(maxWidth: .infinity, minHeight: MimicTheme.metric(.controlHeight), alignment: .leading)
+            }.buttonStyle(RowButtonStyle(contentInsets: EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12),
+                                         foreground: theme.color(.ink)))
+        }
+    }
+
+    private var diagnosticDetails: some View {
+        let invalid = model.diagnostic == text("project.invalid") || model.diagnostic == text("checkout.changed")
+        let path = model.project?.path
+        let lines = model.diagnostic.components(separatedBy: "\n")
+        // The inspector includes the checkout as its first line. Show the selectable path once.
+        let report = lines.first == path ? lines.dropFirst().joined(separator: "\n") : model.diagnostic
+        return VStack(alignment: .leading, spacing: 4) {
+            if model.checking {
+                Text(text("settings.diagnostics.checking")).mimicFont(.caption).mimicForeground(.muted)
+            } else if invalid {
+                Text(text("settings.diagnostics.invalid")).mimicFont(.caption).mimicForeground(.warning)
+            } else {
+                if !report.isEmpty { diagnosticLine(report) }
+                if let path { diagnosticLine(path) }
+            }
+        }
+        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("settings.environment.status")
+    }
+
+    private func diagnosticLine(_ value: String) -> some View {
+        Text(value).mimicRetrofittedFont(.system(size: 11, design: .monospaced), role: .caption).mimicForeground(.muted)
     }
 
     private func serviceAction(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
@@ -222,9 +259,11 @@ struct MimicAboutSettings: View {
 /// Project choice belongs to environment settings; full paths distinguish identically named checkouts.
 struct ProjectSelectionSettingsView: View {
     @ObservedObject var model: TaskCoordinator
+    private var theme = MimicTheme()
     var body: some View {
-        VStack(alignment: .leading, spacing: MimicMetrics.medium) {
-            Label(text("project"), systemImage: "folder").mimicFont(.heading)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text("project")).mimicFont(.heading).accessibilityAddTraits(.isHeader)
+            Text(text("settings.project.checkout")).mimicFont(.caption)
             Menu {
                 ForEach(self.model.projects) { project in
                     Button { self.model.selectProject(project) } label: {
@@ -235,9 +274,22 @@ struct ProjectSelectionSettingsView: View {
             } label: {
                 Text(self.model.project.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? text("checkout.choose"))
                     .lineLimit(1).truncationMode(.middle)
-            }.mimicMenu(self.model.project.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? text("checkout.choose"), items: model.projects.map { project in
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.menuStyle(.borderlessButton)
+                .mimicMenu(self.model.project.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? text("checkout.choose"), items: model.projects.map { project in
                 .init(project.path, id: project.path, enabled: { model.canSelectProject }, checked: model.selectedProjectPath == project.path) { model.selectProject(project) }
-            }).disabled(!self.model.canSelectProject || self.model.projects.isEmpty)
+            })
+                .frame(height: 32)
+                .padding(.horizontal, theme.retro ? 0 : 8)
+                .background(theme.retro ? Color.clear : theme.color(.raised),
+                            in: RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius)))
+                .overlay {
+                    if !theme.retro {
+                        RoundedRectangle(cornerRadius: MimicTheme.metric(.controlRadius))
+                            .strokeBorder(theme.color(.inputLine)).allowsHitTesting(false)
+                    }
+                }
+                .disabled(!self.model.canSelectProject || self.model.projects.isEmpty)
                 .accessibilityLabel(text("project.choose"))
                 .accessibilityValue(self.model.project?.path ?? text("project.no.branch"))
                 .accessibilityIdentifier("settings.project.select")
@@ -245,9 +297,9 @@ struct ProjectSelectionSettingsView: View {
                 Text(project.path).mimicFont(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.project.path")
-                LabeledContent(text("task.commit")) { Text(project.commit).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-                    .mimicFont(.caption)
-
+                Text(text("task.commit") + " · " + project.commit)
+                    .mimicFont(.caption).mimicForeground(.muted)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             Button(text("project.add")) { self.model.chooseProject() }
                 .disabled(!self.model.canSelectProject).accessibilityIdentifier("settings.project.add")
@@ -322,10 +374,8 @@ struct CIConnectionForm<Fields: View, Credential: View>: View {
                 Button(text("ci.check"), action: self.check)
                     .buttonStyle(MimicAuxiliaryButtonStyle(primary: !self.verified))
                     .disabled(self.unavailable != nil).accessibilityIdentifier(self.identifier + ".check")
-                if self.verified {
-                    Button(text("ci.save"), action: self.save).buttonStyle(MimicAuxiliaryButtonStyle(primary: true))
-                        .disabled(self.unavailable != nil).accessibilityIdentifier(self.identifier + ".save")
-                }
+                Button(text("ci.save"), action: self.save).buttonStyle(MimicAuxiliaryButtonStyle(primary: self.verified))
+                    .disabled(!self.verified || self.unavailable != nil).accessibilityIdentifier(self.identifier + ".save")
                 if self.connected { Button(text("ci.disconnect"), action: self.disconnect).accessibilityIdentifier(self.identifier + ".disconnect") }
             }
             if self.checking {

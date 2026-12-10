@@ -40,7 +40,7 @@ public enum MimicUpdateBackup {
                 guard values.isSymbolicLink != true, values.isDirectory == true else { throw CocoaError(.fileReadInvalidFileName) }
                 let target = data.appendingPathComponent("BuildHistory")
                 try files.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                for name in ["history.json", "requests.json"] {
+                for name in ["history.json", "requests.json", BuildHistoryStore.requestJournalName] {
                     try Task.checkCancellation()
                     let source = history.appendingPathComponent(name)
                     if files.fileExists(atPath: source.path) {
